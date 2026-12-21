@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Pineapple Express Loot" width="200"></p>
+
 # Pineapple Express Loot
 
 A loot system for the guild **Pineapple Express** on **WoW Forever** (client 1.60, `## Interface: 16001`).
