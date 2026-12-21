@@ -137,4 +137,4 @@ Website tests: `cd web && npm test`.
 ## License
 
 The addon and website code are under the [MIT License](LICENSE). The bundled fonts, libraries and
-BiS data keep their own licences, listed above and at the end of the LICENSE file.
+BiS data keep their own licences, listed above and in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
