@@ -97,6 +97,53 @@ local function edged(frame, fillColor, edgeColor)
   return e, f
 end
 
+-- Game panels (character, spellbook, talents, ...) open in the MEDIUM layer,
+-- below our windows. When one opens, our windows drop below it (main window to
+-- BACKGROUND, the others to LOW, so they still keep their order among
+-- themselves). They come back up when that panel closes or when you click
+-- inside them. The raider roll popup is not in here: it always stays on top.
+local LAYERED = setmetatable({}, { __mode = "k" })   -- frame -> { up = strata, down = strata }
+local lowered, sinkers = false, {}
+local function setLayer(down)
+  lowered = down
+  for f, l in pairs(LAYERED) do
+    if f.SetFrameStrata then f:SetFrameStrata(down and l.down or l.up) end
+  end
+end
+local function liftCheck()
+  if not lowered then return end
+  local open = false
+  for p in pairs(sinkers) do
+    if p.IsShown and p:IsShown() then open = true else sinkers[p] = nil end
+  end
+  if not open then setLayer(false) return end
+  if IsMouseButtonDown and (IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")) then
+    for f in pairs(LAYERED) do
+      if f:IsShown() and f.IsMouseOver and f:IsMouseOver() then setLayer(false) return end
+    end
+  end
+end
+local layerDriver
+local function layered(f, up, down)
+  LAYERED[f] = { up = up, down = down }
+  f:SetFrameStrata(lowered and down or up)
+  -- a window you just opened goes on top again
+  if f.HookScript then f:HookScript("OnShow", function() if lowered then setLayer(false) end end) end
+  if layerDriver or not CreateFrame then return end
+  layerDriver = CreateFrame("Frame")
+  layerDriver:SetScript("OnUpdate", liftCheck)
+  if hooksecurefunc then
+    pcall(hooksecurefunc, "ShowUIPanel", function(p)
+      if type(p) ~= "table" then return end
+      for g in pairs(LAYERED) do if g == p then return end end
+      sinkers[p] = true
+      setLayer(true)
+    end)
+  end
+end
+UI.layered = layered
+UI.layerState = function() return lowered, sinkers, liftCheck end
+
 -- A window's outer border, drawn above everything inside it. The edge from
 -- edged() sits in the window's own background, so a title bar or sidebar
 -- that fills the window covers it; this one can't be covered.
@@ -3833,7 +3880,7 @@ function UI:Build()
   local f = CreateFrame("Frame", "PineappleLootWindow", UIParent)
   self.frame = f
   f:SetSize(980, 560)
-  f:SetFrameStrata("HIGH")
+  layered(f, "HIGH", "BACKGROUND")
   if f.SetToplevel then f:SetToplevel(true) end
   applyScale(f, "main")
   local saved = PEL.db and PEL.db.ui and PEL.db.ui.main
@@ -4112,7 +4159,7 @@ function UI:BuildDetached(sec)
   local f = CreateFrame("Frame", "PineappleLootWindow_" .. sec.key, UIParent)
   local size = DETACHED_SIZE[sec.key] or { 830, 560 }
   f:SetSize(size[1], size[2])
-  f:SetFrameStrata("DIALOG") -- its own layer, so the main window never draws through it
+  layered(f, "DIALOG", "LOW") -- its own layer, so the main window never draws through it
   if f.SetToplevel then f:SetToplevel(true) end
   applyScale(f, sec.key)
   local saved = PEL.db and PEL.db.ui and PEL.db.ui[sec.key]
@@ -4159,7 +4206,7 @@ UI.clockText = clockText
 function UI:BuildBags()
   local f = CreateFrame("Frame", "PineappleLootWindow_bags", UIParent)
   f:SetSize(STRIP_W, 60)
-  f:SetFrameStrata("DIALOG")
+  layered(f, "DIALOG", "LOW")
   local saved = PEL.db and PEL.db.ui and PEL.db.ui.bags
   if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER", 300, 120) end
   makeMovable(f, "bags")
@@ -4337,7 +4384,7 @@ function UI:BuildRollStrip()
   local Roll = PEL.Roll
   local f = CreateFrame("Frame", "PineappleLootWindow_roll", UIParent)
   f:SetSize(RS_W, 120)
-  f:SetFrameStrata("DIALOG")
+  layered(f, "DIALOG", "LOW")
   local saved = PEL.db and PEL.db.ui and PEL.db.ui.roll
   if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER", -260, 80) end
   makeMovable(f, "roll")

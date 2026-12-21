@@ -139,8 +139,46 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.5,b=0.04} }
 STANDARD_TEXT_FONT = "x"; UIParent = stub; UISpecialFrames = {}
 function GetItemInfo(id) return nil end
 PEL.db.roleOverride = nil
+local showUIPanelHook
+hooksecurefunc = function(name, fn) if name == "ShowUIPanel" then showUIPanelHook = fn end end
 local ok, e = pcall(function() loadfile(base.."UI/Window.lua")() end)
 realprint("window load", ok, e)
+do -- game panels (character window) open over our windows, and a click brings ours back
+  local function fake(shown)
+    local t = { strata = nil, shown = shown, over = false, hooks = {} }
+    function t:SetFrameStrata(s) self.strata = s end
+    function t:IsShown() return self.shown end
+    function t:IsMouseOver() return self.over end
+    function t:HookScript(ev, fn) self.hooks[ev] = fn end
+    return t
+  end
+  local main, pop, charFrame = fake(true), fake(true), fake(true)
+  PEL.UI.layered(main, "HIGH", "BACKGROUND")
+  PEL.UI.layered(pop, "DIALOG", "LOW")
+  local _, _, lift = PEL.UI.layerState()
+  check("layers: normal strata", main.strata == "HIGH" and pop.strata == "DIALOG" and showUIPanelHook ~= nil)
+  showUIPanelHook(charFrame)
+  check("layers: game panel drops ours below it", main.strata == "BACKGROUND" and pop.strata == "LOW" and (PEL.UI.layerState()))
+  local down = {}
+  IsMouseButtonDown = function(b) return down[b] end
+  lift()
+  check("layers: stay down while the panel is open", main.strata == "BACKGROUND")
+  pop.over, down.LeftButton = true, true
+  lift()
+  check("layers: click inside ours lifts them", main.strata == "HIGH" and pop.strata == "DIALOG")
+  pop.over, down.LeftButton = false, nil
+  showUIPanelHook(charFrame)
+  charFrame.shown = false
+  lift()
+  check("layers: panel closed lifts them", main.strata == "HIGH" and not (PEL.UI.layerState()))
+  showUIPanelHook(charFrame) charFrame.shown = true
+  main.hooks.OnShow()
+  check("layers: opening our window lifts it", main.strata == "HIGH")
+  showUIPanelHook(main)
+  check("layers: our own windows never count as game panels", main.strata == "HIGH")
+  IsMouseButtonDown = nil
+end
+hooksecurefunc = nil
 PEL.state.cfg.weekCap = PEL.state.cfg.weekCap
 for _, sec in ipairs({"roll","reserves","dist","trades"}) do
   for _, tab in ipairs({"By player","By item","Import","Settings","Roll order","Last wins","Tonight"}) do
