@@ -826,6 +826,26 @@ do
   check("override noted", entry.note and entry.note:find("override") ~= nil)
   check("announced", sentChat[#sentChat]:find("awarded to Aa") ~= nil)
   check("session closed", Rl.session.closed and Rl.session.awarded == "Aa")
+  do -- DE button: goes to the disenchanter, logged as DE, no win counted
+    local bs = PEL.Bags.settings()
+    local oldDE = bs.autoDisenchanter
+    Rl:Clear() Rl:Start(5000)
+    bs.autoDisenchanter = ""
+    check("DE refused without a disenchanter", Rl:Disenchant() == false and not Rl.session.awarded)
+    bs.autoDisenchanter = "Cc"
+    Rl:OnAddon("I;" .. Rl.session.id .. ";MS", "Aa")
+    Rl:OnSystem("Aa rolls 90 (1-100)")
+    local w0 = PEL.state.wins.Cc and { PEL.state.wins.Cc.msArmor, PEL.state.wins.Cc.os, PEL.state.wins.Cc.reserve, PEL.state.wins.Cc.tm }
+    gave = nil
+    local okd, de, howd = Rl:Disenchant()
+    local w = PEL.state.wins.Cc
+    check("DE goes to the disenchanter", okd and de.name == "Cc" and de.kind == "DE" and howd == "master loot" and gave[2] == 3)
+    check("DE counts no win", w and w.msArmor == w0[1] and w.os == w0[2] and w.reserve == w0[3] and (w.tm or 0) == (w0[4] or 0) and de.field == nil)
+    check("DE has no override note", de.note == nil)
+    check("DE announced", sentChat[#sentChat]:find("goes to Cc to disenchant") ~= nil)
+    check("DE closes the roll", Rl.session.awarded == "Cc")
+    bs.autoDisenchanter = oldDE
+  end
   -- raider side
   Rl.session = nil
   Rl:OnAddon("S;4242;5000;20", "Aa")

@@ -170,6 +170,10 @@ end
 
 function A.award(link, name, kind, rollValue)
   if not A.pref("announceAward") then return end
+  if kind == "DE" then
+    A.say(string.format("%s goes to %s to disenchant.", link, name), A.pref("announceAwardInRW"))
+    return
+  end
   local how = kind == "RESERVE" and "reserve" or (kind or "")
   local text = string.format("%s was awarded to %s (%s%s). Congrats!", link, name, how, rollValue and (", rolled " .. rollValue) or "")
   if A.pref("announceAwardPlusOnes") then

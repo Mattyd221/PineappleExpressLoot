@@ -365,7 +365,7 @@ function M.recordWin(state, name, item, kind, note)
   elseif kind == "TM" then
     w.tm = (w.tm or 0) + 1
   end
-  if state.cfg.consumeWeeksOnWin and used > 0 and kind ~= "TM" then
+  if state.cfg.consumeWeeksOnWin and used > 0 and kind ~= "TM" and kind ~= "DE" then
     state.spent[name] = state.spent[name] or {}
     state.spent[name][item.id] = (state.spent[name][item.id] or 0) + used
   end

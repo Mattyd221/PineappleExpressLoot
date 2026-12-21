@@ -175,6 +175,7 @@ elseif sec == "rollsession" or sec == "rollpop" then
   local names = some
   for k = 1, 6 do s.interest[names[k]] = ({"MS","MS","OS","MS","TM","OS"})[k] end
   for k = 1, 5 do s.rolls[names[k]] = { value = 40 + k * 13 + (k==1 and 40 or 0), min = (k==1 and 50) or (k==2 and 20) or 1, max = (k==1 and 150) or (k==2 and 120) or 100 } end
+  PEL.Bags.settings().autoDisenchanter = "Guy"
   if sec == "rollpop" then PEL.UI:Detach("roll", "Roll order") else PEL.UI:Open("roll", "Roll order") end
 elseif sec == "bagpop" then
   -- the Bags pop-out: four items with trade timers, one already awarded

@@ -14,6 +14,7 @@ local function winField(kind, category)
   if kind == "RESERVE" then return "reserve"
   elseif kind == "OS" then return "os"
   elseif kind == "TM" then return "tm"
+  elseif kind == "DE" then return nil   -- disenchanted: no win counted
   else return (category == "weapon") and "msWeapon" or "msArmor" end
 end
 
@@ -90,7 +91,7 @@ function A:Void(e)
   local state = PEL.state
   local w = state.wins[e.name]
   if w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
-  if (e.weeks or 0) > 0 and e.kind ~= "TM" and state.spent[e.name] then
+  if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and state.spent[e.name] then
     state.spent[e.name][e.item] = math.max((state.spent[e.name][e.item] or 0) - e.weeks, 0)
   end
   e.void = true

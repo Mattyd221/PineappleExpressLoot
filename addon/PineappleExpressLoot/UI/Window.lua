@@ -1252,7 +1252,7 @@ end
 
 local function dateText(t) return t and date("%b %d", t) or "—" end
 local function kindText(k)
-  return ({ RESERVE = "Reserve", MS = "MS", OS = "OS", TM = "TM" })[k] or tostring(k)
+  return ({ RESERVE = "Reserve", MS = "MS", OS = "OS", TM = "TM", DE = "Disenchant" })[k] or tostring(k)
 end
 local function titleCase(s) return s and (s:sub(1, 1) .. s:sub(2):lower()) or "—" end
 
@@ -3212,7 +3212,7 @@ local function masterLooterGroups()
           dd:SetPoint("RIGHT", -16, 0)
           return function() dd:SetValue(Bags.settings().autoFallback or "keep") end
         end },
-      { label = "Disenchanter", desc = "Who @DE in an auto-loot rule means", make = function(h)
+      { label = "Disenchanter", desc = "Gets @DE auto-loot and the Roll window's DE button", make = function(h)
           local eb = inputBox(h, 190)
           eb:SetPoint("RIGHT", -16, 0)
           eb:SetScript("OnEnterPressed", function(self)
@@ -4452,7 +4452,7 @@ function UI:BuildRollStrip()
   local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end end)
   setFont(undo.text, 10, true)
   undo:SetPoint("TOPRIGHT", 0, -4)
-  local award = button(foot, "Award", RS_W - 12 - 3 * 44 - 4, 26, function() Roll:Award() end, true)
+  local award = button(foot, "Award", RS_W - 12 - 4 * 44 - 4, 26, function() Roll:Award() end, true)
   award:SetPoint("TOPLEFT", 0, -26)
   local kinds = {}
   for i, k in ipairs({ "MS", "OS", "TM" }) do
@@ -4460,6 +4460,18 @@ function UI:BuildRollStrip()
     b:SetPoint("TOPLEFT", award, "TOPRIGHT", 4 + (i - 1) * 44, 0)
     kinds[k] = b
   end
+  -- DE: one click gives it to the disenchanter (@DE, Settings > Master looter)
+  local deB = button(foot, "DE", 36, 26, function() Roll:Disenchant() end)
+  deB:SetPoint("TOPLEFT", award, "TOPRIGHT", 4 + 3 * 44, 0)
+  deB:HookScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    local de = Roll.disenchanter()
+    GameTooltip:SetText(de and ("Give to " .. de .. " to disenchant") or "Disenchant")
+    GameTooltip:AddLine(de and "Logged as DE. No win, no +1." or "Set a disenchanter in Settings > Master looter.", 0.7, 0.7, 0.7, true)
+    GameTooltip:Show()
+  end)
+  deB:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   local nl = label(foot, 10, C.muted)
   nl:SetPoint("TOPLEFT", 2, -62)
   nl:SetText("NOTE")
@@ -4621,6 +4633,7 @@ function UI:BuildRollStrip()
       b.tone = (k == s.kind) and "active" or nil
       if can and not s.awarded then b:Enable() else b:Disable() end
     end
+    if can and not s.awarded and Roll.disenchanter() then deB:Enable() else deB:Disable() end
     if can and not s.closed and not s.awarded then stop:Enable() else stop:Disable() end
     if can and not s.awarded then cancel:Enable() rr:Enable() else cancel:Disable() rr:Disable() end
     self:SetHeight(y + 6 + 104 + 4)

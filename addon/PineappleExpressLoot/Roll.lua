@@ -545,17 +545,32 @@ function Roll.snapshot(s, rows)
   return U.array(out)
 end
 
-function Roll:Award(name)
+-- The disenchanter named in Settings > Master looter (@DE in auto-loot rules), or nil.
+function Roll.disenchanter()
+  local s = PEL.Bags and PEL.Bags.settings and PEL.Bags.settings()
+  local n = s and s.autoDisenchanter
+  if n and n ~= "" then return n end
+end
+
+-- Give the item to the disenchanter. Logged as DE: no win, no +1, weeks kept.
+function Roll:Disenchant()
+  local de = Roll.disenchanter()
+  if not de then PEL:Print("Set a disenchanter first: Settings > Master looter > Disenchanter.") return false end
+  return self:Award(de, "DE")
+end
+
+function Roll:Award(name, asDE)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
   local s = self.session
   if not s then PEL:Print("No roll to award.") return false end
+  asDE = asDE == "DE"
   name = name or self:Winner()
   if not name then PEL:Print("Pick a winner first.") return false end
   -- a winner who never reserved isn't on the roster yet: add them rather than refuse
   if not PEL.state.players[name] then name = PEL.Awards.ensurePlayer(name) end
   if not name or not PEL.state.players[name] then PEL:Print("Pick a winner first.") return false end
   local winner, default = self:Winner()
-  local overridden = (s.selected ~= nil and s.selected ~= default)
+  local overridden = (not asDE) and (s.selected ~= nil and s.selected ~= default)
 
   -- which kind of win
   local rows, result = self:Ranking()
@@ -567,7 +582,9 @@ function Roll:Award(name)
   if s.kind == "OS" then offspec, plainMS = "OS", false elseif s.kind == "TM" then offspec, plainMS = "TM", false
   elseif s.kind == "MS" then offspec = false plainMS = plainMS or counts ~= nil end
   local kind
-  if offspec == false and plainMS then
+  if asDE then
+    kind = "DE"   -- disenchanted: logged, but no win and no +1
+  elseif offspec == false and plainMS then
     kind = "MS"   -- rolled a plain MS button (1-N), so it isn't a reserve win even if they reserved it
   else
     kind = R.classifyWin(PEL.state, name, PEL.Prio:ItemFor(s.item.id, s.item.category, {}), offspec)
