@@ -85,6 +85,21 @@ elseif sec == "raiderdist" then
 elseif sec == "raiderset" then
   sec, tab = "prefs", "Keybindings"
 end
+-- minimenu/x: the minimap button's menu (master looter, 3 items still to roll).
+-- The badge itself is a texture the sim can't draw; the mockup pastes it on.
+if sec == "minimenu" then
+  _G.Minimap = CreateFrame("Frame", "Minimap", UIParent)
+  Minimap:SetSize(140, 140)
+  Minimap:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 760, -120)
+  local mm = Minimap:CreateTexture(nil, "BACKGROUND")
+  mm:SetAllPoints() mm:SetColorTexture(0.29, 0.38, 0.23, 1)
+  dofile(base .. "UI/Minimap.lua")
+  PEL.Bags.split = function() return { {}, {}, {} }, {} end
+  PEL.MinimapButton.build()
+  PEL.MinimapButton.updateCount()
+  PEL.MinimapButton.openMenu()
+  sec = nil
+end
 -- rollbtn/x: Settings > Roll with BiS and one custom button added
 if sec == "rollbtn" then
   PEL.Rules.addButton(PEL.state.cfg, "BIS")
@@ -202,7 +217,7 @@ elseif sec == "autodrop" then
   local dd = drops[2]
   if dd then dd:GetScript("OnClick")(dd) end
   PEL.UI.dropArrow = orig
-else
+elseif sec then
   PEL.UI:Open(sec, tab)
 end
 if screen:match("^raider") then PEL.db.roleOverride = "raider" end

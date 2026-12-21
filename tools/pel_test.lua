@@ -1583,6 +1583,53 @@ do
   if not okB then realprint("roll buttons: " .. tostring(errB)) fail = fail + 1 end
 end
 
+-- Minimap button: placed on the edge at the saved angle, /pxl minimap hides it
+do
+  local okM, errM = pcall(function()
+    local at
+    _G.Minimap = { GetWidth = function() return 140 end }
+    local savedCF = CreateFrame
+    CreateFrame = function(...)
+      local f = savedCF(...)
+      local shown = true
+      f.SetPoint = function(_, p, rel, rp, x, y) if p == "CENTER" and rel == _G.Minimap then at = { x, y } end end
+      f.SetShown = function(_, v) shown = v and true or false end
+      f.IsShown = function() return shown end
+      return f
+    end
+    dofile(base .. "UI/Minimap.lua")
+    PEL.db.settings.minimap = { angle = 0 }
+    local b = PEL.MinimapButton.build()
+    check("minimap: built", b ~= nil)
+    check("minimap: angle 0 is the right edge", at and math.abs(at[1] - 80) < 0.01 and math.abs(at[2]) < 0.01)
+    PEL.db.settings.minimap.angle = 90
+    PEL.MinimapButton.place()
+    check("minimap: angle 90 is the top", at and math.abs(at[1]) < 0.01 and math.abs(at[2] - 80) < 0.01)
+    local shown = PEL.MinimapButton.toggle()
+    check("minimap: /pxl minimap hides it and saves that", shown == false and PEL.db.settings.minimap.hide == true and not b:IsShown())
+    PEL.MinimapButton.toggle()
+    check("minimap: and shows it again", b:IsShown() and not PEL.db.settings.minimap.hide)
+    CreateFrame = savedCF
+
+    -- menu: staff get Roll window and trade timers, raiders don't
+    local MMB = PEL.MinimapButton
+    local function texts() local t = {} for _, it in ipairs(MMB.items()) do t[#t + 1] = it.text or "-" end return table.concat(t, ",") end
+    local oCM, oSplit = PEL.CanManage, PEL.Bags.split
+    PEL.CanManage = function() return true end
+    PEL.Bags.split = function() return { {}, {}, {} }, { {} } end
+    MMB.updateCount()
+    check("minimap: count is loot still to roll", MMB.count == 3)
+    check("minimap: staff menu", texts() == "Open window,Roll window,Trade timers,Settings,-,Hide minimap button")
+    check("minimap: trade timers shows the count", MMB.items()[3].hint == "3 to roll")
+    PEL.CanManage = function() return false end
+    MMB.updateCount()
+    check("minimap: raiders get no count", MMB.count == 0)
+    check("minimap: raider menu", texts() == "Open window,Settings,-,Hide minimap button")
+    PEL.CanManage, PEL.Bags.split = oCM, oSplit
+  end)
+  if not okM then realprint("minimap: " .. tostring(errM)) fail = fail + 1 end
+end
+
 -- Sync website import: master looter only
 do
   local okS, errS = pcall(function()

@@ -27,3 +27,4 @@ Keys.lua
 Profiles.lua
 UI\Window.lua
 UI\Popup.lua
+UI\Minimap.lua

@@ -245,6 +245,7 @@ local HELP = {
   "/pxl roll || reserves || loot || trades || bags || autoloot || settings   open that section in its own window",
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
+  "/pxl minimap   hide or show the minimap button",
   "/pxl trade [player]   open a trade with your target or a player",
 }
 PEL.SLASH_HELP = HELP
@@ -262,6 +263,8 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
   elseif cmd == "class" then
     local who, cl = rest:match("^(.-)%s+(%S+)$")
     if who then PEL:SetClass(who, cl) else PEL:Print("/pxl class <player> <class>   e.g. /pxl class Seebo shaman") end
+  elseif cmd == "minimap" then
+    PEL.MinimapButton.toggle()
   elseif cmd == "missing" then
     PEL.Announce.postMissing()
   elseif cmd == "trade" then
