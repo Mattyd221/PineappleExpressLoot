@@ -3,7 +3,7 @@
 ## Notes: Loot system for Pineapple Express: soft reserves, weighted rolls, awards and history.
 ## Author: Pineapple Express
 ## IconTexture: Interface\AddOns\PineappleExpressLoot\Art\logo
-## Version: 1.0.4
+## Version: 1.0.5
 ## SavedVariables: PineappleLootDB
 
 Libs\LibStub\LibStub.lua

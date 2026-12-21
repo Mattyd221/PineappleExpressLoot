@@ -3203,25 +3203,14 @@ local function masterLooterGroups()
     } },
     { title = "Auto-loot", rows = {
       { label = "If the target can't take the item", desc = "Keep it, ask each time, or leave it on the corpse", make = function(h)
-          local btns = {}
-          local x = -16
-          for i = 3, 1, -1 do
-            local o = ({ { "keep", "Keep" }, { "ask", "Ask me" }, { "leave", "Leave" } })[i]
-            local b = button(h, o[2], 64, 22, function()
-              Bags.settings().autoFallback = o[1] PEL:Fire("AUTO")
-            end)
-            b:SetPoint("RIGHT", x, 0)
-            x = x - 68
-            b.mode = o[1]
-            btns[#btns + 1] = b
-          end
-          return function()
-            for _, b in ipairs(btns) do
-              local on = (Bags.settings().autoFallback or "keep") == b.mode
-              b.tone = on and "active" or nil
-              b:Enable()
-            end
-          end
+          -- a choice from a set is always a dropdown
+          local OPTS = { { value = "keep", text = "Keep it" }, { value = "ask", text = "Ask me" }, { value = "leave", text = "Leave it" } }
+          local dd = dropdown(h, 120, 22, function() return OPTS end, function(v)
+            Bags.settings().autoFallback = v
+            PEL:Fire("AUTO")
+          end)
+          dd:SetPoint("RIGHT", -16, 0)
+          return function() dd:SetValue(Bags.settings().autoFallback or "keep") end
         end },
       { label = "Disenchanter", desc = "Who @DE in an auto-loot rule means", make = function(h)
           local eb = inputBox(h, 190)

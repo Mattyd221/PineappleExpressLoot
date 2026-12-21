@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.5 (December 2026)
+
+- Settings > Master looter: "If the target can't take the item" is now a dropdown (Keep it, Ask me, Leave it). The old buttons didn't show the choice after a click.
+
 ## 1.0.4 (December 2026)
 
 - The master looter's Roll window countdown bar now moves smoothly, like the raider roll popup, instead of in one-second steps.
