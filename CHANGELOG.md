@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (December 2026)
+
+- Options > AddOns now lists Pineapple Express Loot, with a button that opens the window.
+- New Settings > General tab (everyone): show or hide the minimap button.
+- The gold border now runs around the whole of every window.
+- The guild-rules note only shows on Settings pages that have guild rules.
 ## 1.0.1 (December 2026)
 
 - Roll buttons are now your own: change them in Settings > Roll any time. The master looter's set is the one the raid rolls with, and a tag shows which set is in use.

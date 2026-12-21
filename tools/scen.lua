@@ -108,6 +108,13 @@ if sec == "rollbtn" or sec == "rollbtnoff" then
   PEL.Rules.addButton(mine)
   sec, tab = "prefs", "Roll"
 end
+-- prefs/General: the minimap module loaded so its toggle reads the real state
+if sec == "prefs" and tab == "General" then
+  _G.Minimap = CreateFrame("Frame", "Minimap", UIParent)
+  Minimap:SetSize(140, 140)
+  dofile(base .. "UI/Minimap.lua")
+  PEL.MinimapButton.build()
+end
 -- rosteredit/x: Reserves > Roster with the edit card open on one player
 if sec == "rosteredit" then
   PEL.UI.pendingRosterEdit = "Kalaena"

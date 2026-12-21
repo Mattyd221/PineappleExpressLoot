@@ -51,6 +51,7 @@ local function build()
   f:SetScript("OnDragStart", function(self) self:StartMoving() end)
   f:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
   S.edged(f, C.bg, C.outer)
+  S.outline(f, C.outer)
   if PEL.UI.applyScale then PEL.UI.applyScale(f, "popup") end
   if PEL.UI.scaleGrip then PEL.UI.scaleGrip(f, "popup") end
 

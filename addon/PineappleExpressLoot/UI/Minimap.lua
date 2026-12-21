@@ -85,6 +85,7 @@ local function buildMenu()
   f:SetWidth(MENU_W)
   if f.SetClampedToScreen then f:SetClampedToScreen(true) end
   S.edged(f, C.bg, C.gold)
+  S.outline(f, C.gold)
   -- just the list: no header or footer (the tooltip has the name and the hints)
   f.rows = {}
   -- a click anywhere else closes the menu (the badge too, so it toggles)
@@ -272,6 +273,16 @@ if PEL.On then
   PEL:On("BAGS", soon)
   PEL:On("DATA", soon)
   PEL:On("ROLE", soon)
+end
+
+-- Settings > General: show or hide the button (no chat message).
+function MM.isShown() return not opts().hide end
+function MM.setShown(on)
+  local o = opts()
+  o.hide = not on
+  if not button then MM.build() end
+  if button then button:SetShown(on and true or false) end
+  if not on then MM.closeMenu() end
 end
 
 -- /pxl minimap: hide or show the button. Returns the new shown state.

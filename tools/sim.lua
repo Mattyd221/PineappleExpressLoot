@@ -231,7 +231,15 @@ local function walk(f, clip)
     local e = { k = "fs", x = r.x + 6, y = r.y, w = r.w - 12, h = r.h, text = plain(f.text), size = 13, c = { 0.925, 0.91, 0.875, 1 }, jh = "LEFT", jv = "MIDDLE", clip = myclip }
     out[#out + 1] = e
   end
-  for _, c in ipairs(f.kids) do walk(c, myclip) end
+  -- like the game: a child with a higher frame level draws on top
+  local kids = {}
+  for i, c in ipairs(f.kids) do kids[#kids + 1] = { c, i } end
+  table.sort(kids, function(a, b)
+    local la, lb = tonumber(a[1].level) or 0, tonumber(b[1].level) or 0
+    if la ~= lb then return la < lb end
+    return a[2] < b[2]
+  end)
+  for _, c in ipairs(kids) do walk(c[1], myclip) end
 end
 
 function sim.install()

@@ -3,8 +3,8 @@
 # Pineapple Express Loot
 
 A loot system for the guild **Pineapple Express** on **WoW Forever** (client 1.60, `## Interface: 16001`).
-It runs soft reserves, weighted rolls, awards, plus ones and trades in game, and comes with a
-companion website where raiders can look up their reserves and wins.
+It runs soft reserves, weighted rolls, awards, plus ones and trades in game. An optional companion
+website lets raiders look up their reserves and wins; the addon works fully without it.
 
 Hobby project, built for one guild's rules. It works with master loot only.
 
@@ -13,16 +13,18 @@ Hobby project, built for one guild's rules. It works with master loot only.
 | Folder | What it is |
 |---|---|
 | `addon/PineappleExpressLoot/` | The WoW addon. This is what you install. |
-| `web/` | The website (Node 22 + SQLite, runs in Docker). See [web/README.md](web/README.md). |
+| `web/` | Optional companion website (Node 22 + SQLite, runs in Docker). Not needed to use the addon. See [web/README.md](web/README.md). |
 | `tools/` | Offline test suite and a headless UI renderer, used to develop the addon without the game. |
 | `docs/` | Command list and logo. |
 
-## Installing the addon
+## Install
 
-1. Copy the `addon/PineappleExpressLoot` folder into
-   `World of Warcraft\_forever_\Interface\AddOns\`.
-2. Restart the game client fully (a `/reload` is not enough the first time).
-3. Type `/pxl` in game.
+1. Download `PineappleExpressLoot.zip` from the [latest release](https://github.com/spyhunt3d-cyber/PineappleExpressLoot/releases/latest).
+2. Extract it into `World of Warcraft\_forever_\Interface\AddOns\`. You should end up with
+   `AddOns\PineappleExpressLoot\PineappleExpressLoot.toc`.
+3. Start the game (or restart it fully if it was running; a `/reload` won't load a new addon) and
+   make sure Pineapple Express Loot is enabled in the AddOns list.
+4. Type `/pxl`, click the minimap button, or open Options > AddOns > Pineapple Express Loot.
 
 Everyone in the raid should run the same version: the roll popup, the roll buttons and live
 sharing all talk to each other over addon messages.
@@ -98,7 +100,9 @@ list.
 
 Raiders can whisper the master looter `!sr` (their reserves and weeks) or `!plusone`.
 
-## Website
+## Website (optional)
+
+You don't need the website to use the addon. It's for guilds that want a page outside the game.
 
 Raiders look up their reserves, weeks and wins with no sign-in. Officers sign in with Discord to
 import Softres.it reserves, sync with the addon's export string, and see the change history.

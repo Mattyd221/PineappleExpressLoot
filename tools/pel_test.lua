@@ -1685,6 +1685,10 @@ do
     check("minimap: /pxl minimap hides it and saves that", shown == false and PEL.db.settings.minimap.hide == true and not b:IsShown())
     PEL.MinimapButton.toggle()
     check("minimap: and shows it again", b:IsShown() and not PEL.db.settings.minimap.hide)
+    PEL.MinimapButton.setShown(false)
+    check("minimap: Settings > General hides it", not b:IsShown() and not PEL.MinimapButton.isShown() and PEL.db.settings.minimap.hide == true)
+    PEL.MinimapButton.setShown(true)
+    check("minimap: and shows it", b:IsShown() and PEL.MinimapButton.isShown())
     CreateFrame = savedCF
 
     -- menu: staff get Roll window and trade timers, raiders don't
@@ -1704,6 +1708,31 @@ do
     PEL.CanManage, PEL.Bags.split = oCM, oSplit
   end)
   if not okM then realprint("minimap: " .. tostring(errM)) fail = fail + 1 end
+end
+
+-- Options > AddOns: one entry with a button that opens the window
+do
+  local okO, errO = pcall(function()
+    local reg, opened, hidden = {}, false, false
+    _G.Settings = {
+      RegisterCanvasLayoutCategory = function(f, name) reg.frame, reg.name = f, name return { id = 1 } end,
+      RegisterAddOnCategory = function(cat) reg.cat = cat end,
+    }
+    _G.SettingsPanel = { IsShown = function() return true end, Hide = function() hidden = true end }
+    local oHide = _G.HideUIPanel
+    _G.HideUIPanel = function(f) f:Hide() end
+    dofile(base .. "UI/Options.lua")
+    PEL.OptionsPanel.register()
+    check("options: listed under AddOns by name", reg.name == "Pineapple Express Loot" and reg.cat ~= nil and PEL.OptionsPanel.registered)
+    local oOpen = PEL.UI.Open
+    PEL.UI.Open = function() opened = true end
+    PEL.OptionsPanel.open()
+    check("options: the button closes Options and opens the window", opened and hidden)
+    PEL.UI.Open = oOpen
+    _G.HideUIPanel = oHide
+    _G.Settings, _G.SettingsPanel = nil, nil
+  end)
+  if not okO then realprint("options: " .. tostring(errO)) fail = fail + 1 end
 end
 
 -- Sync website import: master looter only

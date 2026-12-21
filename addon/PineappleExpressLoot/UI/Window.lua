@@ -97,6 +97,29 @@ local function edged(frame, fillColor, edgeColor)
   return e, f
 end
 
+-- A window's outer border, drawn above everything inside it. The edge from
+-- edged() sits in the window's own background, so a title bar or sidebar
+-- that fills the window covers it; this one can't be covered.
+local function outline(frame, color)
+  local o = CreateFrame("Frame", nil, frame)
+  o:SetAllPoints()
+  o:SetFrameLevel((tonumber(frame:GetFrameLevel()) or 0) + 100)
+  if o.EnableMouse then o:EnableMouse(false) end
+  local function line(p1, p2, w, h)
+    local t = o:CreateTexture(nil, "OVERLAY")
+    t:SetPoint(p1) t:SetPoint(p2)
+    if w then t:SetWidth(w) else t:SetHeight(h) end
+    setColor(t, color)
+    return t
+  end
+  o.top = line("TOPLEFT", "TOPRIGHT", nil, 1)
+  o.bottom = line("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
+  o.left = line("TOPLEFT", "BOTTOMLEFT", 1)
+  o.right = line("TOPRIGHT", "BOTTOMRIGHT", 1)
+  frame.outline = o
+  return o
+end
+
 local function button(parent, text, w, h, onClick, primary)
   local b = CreateFrame("Button", nil, parent)
   b:SetSize(w, h)
@@ -365,6 +388,7 @@ local function openMenu(anchor, options, current, onPick)
     menu:SetFrameStrata("FULLSCREEN_DIALOG")
     if menu.SetClampedToScreen then menu:SetClampedToScreen(true) end
     edged(menu, C.bg, C.gold)
+    outline(menu, C.gold)
     menu.items = {}
     -- an invisible layer over the screen: a click outside the menu closes it
     local cat = CreateFrame("Button", nil, UIParent)
@@ -923,8 +947,8 @@ local function buildSettings(parent, defs)
   local y = 0
   local ROW = 40
 
-  -- info banner, as in the Settings mockups
-  do
+  -- info banner, as in the Settings mockups (only on pages with guild rules)
+  if (defs.rules and #defs.rules > 0) or defs.buttons then
     local bn = box(parent, C.goldBg, C.goldEdge)
     bn:SetPoint("TOPLEFT", 0, 0)
     bn:SetPoint("TOPRIGHT", 0, 0)
@@ -998,7 +1022,8 @@ local function buildSettings(parent, defs)
       row.minus:SetPoint("RIGHT", -182, 0)
     else
       row.check = toggle(holder, function(self)
-        PEL.db.settings.prefs[def.key] = self:GetChecked() and true or false
+        local on = self:GetChecked() and true or false
+        if def.set then def.set(on) else PEL.db.settings.prefs[def.key] = on end
         PEL:Fire("DATA")
       end)
       row.check:SetPoint("RIGHT", -120, 0)
@@ -1169,7 +1194,8 @@ local function buildSettings(parent, defs)
           row.tag:Set("Master looter", "red")
         end
       else
-        row.check:SetChecked(PEL.db.settings.prefs[row.def.key] ~= false)
+        if row.def.get then row.check:SetChecked(row.def.get() and true or false)
+        else row.check:SetChecked(PEL.db.settings.prefs[row.def.key] ~= false) end
         row.tag:Set("Everyone", "gray")
       end
     end
@@ -2359,6 +2385,14 @@ B["reserves/Import"] = function(p)
 end
 
 local RULE_DEFS = {
+  -- Settings > General: personal, for everyone
+  general = {
+    prefs = {
+      { key = "minimap", label = "Show minimap button", desc = "The round badge on the minimap edge. /pxl minimap does the same.",
+        get = function() return PEL.MinimapButton and PEL.MinimapButton.isShown() end,
+        set = function(on) if PEL.MinimapButton then PEL.MinimapButton.setShown(on) end end },
+    },
+  },
   reserves = {
     rules = {
       { key = "reservesPerPlayer", label = "Reserves per player", desc = "Soft reserves each raider can hold", min = 1, max = 4 },
@@ -3067,6 +3101,7 @@ local function customSettings(parent, groups, opts)
   return function() for _, fn in ipairs(refreshers) do fn() end end
 end
 
+B["prefs/General"] = function(p) return buildSettings(p, RULE_DEFS.general) end
 B["prefs/Roll"] = function(p) return buildSettings(p, RULE_DEFS.roll) end
 B["prefs/Reserves"] = function(p) return buildSettings(p, RULE_DEFS.reserves) end
 B["prefs/Distribution"] = function(p) return buildSettings(p, RULE_DEFS.dist) end
@@ -3431,7 +3466,7 @@ B["prefs/Profiles"] = function(p)
   end
 end
 
-UI.style = { C = C, button = button, label = label, box = box, chip = chip, edged = edged, fill = fill, setColor = setColor, hex = hex, setFont = setFont }
+UI.style = { C = C, button = button, label = label, box = box, chip = chip, edged = edged, outline = outline, fill = fill, setColor = setColor, hex = hex, setFont = setFont }
 local SECTIONS = {
   -- popout: never drawn inside the main window; its menu entry opens its own window
   { key = "roll", label = "Roll", popout = true, tabs = { "Roll order" } },
@@ -3442,7 +3477,7 @@ local SECTIONS = {
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
   { key = "bags", label = "Loot timers", ml = true, popout = true, tabs = { "Bags" } },
   { key = "auto", label = "Auto-loot", ml = true, tabs = { "Rules" } },
-  { key = "prefs", label = "Settings", tabs = { "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } },
+  { key = "prefs", label = "Settings", tabs = { "General", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } },
 }
 local byKey = {}
 for _, s in ipairs(SECTIONS) do byKey[s.key] = s end
@@ -3791,6 +3826,7 @@ function UI:Build()
   if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER") end
   makeMovable(f, "main")
   edged(f, C.bg, C.outer)
+  outline(f, C.outer)
   if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow") end
   -- Escape always closes the main window, even with popouts or the roll popup
   -- open. The Roll and Bags pop-outs and the roll popup close on the next Escape.
@@ -4073,6 +4109,7 @@ function UI:BuildDetached(sec)
   end
   makeMovable(f, sec.key)
   edged(f, C.bg, C.outer)
+  outline(f, C.outer)
   -- the small pop-outs (Roll, Bags) close with Escape too; closing the Roll
   -- window never cancels the roll, it only hides it
   if (sec.key == "roll" or sec.key == "bags") and UISpecialFrames then
@@ -4113,6 +4150,7 @@ function UI:BuildBags()
   if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER", 300, 120) end
   makeMovable(f, "bags")
   edged(f, { 0.06, 0.065, 0.06, 0.92 }, C.outer)
+  outline(f, C.outer)
   applyScale(f, "bags")
   scaleGrip(f, "bags")
   if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow_bags") end
@@ -4290,6 +4328,7 @@ function UI:BuildRollStrip()
   if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER", -260, 80) end
   makeMovable(f, "roll")
   edged(f, { 0.06, 0.065, 0.06, 0.94 }, C.outer)
+  outline(f, C.outer)
   applyScale(f, "roll")
   scaleGrip(f, "roll")
   if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow_roll") end
