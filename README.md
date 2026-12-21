@@ -131,5 +131,10 @@ Website tests: `cd web && npm test`.
   (`Libs/LibDeflate/LICENSE.txt`).
 - LibStub, public domain.
 - BiS data from [WoWSims](https://github.com/wowsims), MIT licence (`LICENSE-WoWSims.txt`).
-- Fonts: Inter and Plus Jakarta Sans, SIL Open Font License 1.1.
+- Fonts: Inter and Plus Jakarta Sans, SIL Open Font License 1.1 (`Fonts/OFL-*.txt`).
 - OneForAll BiS data belongs to its author: the addon reads it at runtime and does not include it.
+
+## License
+
+The addon and website code are under the [MIT License](LICENSE). The bundled fonts, libraries and
+BiS data keep their own licences, listed above and at the end of the LICENSE file.
