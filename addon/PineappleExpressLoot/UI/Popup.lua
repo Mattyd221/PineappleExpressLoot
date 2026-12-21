@@ -91,7 +91,8 @@ local function build()
   f.bar = f:CreateTexture(nil, "OVERLAY")
   f.bar:SetPoint("BOTTOMLEFT", 1, 1)
   f.bar:SetHeight(3)
-  S.setColor(f.bar, C.gold)
+  -- green, so the countdown never reads as part of the gold border
+  S.setColor(f.bar, C.green)
 
   -- item
   f.itemRow = CreateFrame("Button", nil, f)

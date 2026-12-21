@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3 (December 2026)
+
+- Roll countdown bars (roll popup and Roll window) are green, so they no longer blend into the gold border.
+- Window borders stay at least one screen pixel wide, so they don't disappear on a scaled-down window.
 ## 1.0.2 (December 2026)
 
 - Options > AddOns now lists Pineapple Express Loot, with a button that opens the window.

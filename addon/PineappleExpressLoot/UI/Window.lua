@@ -100,6 +100,8 @@ end
 -- A window's outer border, drawn above everything inside it. The edge from
 -- edged() sits in the window's own background, so a title bar or sidebar
 -- that fills the window covers it; this one can't be covered.
+local OUTLINES = setmetatable({}, { __mode = "k" })   -- frame -> its border (kept off the frame table)
+local function fitOutline(f) local o = OUTLINES[f] if o then o.fit() end end
 local function outline(frame, color)
   local o = CreateFrame("Frame", nil, frame)
   o:SetAllPoints()
@@ -116,7 +118,28 @@ local function outline(frame, color)
   o.bottom = line("BOTTOMLEFT", "BOTTOMRIGHT", nil, 1)
   o.left = line("TOPLEFT", "BOTTOMLEFT", 1)
   o.right = line("TOPRIGHT", "BOTTOMRIGHT", 1)
-  frame.outline = o
+  -- A scaled-down window can make a 1-unit line thinner than one screen pixel,
+  -- and the game then drops it. Keep each side at least one real pixel wide.
+  function o.fit()
+    local px = 1
+    local _, ph = nil, nil
+    if GetPhysicalScreenSize then _, ph = GetPhysicalScreenSize() end
+    local es = tonumber(frame.GetEffectiveScale and frame:GetEffectiveScale())
+    ph = tonumber(ph)
+    if ph and ph > 0 and es and es > 0 then
+      local onePixel = 768 / ph / es            -- one screen pixel, in this window's units
+      px = math.max(1, math.floor(1 / onePixel + 0.5)) * onePixel
+    end
+    o.top:SetHeight(px) o.bottom:SetHeight(px)
+    o.left:SetWidth(px) o.right:SetWidth(px)
+    return px
+  end
+  o.fit()
+  if frame.HookScript then
+    frame:HookScript("OnShow", function() o.fit() end)
+    frame:HookScript("OnSizeChanged", function() o.fit() end)
+  end
+  OUTLINES[frame] = o
   return o
 end
 
@@ -3690,10 +3713,11 @@ end
 -- keep the top-left corner where it is while the scale changes
 local function setScaleKeepCorner(f, ns)
   local s, left, top = tonumber(f:GetScale()) or 1, tonumber(f:GetLeft()), tonumber(f:GetTop())
-  if not (left and top) then f:SetScale(ns) return end
+  if not (left and top) then f:SetScale(ns) fitOutline(f) return end
   f:SetScale(ns)
   f:ClearAllPoints()
   f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * s / ns, top * s / ns)
+  fitOutline(f)
 end
 local function scaleGrip(f, key)
   local g = CreateFrame("Button", nil, f)
@@ -3761,6 +3785,7 @@ end
 local function applyScale(f, key)
   local s = savedScale(key)
   if s and s >= SCALE_MIN and s <= SCALE_MAX then f:SetScale(s) end
+  fitOutline(f)
 end
 UI.scaleGrip, UI.applyScale, UI.setScaleKeepCorner = scaleGrip, applyScale, setScaleKeepCorner
 
@@ -4374,7 +4399,8 @@ function UI:BuildRollStrip()
   setColor(barBg, { 0.09, 0.15, 0.115, 1 })
   local bar = f:CreateTexture(nil, "OVERLAY")
   bar:SetPoint("TOPLEFT", 1, -57) bar:SetHeight(3)
-  setColor(bar, C.gold)
+  -- green, so the countdown never reads as part of the gold border
+  setColor(bar, C.green)
 
   -- column heads
   local heads = {}
