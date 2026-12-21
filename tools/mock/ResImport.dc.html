@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Soft reserves import</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.mut{color:#a0a6b2}
+.tab{padding:8px 16px;border-radius:999px;font-size:14px;font-weight:600;color:#a0a6b2}
+.tab.on{background:#d8b25a;color:#1a1406}
+.card{background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px}
+.lbl{font-size:12px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700;color:#a0a6b2}
+.kv{display:flex;justify-content:space-between;font-size:14px}
+</style>
+</helmet>
+<div style="width:1000px;height:680px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="font-size:22px;font-weight:700">Soft reserves</div>
+<div style="display:flex;gap:6px;background:#14161c;padding:4px;border-radius:999px;border:1px solid #2a2e38"><span class="tab">By player</span><span class="tab">By item (stacks)</span><span class="tab on">Import</span></div>
+</div>
+<div style="display:flex;gap:16px;flex:1;min-height:0">
+<div class="card" style="flex:1.2">
+<div class="lbl">1 · Paste the Softres.it export</div>
+<div style="flex:1;border:1px solid #343a46;border-radius:10px;background:#0f1116;padding:14px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.6;color:#a0a6b2;word-break:break-all">eNpVkM1OwzAQhF9lteeqUlsQ4oQ4cOAFqsTdKFYSJzYb2yS0Wfe+7QYBnPbbmdmd+axNVmLQa9KEjQgl0BqhXmcrRUDXcqXbEOkNnh7mnT7TB6k7DYqPzlWUA7SqoIQz9GYGFRvTdDW/wC8Q+ZpZDAZIhNmj2VV4nO3LlMsjv2XgLHQ+FKKkZv2k1Xt8bdIRvoo1Hhrhx7p9yQjAk+sJd0QXaUBTRqUmu5y6ThjfgY…</div>
+<div style="display:flex;gap:10px"><button type="button" style="height:44px;border:1px solid #343a46;border-radius:10px;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;padding:0 16px;cursor:pointer">Paste CSV instead</button></div>
+</div>
+<div style="flex:1;display:flex;flex-direction:column;gap:12px">
+<div class="card">
+<div class="lbl">2 · What was found</div>
+<div class="kv"><span class="mut">Instance</span><b>Barrow Deeps</b></div>
+<div class="kv"><span class="mut">Raiders</span><b>6</b></div>
+<div class="kv"><span class="mut">Reserves</span><b>10</b></div>
+<div class="kv"><span class="mut">Counts for raid week</span><b style="color:#d8b25a">Week of Dec 15</b></div>
+<div style="font-size:13px;color:#7ddc9a">Weeks added: 10. Importing the same week twice never counts it twice.</div>
+</div>
+<div class="card" style="border-color:#4a3a1a">
+<div class="lbl" style="color:#d8b25a">Needs a look</div>
+<div style="font-size:13px;line-height:1.6">Tempo is not in the roster yet.<br>Siid is a trial: reserves count for weeks, but can't win while a main raider wants it.</div>
+</div>
+<button type="button" style="height:56px;border:0;border-radius:10px;background:#d8b25a;color:#1a1406;font-size:16px;font-weight:700;cursor:pointer">Import and count this week</button>
+<button type="button" style="height:44px;border:1px solid #343a46;border-radius:10px;background:transparent;color:#a0a6b2;font-size:14px;font-weight:600;cursor:pointer">Cancel</button>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1000,"height":680}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

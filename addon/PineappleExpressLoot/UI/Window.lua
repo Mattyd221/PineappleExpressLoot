@@ -1,0 +1,4530 @@
+-- UI/Window.lua: the /pl window. One window, a section menu on the left,
+-- tabs along the top, and a Settings tab at the end of every section.
+local _, PEL = ...
+PEL = PEL or (_G.PEL_TEST or {})
+local R, U = PEL.Rules, PEL.Util
+
+local UI = {}
+PEL.UI = UI
+
+local C = {
+  bg    = { 0.051, 0.055, 0.051, 0.98 },   -- #070b09 near-black green
+  btn   = { 0.098, 0.102, 0.098, 1 },        -- #0f1812
+  btnHi = { 0.141, 0.145, 0.141, 1 },        -- #17261d
+  edge  = { 0.180, 0.188, 0.180, 1 },        -- #1f3328 (buttons, inputs)
+  outer = { 0.878, 0.706, 0.227, 1 },        -- pineapple gold #e0b43a: outer window border only
+  panel = { 0.051, 0.055, 0.051, 1 },
+  title = { 0.063, 0.106, 0.078, 1 },        -- #101b14 title bar (kept lighter than the body)
+  footer = { 0.020, 0.035, 0.027, 1 },
+  side  = { 0.051, 0.055, 0.051, 1 },        -- #050907
+  line  = { 0.125, 0.130, 0.125, 1 },        -- #152219
+  card  = { 0.094, 0.098, 0.094, 1 },        -- #0b110d
+  cardEdge = { 0.094, 0.098, 0.094, 1 },
+  rowLine  = { 0.098, 0.102, 0.098, 1 },
+  well  = { 0.031, 0.031, 0.031, 1 },        -- paste boxes
+  goldBg   = { 0.110, 0.102, 0.047, 1 },
+  goldEdge = { 0.290, 0.235, 0.086, 1 },
+  redEdge  = { 0.290, 0.150, 0.150, 1 },
+  onGold   = { 0.098, 0.075, 0.016, 1 },
+  text  = { 0.894, 0.933, 0.906 },           -- #e4eee7
+  muted = { 0.553, 0.627, 0.588 },           -- #8da096
+  gold  = { 0.878, 0.706, 0.227 },           -- #e0b43a
+  green = { 0.373, 0.769, 0.435 },           -- #5fc46f leaf
+  red   = { 0.953, 0.627, 0.627 },           -- #f3a0a0
+  bar   = { 0.051, 0.094, 0.067, 1 },        -- #113322 title and bottom bars
+  barText = { 0.70, 0.78, 0.73 },
+}
+
+local function setColor(tex, c)
+  if tex.SetColorTexture then tex:SetColorTexture(c[1], c[2], c[3], c[4] or 1)
+  else tex:SetTexture(c[1], c[2], c[3], c[4] or 1) end
+end
+
+local function fill(frame, c, layer)
+  local t = frame:CreateTexture(nil, layer or "BACKGROUND")
+  t:SetAllPoints()
+  setColor(t, c)
+  return t
+end
+
+-- Plus Jakarta Sans, shipped with the addon. Falls back to the client font.
+local FONT_REG = "Interface\\AddOns\\PineappleExpressLoot\\Fonts\\Jakarta-Medium.ttf"
+local FONT_BOLD = "Interface\\AddOns\\PineappleExpressLoot\\Fonts\\Jakarta-Bold.ttf"
+local function setFont(fs, size, bold)
+  local ok = fs:SetFont(bold and FONT_BOLD or FONT_REG, size, "")
+  if ok == false then fs:SetFont("Fonts\\ARIALN.TTF", size, "") end
+  if fs.SetShadowOffset then fs:SetShadowOffset(0, 0) end
+end
+UI.setFont = setFont
+
+-- The pot leaf mark (Art/leaf.tga is white on clear, so it takes any colour).
+local LEAF = "Interface\\AddOns\\PineappleExpressLoot\\Art\\leaf"
+local function leaf(parent, size, c)
+  local t = parent:CreateTexture(nil, "OVERLAY")
+  t:SetSize(size, size)
+  t:SetTexture(LEAF)
+  c = c or C.green
+  t:SetVertexColor(c[1], c[2], c[3], c[4] or 1)
+  return t
+end
+UI.leaf = leaf
+
+local function label(parent, size, c, justify)
+  local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  setFont(fs, size or 13, (size or 13) >= 15)
+  c = c or C.text
+  fs:SetTextColor(c[1], c[2], c[3])
+  fs:SetJustifyH(justify or "LEFT")
+  return fs
+end
+
+-- Width of a string, tolerant of the test stub.
+local function textWidth(fs, text)
+  local n = fs.GetStringWidth and fs:GetStringWidth()
+  if type(n) == "number" and n > 0 then return n end
+  return #(text or "") * 7
+end
+
+-- Flat button like the mockups: dark with a thin edge, gold fill when primary.
+local function edged(frame, fillColor, edgeColor)
+  local e = frame:CreateTexture(nil, "BACKGROUND")
+  e:SetAllPoints()
+  setColor(e, edgeColor)
+  local f = frame:CreateTexture(nil, "BORDER")
+  f:SetPoint("TOPLEFT", 1, -1)
+  f:SetPoint("BOTTOMRIGHT", -1, 1)
+  setColor(f, fillColor)
+  return e, f
+end
+
+local function button(parent, text, w, h, onClick, primary)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(w, h)
+  b.edge, b.fillTex = edged(b, primary and C.gold or C.btn, primary and C.gold or C.edge)
+  b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  setFont(b.text, 13, true)
+  b.text:SetPoint("CENTER", 0, 0)
+  b.primary, b.isEnabled = primary, true
+  b.minW = w
+  function b:SetText(t)
+    self.text:SetText(t)
+    local tw = textWidth(self.text, t)
+    self:SetWidth(math.max(self.minW, math.floor(tw + 28)))
+  end
+  function b:GetText() return self.text:GetText() end
+  local function paint(self, hover)
+    local fillC = self.primary and C.gold or C.btn
+    if hover and self.isEnabled then fillC = self.primary and { 0.94, 0.80, 0.36 } or C.btnHi end
+    setColor(self.fillTex, fillC)
+    local tc = not self.isEnabled and { 0.38, 0.45, 0.41 } or (self.primary and C.onGold or C.text)
+    local edgeC = self.primary and C.gold or C.edge
+    if self.isEnabled and not self.primary then
+      if self.tone == "danger" then tc = C.red edgeC = C.redEdge
+      elseif self.tone == "active" then tc = C.gold edgeC = C.gold end
+    end
+    setColor(self.edge, edgeC)
+    self.text:SetTextColor(tc[1], tc[2], tc[3])
+    if not self.isEnabled then setColor(self.fillTex, self.primary and { 0.33, 0.29, 0.14 } or C.btn) end
+  end
+  function b:Enable() self.isEnabled = true self:EnableMouse(true) paint(self) end
+  function b:Disable() self.isEnabled = false self:EnableMouse(false) paint(self) end
+  function b:IsEnabled() return self.isEnabled end
+  b:SetScript("OnEnter", function(self) paint(self, true) end)
+  b:SetScript("OnLeave", function(self) paint(self) end)
+  b:SetText(text)
+  paint(b)
+  if onClick then b:SetScript("OnClick", function(self, ...) if self.isEnabled then onClick(self, ...) end end) end
+  return b
+end
+
+local function byte(v) return math.floor(v * 255 + 0.5) end
+local function hex(c) return string.format("|cff%02x%02x%02x", byte(c[1]), byte(c[2]), byte(c[3])) end
+
+local function classColor(class)
+  local key = class and class:upper():gsub("%s", "")
+  local c = key and RAID_CLASS_COLORS and RAID_CLASS_COLORS[key]
+  if c then return string.format("|cff%02x%02x%02x", byte(c.r), byte(c.g), byte(c.b)) end
+  return "|cffffffff"
+end
+
+local function itemName(id, noRequest)
+  local info = PEL.Roll and PEL.Roll.info and PEL.Roll.info(id, noRequest)
+  if info and info.name then return info.name end
+  return "Item " .. tostring(id)
+end
+
+local function activeItems(name)
+  local out = {}
+  for id in pairs(PEL.state.active[name] or {}) do out[#out + 1] = id end
+  table.sort(out)
+  return out
+end
+
+local function weeksText(name, id)
+  local w = R.weeksFor(PEL.state, name, id)
+  if PEL.db.settings.prefs.showWeeks == false then return "" end
+  return "  " .. hex(C.gold) .. w .. (w == 1 and " wk" or " wks") .. "|r"
+end
+
+local function reserveText(name, id)
+  if not id then return hex(C.muted) .. "—|r" end
+  return itemName(id) .. weeksText(name, id)
+end
+
+----------------------------------------------------------------------
+-- A simple scrolling list. cols = { {title, x, width}, ... }
+----------------------------------------------------------------------
+-- A paste box you can see and click. Multi-line edit boxes need an explicit height,
+-- a background to click on, and a height that grows with the text.
+local function multiline(parent, x, y, width, height)
+  local holder = CreateFrame("Frame", nil, parent)
+  holder:SetPoint("TOPLEFT", x, -y)
+  holder:SetSize(width, height)
+  fill(holder, C.well)
+  holder:EnableMouse(true)
+
+  -- Border: grey at rest, gold while the box has focus.
+  local edges = {}
+  local function edge(p1, p2, w1, h1)
+    local t = holder:CreateTexture(nil, "BORDER")
+    t:SetPoint(p1)
+    t:SetPoint(p2)
+    if w1 then t:SetWidth(w1) end
+    if h1 then t:SetHeight(h1) end
+    edges[#edges + 1] = t
+    return t
+  end
+  edge("TOPLEFT", "TOPRIGHT", nil, 2)
+  edge("BOTTOMLEFT", "BOTTOMRIGHT", nil, 2)
+  edge("TOPLEFT", "BOTTOMLEFT", 2, nil)
+  edge("TOPRIGHT", "BOTTOMRIGHT", 2, nil)
+  local function setBorder(c) for _, t in ipairs(edges) do setColor(t, c) end end
+  setBorder(C.edge)
+
+  local sf = CreateFrame("ScrollFrame", nil, holder, "UIPanelScrollFrameTemplate")
+  sf:SetPoint("TOPLEFT", 6, -6)
+  sf:SetPoint("BOTTOMRIGHT", -28, 6)
+  local eb = CreateFrame("EditBox", nil, sf)
+  eb:SetMultiLine(true)
+  eb:SetFont(FONT_REG, 13, "")
+  eb:SetWidth(width - 42)
+  eb:SetHeight(height - 12)
+  eb:SetAutoFocus(false)
+  eb:SetMaxLetters(0)
+  eb:EnableMouse(true)
+  eb:SetTextInsets(2, 2, 2, 2)
+
+  -- Hint while empty and idle; a blinking caret while empty and focused.
+  local hint = label(holder, 13, C.muted)
+  hint:SetPoint("TOPLEFT", 12, -10)
+  hint:SetText("Click here, then press Ctrl+V to paste")
+  local caret = label(holder, 16, C.gold)
+  caret:SetPoint("TOPLEFT", 11, -8)
+  caret:SetText("||")
+  caret:Hide()
+
+  local focused, clock, on = false, 0, true
+  local function refresh()
+    local empty = (eb:GetText() or "") == ""
+    if focused then setBorder(C.gold) else setBorder(C.edge) end
+    if empty and not focused then hint:Show() else hint:Hide() end
+    if not (empty and focused) then caret:Hide() end
+  end
+  holder:SetScript("OnUpdate", function(_, elapsed)
+    if not focused or (eb:GetText() or "") ~= "" then return end
+    clock = clock + (type(elapsed) == "number" and elapsed or 0)
+    if clock >= 0.5 then
+      clock = 0
+      on = not on
+    end
+    if on then caret:Show() else caret:Hide() end
+  end)
+  eb:SetScript("OnEditFocusGained", function() focused, clock, on = true, 0, true refresh() end)
+  eb:SetScript("OnEditFocusLost", function() focused = false refresh() end)
+  eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  eb:SetScript("OnTextChanged", function(self)
+    local text = self:GetText() or ""
+    local _, newlines = text:gsub("\n", "")
+    local lines = math.floor(#text / 70) + newlines + 2
+    self:SetHeight(math.max(height - 12, lines * 15))
+    refresh()
+  end)
+  sf:SetScrollChild(eb)
+  holder:SetScript("OnMouseDown", function() eb:SetFocus() end)
+  sf:EnableMouse(true)
+  sf:SetScript("OnMouseDown", function() eb:SetFocus() end)
+  refresh()
+  return eb
+end
+
+-- A bordered box.
+local function box(parent, fillC, edgeC)
+  local f = CreateFrame("Frame", nil, parent)
+  f.edge, f.fillTex = edged(f, fillC or C.card, edgeC or C.cardEdge)
+  return f
+end
+
+local function hline(parent, c, y)
+  local t = parent:CreateTexture(nil, "ARTWORK")
+  t:SetPoint("TOPLEFT", 0, y or 0)
+  t:SetPoint("TOPRIGHT", 0, y or 0)
+  t:SetHeight(1)
+  setColor(t, c or C.rowLine)
+  return t
+end
+
+-- Small rounded-look label chip: chip(parent, "Officers", fg, bg, width)
+local CHIP = {
+  green = { fg = { 0.45, 0.85, 0.52 }, bg = { 0.090, 0.188, 0.114, 1 } },
+  gray  = { fg = { 0.553, 0.627, 0.588 }, bg = { 0.114, 0.118, 0.114, 1 } },
+  gold  = { fg = { 0.878, 0.706, 0.227 }, bg = { 0.133, 0.118, 0.043, 1 } },
+  red   = { fg = { 0.953, 0.627, 0.627 }, bg = { 0.165, 0.086, 0.094, 1 } },
+  item  = { fg = { 0.74, 0.80, 0.77 }, bg = { 0.114, 0.118, 0.114, 1 } },
+  dark  = { fg = { 0.894, 0.933, 0.906 }, bg = { 0.122, 0.126, 0.122, 1 } },
+  ms    = { fg = { 0.45, 0.85, 0.52 }, bg = { 0.082, 0.180, 0.106, 1 } },
+  os    = { fg = { 0.74, 0.80, 0.77 }, bg = { 0.114, 0.118, 0.114, 1 } },
+  tm    = { fg = { 0.553, 0.627, 0.588 }, bg = { 0.094, 0.098, 0.094, 1 } },
+  reserve = { fg = { 0.878, 0.706, 0.227 }, bg = { 0.157, 0.133, 0.047, 1 } },
+}
+local function chip(parent, text, kind, width)
+  local f = CreateFrame("Frame", nil, parent)
+  f.bgTex = fill(f, CHIP.gray.bg)
+  f.text = label(f, 11, CHIP.gray.fg, "CENTER")
+  f.text:SetPoint("CENTER", 0, 0)
+  f.fixedW = width or false
+  function f:Set(t, k, maxW)
+    local s = type(k) == "table" and k or CHIP[k or "gray"] or CHIP.gray
+    setColor(self.bgTex, s.bg)
+    self.text:SetTextColor(s.fg[1], s.fg[2], s.fg[3])
+    self.text:SetText(t or "")
+    local wd = self.fixedW or (textWidth(self.text, t) + 20)
+    if maxW and wd > maxW then wd = maxW self.text:SetWidth(maxW - 12) self.text:SetWordWrap(false) end
+    self:SetSize(wd, 22)
+  end
+  f:Set(text, kind)
+  return f
+end
+
+-- Gold on/off switch.
+-- Close x for every window: a red square behind a white x on hover.
+local CLOSE_HOVER = { 0.62, 0.16, 0.13, 1 }
+local function hoverClose(close)
+  close.hl = close:CreateTexture(nil, "BACKGROUND")
+  close.hl:SetAllPoints()
+  setColor(close.hl, CLOSE_HOVER)
+  close.hl:Hide()
+  close:SetScript("OnEnter", function(self) self.hl:Show() self.x:SetTextColor(1, 1, 1) end)
+  close:SetScript("OnLeave", function(self) self.hl:Hide() self.x:SetTextColor(C.muted[1], C.muted[2], C.muted[3]) end)
+  return close
+end
+UI.hoverClose = hoverClose
+
+local function toggle(parent, onClick)
+  local b = CreateFrame("Button", nil, parent)
+  b:SetSize(38, 22)
+  b.track = b:CreateTexture(nil, "BACKGROUND")
+  b.track:SetAllPoints()
+  b.knob = b:CreateTexture(nil, "ARTWORK")
+  b.knob:SetSize(16, 16)
+  b.checked = false
+  function b:SetChecked(v)
+    self.checked = v and true or false
+    setColor(self.track, self.checked and C.gold or { 0.20, 0.21, 0.20, 1 })
+    setColor(self.knob, self.checked and C.onGold or C.muted)
+    self.knob:ClearAllPoints()
+    self.knob:SetPoint(self.checked and "RIGHT" or "LEFT", self.checked and -3 or 3, 0)
+  end
+  function b:GetChecked() return self.checked end
+  b:SetScript("OnClick", function(self)
+    if not self:IsEnabled() then return end
+    self:SetChecked(not self.checked)
+    if onClick then onClick(self) end
+  end)
+  b.isEnabled = true
+  function b:IsEnabled() return self.isEnabled end
+  function b:Enable() self.isEnabled = true self:SetAlpha(1) end
+  function b:Disable() self.isEnabled = false self:SetAlpha(0.45) end
+  b:SetChecked(false)
+  return b
+end
+
+----------------------------------------------------------------------
+-- Dropdowns. Anything you pick from a set of values is a dropdown: a button
+-- showing the current choice with a small arrow; clicking it opens the list of
+-- choices under it. One shared menu; clicking anywhere else closes it.
+-- options: { { value = v, text = "Shown" }, ... }
+----------------------------------------------------------------------
+local menu
+local function closeMenu()
+  if menu then menu:Hide() menu.catcher:Hide() menu.owner = nil end
+end
+local function openMenu(anchor, options, current, onPick)
+  if menu and menu:IsShown() and menu.owner == anchor then closeMenu() return end
+  if not menu then
+    menu = CreateFrame("Frame", "PineappleLootMenu", UIParent)
+    menu:SetFrameStrata("FULLSCREEN_DIALOG")
+    if menu.SetClampedToScreen then menu:SetClampedToScreen(true) end
+    edged(menu, C.bg, C.gold)
+    menu.items = {}
+    -- an invisible layer over the screen: a click outside the menu closes it
+    local cat = CreateFrame("Button", nil, UIParent)
+    cat:SetAllPoints(UIParent)
+    cat:SetFrameStrata("FULLSCREEN")
+    cat:SetScript("OnClick", closeMenu)
+    cat:Hide()
+    menu.catcher = cat
+    UI.menu = menu
+    if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootMenu") end
+  end
+  -- match the scale of the window the dropdown sits in
+  local es, us = tonumber(anchor.GetEffectiveScale and anchor:GetEffectiveScale()), tonumber(UIParent.GetEffectiveScale and UIParent:GetEffectiveScale())
+  if es and us and us > 0 then menu:SetScale(es / us) end
+  local ROW_H = 24
+  local w = tonumber(anchor:GetWidth()) or 120
+  for i, o in ipairs(options) do
+    local it = menu.items[i]
+    if not it then
+      it = CreateFrame("Button", nil, menu)
+      it:SetHeight(ROW_H)
+      it.hl = it:CreateTexture(nil, "BACKGROUND")
+      it.hl:SetAllPoints()
+      setColor(it.hl, C.btnHi)
+      it.hl:Hide()
+      it.text = label(it, 13, C.text)
+      it.text:SetPoint("LEFT", 10, 0)
+      it:SetScript("OnEnter", function(self) self.hl:Show() end)
+      it:SetScript("OnLeave", function(self) self.hl:Hide() end)
+      menu.items[i] = it
+    end
+    it:ClearAllPoints()
+    it:SetPoint("TOPLEFT", 1, -1 - (i - 1) * ROW_H)
+    it:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * ROW_H)
+    local on = (o.value == current)
+    it.text:SetText(o.text)
+    local tc = on and C.gold or C.text
+    it.text:SetTextColor(tc[1], tc[2], tc[3])
+    w = math.max(w, math.floor(textWidth(it.text, o.text) + 30))
+    it.pick = function() closeMenu() onPick(o.value) end
+    it:SetScript("OnClick", it.pick)
+    it:Show()
+  end
+  for i = #options + 1, #menu.items do menu.items[i]:Hide() end
+  menu:SetSize(w, #options * ROW_H + 2)
+  menu:ClearAllPoints()
+  menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+  menu.owner = anchor
+  menu.catcher:Show()
+  menu:Show()
+end
+
+-- Make a button look like a dropdown: text on the left, a small arrow on the right.
+function UI.dropArrow(b)
+  b.text:ClearAllPoints()
+  b.text:SetPoint("LEFT", 10, 0)
+  b.text:SetPoint("RIGHT", -22, 0)
+  b.text:SetJustifyH("LEFT")
+  -- a small down-pointing triangle drawn from 1px lines
+  for i = 0, 3 do
+    local t = b:CreateTexture(nil, "OVERLAY")
+    t:SetSize(7 - i * 2, 1)
+    t:SetPoint("CENTER", b, "RIGHT", -12, 2 - i)
+    setColor(t, C.muted)
+  end
+  function b:SetText(t)
+    self.text:SetText(t)
+    self:SetWidth(math.max(self.minW, math.floor(textWidth(self.text, t) + 40)))
+  end
+end
+UI.openMenu, UI.closeMenu = openMenu, closeMenu
+
+-- getOptions() returns the choices (called each time it opens, so they can change);
+-- onPick(value) is called with the chosen value. dd:SetValue(v) shows a value.
+local function dropdown(parent, w, h, getOptions, onPick)
+  local dd
+  dd = button(parent, "", w, h, function(self)
+    openMenu(self, getOptions(), self.value, function(v)
+      self:SetValue(v)
+      if onPick then onPick(v) end
+    end)
+  end)
+  UI.dropArrow(dd)
+  function dd:SetValue(v)
+    self.value = v
+    for _, o in ipairs(getOptions()) do
+      if o.value == v then self:SetText(o.text) return end
+    end
+    self:SetText(v == nil and "" or tostring(v))
+  end
+  function dd:GetValue() return self.value end
+  return dd
+end
+
+
+local QUALITY_RGB = {
+  [0] = { 0.62, 0.62, 0.62 }, [1] = { 1, 1, 1 }, [2] = { 0.12, 1, 0 }, [3] = { 0, 0.44, 0.87 },
+  [4] = { 0.718, 0.424, 0.941 }, [5] = { 1, 0.5, 0 },
+}
+-- The item's real quality: the client, then the link's colour, then what was
+-- saved the last time the client knew it. Unknown stays neutral (never
+-- guessed as epic: a blue shown purple is worse than a plain name).
+local function qualityOf(id)
+  if not id then return nil end
+  local q
+  if GetItemInfo then q = select(3, GetItemInfo(id)) end
+  if q == nil and PEL.Roll and PEL.Roll.info then
+    local info = PEL.Roll.info((PEL.Roll.links and type(id) == "number" and PEL.Roll.links[id]) or id, true)
+    q = info and info.quality
+  end
+  if q == nil and PEL.Roll and PEL.Roll.info then
+    -- still unknown: ask the client for it (tooltip scan + load request), then redraw soon
+    local info = PEL.Roll.info(id)
+    q = info and info.quality
+    if q == nil then UI.retryQuality() end
+  end
+  return q
+end
+-- Redraw once a second (up to 15 times) while some item colour is still unknown.
+local qualityTries, qualityPending = 0, false
+function UI.retryQuality()
+  if qualityPending or qualityTries >= 15 or not (C_Timer and C_Timer.After) then return end
+  qualityPending = true
+  qualityTries = qualityTries + 1
+  C_Timer.After(1, function()
+    qualityPending = false
+    if UI.RefreshAll then UI:RefreshAll() end
+  end)
+end
+function UI.resetQualityRetry() qualityTries = 0 end
+local function qualityColor(id)
+  return QUALITY_RGB[qualityOf(id) or -1] or C.text
+end
+local function itemLabel(id)
+  local info = id and PEL.Roll and PEL.Roll.info and PEL.Roll.info(id)
+  local name = (info and info.name) or ("Item " .. tostring(id))
+  return hex(qualityColor(id)) .. name .. "|r"
+end
+local function itemTexture(id)
+  local info = id and PEL.Roll and PEL.Roll.info and PEL.Roll.info(id)
+  return (info and info.icon) or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+-- Item tooltip on hover. Takes an item id or an item link.
+local function showItemTip(owner, ref)
+  if not ref or not GameTooltip then return end
+  local link = type(ref) == "string" and ref:find("|H", 1, true) and ref or ("item:" .. tostring(ref))
+  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link)
+  if ok then GameTooltip:Show() else GameTooltip:Hide() end
+end
+local function hideTip() if GameTooltip then GameTooltip:Hide() end end
+UI.showItemTip = showItemTip
+
+-- A square item icon with a quality-coloured edge.
+local function iconBox(parent, size)
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetSize(size, size)
+  f.edge = f:CreateTexture(nil, "BACKGROUND")
+  f.edge:SetAllPoints()
+  f.inner = f:CreateTexture(nil, "BORDER")
+  f.inner:SetPoint("TOPLEFT", 2, -2)
+  f.inner:SetPoint("BOTTOMRIGHT", -2, 2)
+  setColor(f.inner, { 0.098, 0.102, 0.098, 1 })
+  f.tex = f:CreateTexture(nil, "ARTWORK")
+  f.tex:SetPoint("TOPLEFT", 3, -3)
+  f.tex:SetPoint("BOTTOMRIGHT", -3, 3)
+  if f.tex.SetTexCoord then f.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
+  f:EnableMouse(true)
+  f:SetScript("OnEnter", function(self) showItemTip(self, self.itemRef) end)
+  f:SetScript("OnLeave", hideTip)
+  function f:SetItem(id)
+    self.itemRef = id
+    local c = qualityColor(id)
+    setColor(self.edge, { c[1], c[2], c[3], 1 })
+    self.tex:SetTexture(itemTexture(id))
+  end
+  return f
+end
+
+-- A table in a bordered card, like the mockups.
+--   cols  = { {title, x, width, justify}, ... }
+--   row   = { cell1, cell2, ..., stage=true, selected=true, item=itemId, btn={ key={text,fn} } }
+--   cell  = "text", or { chip="kind", text="..." }, or { chips={ {text=,kind=}, ... }, text="after" }
+--   opts  = { width=, rowH=, icon=true (icon at left, uses row.item), buttons={ {key,x,w,right} } }
+local function plainText(s)
+  return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+
+local function newList(parent, cols, bottom, opts)
+  opts = opts or {}
+  -- compact: every list is about a quarter shorter per row than its screen asked for
+  local rowH = math.max(22, math.floor((opts.rowH or 44) * 0.72 + 0.5))
+  local ICON = math.max(16, math.min(28, rowH - 8))
+  local ICON_OFF = ICON + 8
+  local list = {}
+  local totalW = 0
+  for _, col in ipairs(cols) do totalW = math.max(totalW, col[2] + col[3]) end
+  local card = box(parent, C.card, C.cardEdge)
+  card:SetPoint("TOPLEFT", 0, 0)
+  if opts.width then
+    card:SetPoint("BOTTOMLEFT", 0, bottom or 0)
+    card:SetWidth(opts.width)
+  else
+    card:SetPoint("BOTTOMRIGHT", 0, bottom or 0)
+  end
+  list.card = card
+  for _, col in ipairs(cols) do
+    local h = label(card, 11, C.muted, col[4])
+    h:SetPoint("TOPLEFT", card, "TOPLEFT", col[2] + 16, -8)
+    h:SetWidth(col[3])
+    h:SetWordWrap(false)
+    setFont(h, 11, true)
+    h:SetText(col[1])
+  end
+  local hdrLine = card:CreateTexture(nil, "ARTWORK")
+  hdrLine:SetPoint("TOPLEFT", 1, -25)
+  hdrLine:SetPoint("TOPRIGHT", -1, -25)
+  hdrLine:SetHeight(1)
+  setColor(hdrLine, C.rowLine)
+  local sf = CreateFrame("ScrollFrame", nil, card)
+  sf:SetPoint("TOPLEFT", 1, -26)
+  sf:SetPoint("BOTTOMRIGHT", -1, 1)
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(self, delta)
+    local cur, max = self:GetVerticalScroll(), self:GetVerticalScrollRange()
+    if type(cur) ~= "number" or type(max) ~= "number" then return end
+    self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * rowH * 2)))
+  end)
+  local child = CreateFrame("Frame", nil, sf)
+  child:SetSize(totalW + 40, 10)
+  sf:SetScrollChild(child)
+  local pool = {}
+  list.onClick = nil
+  local MAXCH = 8
+  local function make(i)
+    local r = {}
+    local hit = CreateFrame("Button", nil, child)
+    hit:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -((i - 1) * rowH))
+    hit:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -((i - 1) * rowH))
+    hit:SetHeight(rowH)
+    r.bg = hit:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    r.bar = hit:CreateTexture(nil, "ARTWORK")
+    r.bar:SetPoint("TOPLEFT")
+    r.bar:SetPoint("BOTTOMLEFT")
+    r.bar:SetWidth(3)
+    r.line = hit:CreateTexture(nil, "ARTWORK")
+    r.line:SetPoint("TOPLEFT")
+    r.line:SetPoint("TOPRIGHT")
+    r.line:SetHeight(1)
+    setColor(r.line, C.rowLine)
+    hit:SetScript("OnClick", function() if list.onClick then list.onClick(i, list.rowsData and list.rowsData[i]) end end)
+    hit:SetScript("OnEnter", function(self)
+      if r.kind == "row" and list.onClick then setColor(r.bg, { 0.110, 0.114, 0.110, 1 }) end
+      if r.itemRef then showItemTip(self, r.itemRef) end
+    end)
+    hit:SetScript("OnLeave", function() setColor(r.bg, r.base or { 0, 0, 0, 0 }) hideTip() end)
+    r.hit = hit
+    if opts.icon then
+      r.icon = iconBox(hit, ICON)
+      r.icon:SetPoint("LEFT", 16, 0)
+    end
+    r.btns = {}
+    for _, spec in ipairs(opts.buttons or {}) do
+      local b
+      b = button(hit, "", spec.w, math.min(24, rowH - 4), function()
+        local d = r.cur and r.cur[spec.key]
+        if d and d.fn then d.fn(b) end
+      end, spec.primary)
+      if spec.dropdown and UI.dropArrow then UI.dropArrow(b) end
+      if spec.right then b:SetPoint("RIGHT", hit, "RIGHT", spec.x, 0) else b:SetPoint("LEFT", hit, "LEFT", spec.x + 16, 0) end
+      r.btns[spec.key] = b
+    end
+    for c, col in ipairs(cols) do
+      local fs = label(hit, 12, C.text, col[4])
+      setFont(fs, col[5] == "big" and 14 or 12, true)
+      local off = (opts.icon and c == 1) and ICON_OFF or 0
+      fs:SetPoint("LEFT", hit, "LEFT", col[2] + 16 + off, 0)
+      fs:SetWidth(col[3] - off)
+      fs:SetWordWrap(false)
+      r[c] = fs
+      r["chips" .. c] = {}
+    end
+    return r
+  end
+  local function chipsFor(r, c)
+    local pool2 = r["chips" .. c]
+    return pool2
+  end
+  function list:Set(rows)
+    for i, row in ipairs(rows) do
+      pool[i] = pool[i] or make(i)
+      local r = pool[i]
+      r.kind = row.stage and "stage" or "row"
+      r.base = row.stage and { 0.094, 0.098, 0.094, 1 } or (row.selected and C.goldBg or { 0, 0, 0, 0 })
+      setColor(r.bg, r.base)
+      setColor(r.bar, row.selected and C.gold or { 0, 0, 0, 0 })
+      setColor(r.line, i == 1 and { 0, 0, 0, 0 } or C.rowLine)
+      r.itemRef = row.item
+      if r.icon then if row.item then r.icon:SetItem(row.item) r.icon:Show() else r.icon:Hide() end end
+      if #row == 1 and not row.stage then r[1]:SetWidth(math.max(totalW, 600)) end
+      for c, col in ipairs(cols) do
+        local cell = row[c]
+        local fs = r[c]
+        local cp = chipsFor(r, c)
+        for _, ch in ipairs(cp) do ch:Hide() end
+        local textOut = ""
+        local used = 0
+        r.res = r.res or {}
+        if r.res[c] then r.res[c].box:Hide() end
+        if type(cell) == "table" and cell.res then
+          local rb = r.res[c]
+          if not rb then
+            rb = {}
+            rb.box = box(r.hit, C.rowLine, C.rowLine)
+            rb.name = label(rb.box, 13, QUALITY_RGB and { 0.718, 0.424, 0.941 } or C.text)
+            setFont(rb.name, 13, true)
+            rb.name:SetPoint("LEFT", 10, 0)
+            rb.name:SetJustifyV("MIDDLE")
+            rb.wk = label(rb.box, 12, C.gold, "RIGHT")
+            setFont(rb.wk, 12, true)
+            rb.wk:SetPoint("RIGHT", -10, 0)
+            -- the reserve box covers the row, so it carries its own tooltip and click
+            rb.box:EnableMouse(true)
+            rb.box:SetScript("OnEnter", function(self) showItemTip(self, self.itemRef) end)
+            rb.box:SetScript("OnLeave", hideTip)
+            rb.box:SetScript("OnMouseUp", function(self)
+              if list.onItemClick and self.itemRef then list.onItemClick(self.itemRef)
+              elseif list.onClick then list.onClick(i, list.rowsData and list.rowsData[i]) end
+            end)
+            r.res[c] = rb
+          end
+          rb.box.itemRef = cell.res
+          rb.box:ClearAllPoints()
+          rb.box:SetPoint("LEFT", r.hit, "LEFT", col[2] + 8, 0)
+          rb.box:SetSize(col[3] - 4, rowH - 8)
+          rb.name:SetWidth(col[3] - 4 - 64)
+          rb.name:SetWordWrap(true)
+          rb.name:SetText(itemLabel(cell.res))
+          rb.wk:SetText(cell.weeks and (cell.weeks .. (cell.weeks == 1 and " wk" or " wks")) or "")
+          rb.box:Show()
+          textOut = ""
+        elseif type(cell) == "table" and cell.tag then
+          textOut = cell.text or ""
+          cp[1] = cp[1] or chip(r.hit, "", "green")
+          cp[1]:Set(cell.tag, "green")
+          cp[1]:ClearAllPoints()
+          cp[1]:SetPoint("LEFT", r.hit, "LEFT", col[2] + 16 + textWidth(fs, plainText(textOut)) + 8, 0)
+          cp[1]:Show()
+          fs:ClearAllPoints()
+          fs:SetPoint("LEFT", r.hit, "LEFT", col[2] + 16, 0)
+          fs:SetWidth(col[3])
+        elseif type(cell) == "table" then
+          local list2 = cell.chips or (cell.chip and { { text = cell.text, kind = cell.chip } }) or {}
+          local x = col[2] + 16
+          for k, spec in ipairs(list2) do
+            if k > MAXCH then break end
+            cp[k] = cp[k] or chip(r.hit, "", "gray")
+            local ch = cp[k]
+            ch:Set(spec.text, spec.kind, (col[2] + col[3] - x))
+            ch:ClearAllPoints()
+            ch:SetPoint("LEFT", r.hit, "LEFT", x, 0)
+            ch:Show()
+            x = x + ch:GetWidth() + 6
+          end
+          used = x - (col[2] + 16)
+          if cell.chips and cell.text then textOut = cell.text end
+          if cell.chip and not cell.chips then textOut = "" end
+          fs:ClearAllPoints()
+          fs:SetPoint("LEFT", r.hit, "LEFT", col[2] + 16 + used, 0)
+          fs:SetWidth(math.max(10, col[3] - used))
+        else
+          textOut = cell or ""
+          fs:ClearAllPoints()
+          fs:SetPoint("LEFT", r.hit, "LEFT", col[2] + 16 + ((opts.icon and c == 1) and ICON_OFF or 0), 0)
+          fs:SetWidth(col[3] - ((opts.icon and c == 1) and ICON_OFF or 0))
+        end
+        if row.stage and c == 1 then textOut = hex(C.muted) .. string.upper(textOut) .. "|r" end
+        if row.stage and c == #cols then
+          fs:ClearAllPoints()
+          fs:SetPoint("RIGHT", r.hit, "RIGHT", -16, 0)
+          fs:SetWidth(160)
+          fs:SetJustifyH("RIGHT")
+          textOut = row.stageRight and (hex(C.gold) .. string.upper(row.stageRight) .. "|r") or ""
+        end
+        fs:SetText(textOut)
+        fs:Show()
+      end
+      if row.stage then r[1]:SetWidth(totalW) end
+      if #row == 1 and not row.stage then r[1]:SetWidth(math.max(totalW, 600)) end
+      r.cur = row.btn
+      for key, b in pairs(r.btns) do
+        local d = row.btn and row.btn[key]
+        if d then b.minW = d.w or b.minW b:SetText(d.text) b:Show() else b:Hide() end
+      end
+      r.hit:Show()
+    end
+    for i = #rows + 1, #pool do
+      for c = 1, #cols do pool[i][c]:Hide() for _, ch in ipairs(pool[i]["chips" .. c]) do ch:Hide() end end
+      pool[i].hit:Hide()
+    end
+    child:SetHeight(math.max(#rows * rowH + 4, 10))
+  end
+  return list
+end
+
+
+-- A scrolling stack of cards: item name, a chain of step chips, a note and buttons.
+--   card = { item=id, right={text,kind}, steps={ {text,kind}, ... }, note="", buttons={ {text,fn,ghost,danger} }, bad=true }
+local function cardList(parent, bottom)
+  local CW = 840
+  local sf = CreateFrame("ScrollFrame", nil, parent)
+  sf:SetPoint("TOPLEFT", 0, 0)
+  sf:SetPoint("BOTTOMRIGHT", 0, bottom or 0)
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(self, delta)
+    local cur, max = self:GetVerticalScroll(), self:GetVerticalScrollRange()
+    if type(cur) ~= "number" or type(max) ~= "number" then return end
+    self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * 60)))
+  end)
+  local child = CreateFrame("Frame", nil, sf)
+  child:SetSize(CW, 10)
+  sf:SetScrollChild(child)
+  local pool = {}
+  local list = {}
+  local function make()
+    local c = box(child, C.card, C.cardEdge)
+    c:EnableMouse(true)
+    c:SetScript("OnEnter", function(self) showItemTip(self, self.itemRef) end)
+    c:SetScript("OnLeave", hideTip)
+    c.icon = iconBox(c, 22)
+    c.icon:SetPoint("TOPLEFT", 10, -7)
+    c.title = label(c, 13, C.text)
+    c.title:SetPoint("TOPLEFT", 40, -11)
+    c.title:SetWidth(520)
+    c.title:SetWordWrap(false)
+    c.right = chip(c, "", "gold")
+    c.right:SetPoint("TOPRIGHT", -10, -7)
+    c.steps, c.arrows = {}, {}
+    for i = 1, 4 do
+      c.steps[i] = chip(c, "", "dark")
+      c.arrows[i] = label(c, 11, C.muted, "CENTER")
+      c.arrows[i]:SetText("->")
+    end
+    c.note = label(c, 11, C.muted)
+    c.note:SetWidth(700)
+    c.note:SetWordWrap(true)
+    c.note:SetJustifyV("TOP")
+    c.btns = {}
+    for i = 1, 3 do
+      c.btns[i] = button(c, "", 80, 24, nil)
+    end
+    return c
+  end
+  function list:Set(cards)
+    local y = 0
+    local sw = sf:GetWidth()
+    if type(sw) == "number" and sw > 200 then CW = math.floor(sw) end
+    child:SetWidth(CW)
+    for i, spec in ipairs(cards) do
+      pool[i] = pool[i] or make()
+      local c = pool[i]
+      c:ClearAllPoints()
+      c:SetPoint("TOPLEFT", child, "TOPLEFT", 0, -y)
+      c:SetSize(CW, 100)
+      c.title:SetText(spec.item and itemLabel(spec.item) or (spec.title or ""))
+      c.itemRef = spec.item
+      if spec.item then c.icon:SetItem(spec.item) c.icon:Show() else c.icon:Hide() end
+      if spec.right then c.right:Set(spec.right.text, spec.right.kind) c.right:Show() else c.right:Hide() end
+      local x = 10
+      for k = 1, 4 do
+        local s = spec.steps and spec.steps[k]
+        local ch, ar = c.steps[k], c.arrows[k]
+        if s then
+          ch:Set(s.text, s.kind, CW - 20 - (x - 10))
+          ch:ClearAllPoints()
+          ch:SetPoint("TOPLEFT", x, -34)
+          ch:Show()
+          x = x + ch:GetWidth() + 6
+          if spec.steps[k + 1] then
+            ar:ClearAllPoints()
+            ar:SetPoint("TOPLEFT", x, -38)
+            ar:SetWidth(16)
+            ar:Show()
+            x = x + 20
+          else ar:Hide() end
+        else ch:Hide() ar:Hide() end
+      end
+      local ny = 62
+      if spec.note and spec.note ~= "" then
+        c.note:ClearAllPoints()
+        c.note:SetPoint("TOPLEFT", 10, -ny)
+        c.note:SetText(spec.note)
+        c.note:Show()
+        ny = ny + 16
+      else c.note:Hide() end
+      local bx = 10
+      for k = 1, 3 do
+        local b = c.btns[k]
+        local bs = spec.buttons and spec.buttons[k]
+        if bs then
+          b.minW = 80
+          b:SetText(bs.text)
+          b:ClearAllPoints()
+          b:SetPoint("TOPLEFT", bx, -(ny + 2))
+          b:SetScript("OnClick", function() if bs.fn then bs.fn() end end)
+          local col = bs.danger and C.red or (bs.ghost and C.muted or C.text)
+          b.text:SetTextColor(col[1], col[2], col[3])
+          b:Show()
+          bx = bx + b:GetWidth() + 8
+        else b:Hide() end
+      end
+      local h = ny + ((spec.buttons and #spec.buttons > 0) and 30 or 0) + 4
+      c:SetHeight(h)
+      setColor(c.edge, spec.bad and C.redEdge or C.line)
+      c:Show()
+      y = y + h + 6
+    end
+    for i = #cards + 1, #pool do pool[i]:Hide() end
+    child:SetHeight(math.max(y, 10))
+  end
+  return list
+end
+
+local function placeholder(parent, title, text)
+  local t = label(parent, 16, C.text)
+  t:SetPoint("TOPLEFT", 0, -6)
+  t:SetText(title)
+  local d = label(parent, 13, C.muted)
+  d:SetPoint("TOPLEFT", 0, -34)
+  d:SetWidth(640)
+  d:SetWordWrap(true)
+  d:SetText(text)
+  return function() end
+end
+
+----------------------------------------------------------------------
+-- Settings tab: guild rules (officers only) and personal preferences.
+----------------------------------------------------------------------
+-- One-line text box.
+local function inputBox(parent, w, text)
+  local eb = CreateFrame("EditBox", nil, parent)
+  eb:SetSize(w, 24)
+  edged(eb, C.well, C.edge)
+  eb:SetAutoFocus(false)
+  eb:SetFont(FONT_REG, 13, "")
+  eb:SetTextInsets(8, 8, 0, 0)
+  eb:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  eb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  if text then eb:SetText(text) end
+  return eb
+end
+
+local function buildSettings(parent, defs)
+  local rows = {}
+  local y = 0
+  local ROW = 40
+
+  -- info banner, as in the Settings mockups
+  do
+    local bn = box(parent, C.goldBg, C.goldEdge)
+    bn:SetPoint("TOPLEFT", 0, 0)
+    bn:SetPoint("TOPRIGHT", 0, 0)
+    bn:SetHeight(26)
+    local t = label(bn, 11, C.gold)
+    t:SetPoint("LEFT", 10, 0)
+    t:SetText("Only the master looter changes guild rules. Every change is logged and goes to the group automatically.")
+    y = 34
+  end
+
+  local function heading(text)
+    local h = label(parent, 11, C.muted)
+    h:SetPoint("TOPLEFT", 2, -y)
+    h:SetText(string.upper(text))
+    y = y + 16
+  end
+
+  local function card(count)
+    local c = box(parent, C.card, C.cardEdge)
+    c:SetPoint("TOPLEFT", 0, -y)
+    c:SetPoint("TOPRIGHT", 0, -y)
+    c:SetHeight(count * ROW + 2)
+    y = y + count * ROW + 2 + 10
+    return c
+  end
+
+  local function addRow(c, idx, def, kind)
+    local row = { def = def, kind = kind }
+    local top = -(1 + (idx - 1) * ROW)
+    if idx > 1 then
+      local l = hline(c, C.rowLine, top)
+    end
+    local holder = CreateFrame("Frame", nil, c)
+    holder:SetPoint("TOPLEFT", 0, top)
+    holder:SetPoint("TOPRIGHT", 0, top)
+    holder:SetHeight(ROW)
+    row.name = label(holder, 12, C.text)
+    row.name:SetPoint("TOPLEFT", 12, -6)
+    row.name:SetText(def.label)
+    row.desc = label(holder, 11, C.muted)
+    row.desc:SetPoint("TOPLEFT", 12, -22)
+    row.desc:SetText(def.desc or "")
+    row.tag = chip(holder, "", "gray", 104)
+    row.tag:SetPoint("RIGHT", -10, 0)
+    if kind == "rule" and def.bool then
+      -- an on/off guild rule (master looter only); def.set(on) applies it
+      row.check = toggle(holder, function(self)
+        if not PEL:CanEditRules() then return end
+        def.set(self:GetChecked() and true or false)
+      end)
+      row.check:SetPoint("RIGHT", -120, 0)
+    elseif kind == "rule" then
+      row.plus = button(holder, "+", 24, 22, function()
+        if not PEL:CanEditRules() then return end
+        local cfg = PEL.state.cfg
+        cfg[def.key] = math.min(def.max, (cfg[def.key] or def.min) + 1)
+        PEL:Audit("setting", { key = def.key, value = cfg[def.key] })
+        PEL:Fire("DATA")
+      end)
+      row.plus:SetPoint("RIGHT", -120, 0)
+      row.value = label(holder, 14, C.text, "CENTER")
+      row.value:SetPoint("RIGHT", -150, 0)
+      row.value:SetWidth(30)
+      row.minus = button(holder, "-", 24, 22, function()
+        if not PEL:CanEditRules() then return end
+        local cfg = PEL.state.cfg
+        cfg[def.key] = math.max(def.min, (cfg[def.key] or def.min) - 1)
+        PEL:Audit("setting", { key = def.key, value = cfg[def.key] })
+        PEL:Fire("DATA")
+      end)
+      row.minus:SetPoint("RIGHT", -182, 0)
+    else
+      row.check = toggle(holder, function(self)
+        PEL.db.settings.prefs[def.key] = self:GetChecked() and true or false
+        PEL:Fire("DATA")
+      end)
+      row.check:SetPoint("RIGHT", -120, 0)
+    end
+    rows[#rows + 1] = row
+  end
+
+  if defs.rules and #defs.rules > 0 then
+    heading("Guild rules")
+    local c = card(#defs.rules)
+    for i, d in ipairs(defs.rules) do addRow(c, i, d, "rule") end
+  end
+  if defs.prefs and #defs.prefs > 0 then
+    heading("Your preferences")
+    local c = card(#defs.prefs)
+    for i, d in ipairs(defs.prefs) do addRow(c, i, d, "pref") end
+  end
+  if not (defs.rules and #defs.rules > 0) and not (defs.prefs and #defs.prefs > 0) then
+    local note = box(parent, C.goldBg, C.goldEdge)
+    note:SetPoint("TOPLEFT", 0, 0)
+    note:SetPoint("TOPRIGHT", 0, 0)
+    note:SetHeight(46)
+    local d = label(note, 13, C.gold)
+    d:SetPoint("TOPLEFT", 14, -14)
+    d:SetPoint("RIGHT", -14, 0)
+    d:SetWordWrap(true)
+    d:SetText(defs.note or "No settings here yet.")
+  end
+
+  -- Roll buttons (Dec 21): what raiders choose from, top to bottom in rank
+  -- order. Master looter only, like every guild rule. Last on the page because
+  -- the card grows with the list.
+  local btn
+  if defs.buttons then
+    btn = { rows = {} }
+    heading("Roll buttons")
+    local note = label(parent, 11, C.muted)
+    note:SetPoint("TOPLEFT", 2, -y)
+    note:SetText("Top to bottom is rank order. Reserve always ranks first and Pass is always offered. Raiders without the addon type the /roll.")
+    y = y + 18
+    local BROW = 32
+    local card = box(parent, C.card, C.cardEdge)
+    card:SetPoint("TOPLEFT", 0, -y)
+    card:SetPoint("TOPRIGHT", 0, -y)
+    btn.card, btn.BROW = card, BROW
+    local function summary(cfg)
+      local parts = {}
+      for _, b in ipairs(R.buttons(cfg)) do parts[#parts + 1] = b.label .. " " .. tostring(b.roll) .. " " .. (b.counts or "MS") end
+      return table.concat(parts, ", ")
+    end
+    local function edit(fn, ...)
+      if not PEL:CanEditRules() then return end
+      local ok, why = fn(PEL.state.cfg, ...)
+      if ok then
+        PEL:Audit("setting", { key = "buttons", value = summary(PEL.state.cfg) })
+        PEL:Fire("DATA")
+      elseif why then
+        PEL:Print(why)
+      end
+      if btn.refresh then btn.refresh() end
+    end
+    local COUNTS_OPTS = { { value = "MS", text = "MS" }, { value = "OS", text = "OS" }, { value = "TM", text = "TMog" } }
+    for i = 1, R.MAX_BUTTONS do
+      local r = CreateFrame("Frame", nil, card)
+      r:SetPoint("TOPLEFT", 0, -(1 + (i - 1) * BROW))
+      r:SetPoint("TOPRIGHT", 0, -(1 + (i - 1) * BROW))
+      r:SetHeight(BROW)
+      if i > 1 then hline(r, C.rowLine, 0) end
+      r.num = label(r, 12, C.muted)
+      r.num:SetPoint("LEFT", 12, 0)
+      r.num:SetText(tostring(i))
+      r.name = inputBox(r, 110)
+      r.name:SetHeight(22)
+      r.name:SetPoint("LEFT", 32, 0)
+      r.name:SetScript("OnEscapePressed", function(self) self:ClearFocus() btn.refresh() end)
+      r.name:SetScript("OnEnterPressed", function(self) self:ClearFocus() edit(R.setLabel, r.id, self:GetText()) end)
+      r.prefix = label(r, 12, C.muted)
+      r.prefix:SetPoint("LEFT", r.name, "RIGHT", 16, 0)
+      r.prefix:SetText("/roll")
+      r.roll = inputBox(r, 64)
+      r.roll:SetHeight(22)
+      r.roll:SetJustifyH("CENTER")
+      r.roll:SetPoint("LEFT", r.prefix, "RIGHT", 6, 0)
+      r.roll:SetScript("OnEscapePressed", function(self) self:ClearFocus() btn.refresh() end)
+      r.roll:SetScript("OnEnterPressed", function(self) self:ClearFocus() edit(R.setKindMax, r.id, self:GetText()) end)
+      r.cl = label(r, 12, C.muted)
+      r.cl:SetPoint("LEFT", r.roll, "RIGHT", 16, 0)
+      r.cl:SetText("Counts as")
+      r.counts = dropdown(r, 80, 22, function() return COUNTS_OPTS end, function(v) edit(R.setCounts, r.id, v) end)
+      r.counts:SetPoint("LEFT", r.cl, "RIGHT", 6, 0)
+      r.del = button(r, "Remove", 62, 22, function() edit(R.removeButton, r.id) end)
+      r.del:SetPoint("RIGHT", -10, 0)
+      r.down = button(r, "Down", 46, 22, function() edit(R.moveButton, r.id, 1) end)
+      r.down:SetPoint("RIGHT", r.del, "LEFT", -6, 0)
+      r.up = button(r, "Up", 36, 22, function() edit(R.moveButton, r.id, -1) end)
+      r.up:SetPoint("RIGHT", r.down, "LEFT", -4, 0)
+      btn.rows[i] = r
+    end
+    btn.foot = CreateFrame("Frame", nil, card)
+    btn.foot:SetHeight(34)
+    btn.foot:SetPoint("LEFT") btn.foot:SetPoint("RIGHT")
+    btn.footLine = hline(btn.foot, C.rowLine, 0)
+    btn.addBis = button(btn.foot, "+ Add BiS", 84, 22, function() edit(R.addButton, "BIS") end)
+    btn.addBis:SetPoint("LEFT", 32, 0)
+    btn.addNew = button(btn.foot, "+ Add button", 100, 22, function() edit(R.addButton) end)
+    btn.tag = chip(btn.foot, "", "gray", 104)
+    btn.tag:SetPoint("RIGHT", -10, 0)
+    btn.hint = label(btn.foot, 11, C.muted)
+    btn.hint:SetPoint("LEFT", btn.addNew, "RIGHT", 12, 0)
+
+    btn.refresh = function()
+      local cfg = PEL.state.cfg
+      local list = R.buttons(cfg)
+      local canEdit = PEL:CanEditRules()
+      local function on(w, yes) if yes then w:Enable() else w:Disable() end end
+      for i, r in ipairs(btn.rows) do
+        local b = list[i]
+        if b then
+          r.id = b.id
+          if not r.name:HasFocus() then r.name:SetText(b.label) end
+          if not r.roll:HasFocus() then r.roll:SetText(tostring(b.roll)) end
+          r.counts:SetValue(b.counts or "MS")
+          if r.name.EnableMouse then r.name:EnableMouse(canEdit) r.roll:EnableMouse(canEdit) end
+          if not canEdit then r.name:ClearFocus() r.roll:ClearFocus() end
+          -- the built-in MS button always counts as MS and can't be removed
+          on(r.counts, canEdit and b.id ~= "MS")
+          on(r.up, canEdit and i > 1)
+          on(r.down, canEdit and i < #list)
+          r.del:SetShown(b.id ~= "MS")
+          on(r.del, canEdit)
+          r:Show()
+        else
+          r.id = nil
+          r:Hide()
+        end
+      end
+      btn.foot:ClearAllPoints()
+      btn.foot:SetPoint("TOPLEFT", 0, -(1 + #list * btn.BROW))
+      btn.foot:SetPoint("TOPRIGHT", 0, -(1 + #list * btn.BROW))
+      card:SetHeight(#list * btn.BROW + 2 + 34)
+      local full = #list >= R.MAX_BUTTONS
+      local hasBis = R.button(cfg, "BIS") ~= nil
+      btn.addBis:SetShown(not hasBis)
+      btn.addNew:ClearAllPoints()
+      if hasBis then btn.addNew:SetPoint("LEFT", 32, 0) else btn.addNew:SetPoint("LEFT", btn.addBis, "RIGHT", 6, 0) end
+      on(btn.addBis, canEdit and not full)
+      on(btn.addNew, canEdit and not full)
+      btn.hint:SetText(full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name or number, then press Enter.")
+      btn.tag:Set("Master looter", canEdit and "green" or "red")
+    end
+  end
+
+  return function()
+    if btn then btn.refresh() end
+    -- guild rules: only the master looter changes them; everyone else sees them locked
+    local canEdit = PEL:CanEditRules()
+    for _, row in ipairs(rows) do
+      if row.kind == "rule" and row.def.bool then
+        row.check:SetChecked(PEL.state.cfg[row.def.key] and true or false)
+        if canEdit then row.check:Enable() row.tag:Set("Master looter", "green")
+        else row.check:Disable() row.tag:Set("Master looter", "red") end
+      elseif row.kind == "rule" then
+        row.value:SetText(tostring(PEL.state.cfg[row.def.key] or "?"))
+        if canEdit then
+          row.minus:Enable(); row.plus:Enable()
+          row.tag:Set("Master looter", "green")
+        else
+          row.minus:Disable(); row.plus:Disable()
+          row.tag:Set("Master looter", "red")
+        end
+      else
+        row.check:SetChecked(PEL.db.settings.prefs[row.def.key] ~= false)
+        row.tag:Set("Everyone", "gray")
+      end
+    end
+  end
+end
+
+----------------------------------------------------------------------
+-- Tab builders. Each takes a parent frame and returns a refresh function.
+----------------------------------------------------------------------
+
+
+-- A button that asks for a second click before doing something big.
+local function confirmButton(parent, text, w, h, onConfirm)
+  local b
+  local armed = false
+  b = button(parent, text, w, h, function()
+    if not armed then
+      armed = true
+      b:SetText("Click again to confirm")
+      if C_Timer and C_Timer.After then
+        C_Timer.After(5, function() armed = false b:SetText(text) end)
+      end
+      return
+    end
+    armed = false
+    b:SetText(text)
+    onConfirm()
+  end)
+  return b
+end
+
+local function dateText(t) return t and date("%b %d", t) or "—" end
+local function kindText(k)
+  return ({ RESERVE = "Reserve", MS = "MS", OS = "OS", TM = "TM" })[k] or tostring(k)
+end
+local function titleCase(s) return s and (s:sub(1, 1) .. s:sub(2):lower()) or "—" end
+
+-- A card behind the paste-and-buttons area at the top of a panel, so it matches the table cards.
+local function backing(p, height)
+  local t = p:CreateTexture(nil, "BACKGROUND")
+  t:SetPoint("TOPLEFT", 0, 0)
+  t:SetPoint("TOPRIGHT", 0, 0)
+  t:SetHeight(height)
+  setColor(t, C.card)
+  return t
+end
+
+local B = {}
+
+B["reserves/By player"] = function(p)
+  local RIGHT_W = 260
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", -(RIGHT_W + 16), 0)
+  local list = newList(holder, { { "Player", 0, 130 }, { "Reserve 1", 130, 175 }, { "Reserve 2", 305, 180 } }, 0, { rowH = 64 })
+  local data = {}
+
+  -- right: stacks
+  local stacks = box(p, C.card, C.cardEdge)
+  stacks:SetPoint("TOPRIGHT", 0, 0)
+  stacks:SetSize(RIGHT_W, 190)
+  local st = label(stacks, 12, C.muted)
+  st:SetPoint("TOPLEFT", 18, -16)
+  st:SetText("MOST RESERVED")
+  local lines = {}
+  for i = 1, 6 do
+    local b = CreateFrame("Button", nil, stacks)
+    b:SetSize(RIGHT_W - 36, 24)
+    b:SetPoint("TOPLEFT", 18, -38 - (i - 1) * 24)
+    b.name = label(b, 13, C.text)
+    b.name:SetPoint("LEFT", 0, 0)
+    b.name:SetWidth(170)
+    b.name:SetWordWrap(false)
+    b.count = label(b, 13, C.text, "RIGHT")
+    b.count:SetPoint("RIGHT", 0, 0)
+    lines[i] = b
+  end
+
+  -- right: tooltip
+  local tip = box(p, C.well, C.edge)
+  tip:SetPoint("TOPRIGHT", stacks, "BOTTOMRIGHT", 0, -12)
+  tip:SetSize(RIGHT_W, 220)
+  local tt = label(tip, 11, C.muted)
+  tt:SetPoint("TOPLEFT", 14, -14)
+  tt:SetText("TOOLTIP ON HOVER")
+  local tname = label(tip, 15, C.text)
+  tname:SetPoint("TOPLEFT", 14, -34)
+  tname:SetWidth(RIGHT_W - 28)
+  tname:SetWordWrap(false)
+  local tsub = label(tip, 12, C.muted)
+  tsub:SetPoint("TOPLEFT", 14, -58)
+  local tlines = {}
+  for i = 1, 7 do
+    local l = label(tip, 12, C.text)
+    l:SetPoint("TOPLEFT", 14, -80 - (i - 1) * 18)
+    l:SetWidth(120)
+    l:SetWordWrap(false)
+    local r2 = label(tip, 12, C.gold, "RIGHT")
+    r2:SetPoint("TOPRIGHT", -14, -80 - (i - 1) * 18)
+    tlines[i] = { l = l, r = r2 }
+  end
+  local chosen
+
+  local function showTip(id)
+    chosen = id
+    if not id then
+      tname:SetText(hex(C.muted) .. "Pick an item|r") tsub:SetText("")
+      for _, t in ipairs(tlines) do t.l:SetText("") t.r:SetText("") end
+      return
+    end
+    tname:SetText(itemLabel(id))
+    local names = {}
+    for name, items in pairs(PEL.state.active) do if items[id] then names[#names + 1] = name end end
+    table.sort(names, function(a, b)
+      local wa, wb = R.weeksFor(PEL.state, a, id), R.weeksFor(PEL.state, b, id)
+      if wa ~= wb then return wa > wb end
+      return a < b
+    end)
+    tsub:SetText("Reserved by " .. #names .. " \194\183 most weeks first")
+    for i, t in ipairs(tlines) do
+      local n = names[i]
+      if n then
+        local wk = R.weeksFor(PEL.state, n, id)
+        local lo, hi = R.rollRange(wk, PEL.state.cfg)
+        t.l:SetText(classColor(PEL.state.players[n] and PEL.state.players[n].class) .. n .. "|r")
+        t.r:SetText(wk .. (wk == 1 and " wk" or " wks") .. " \194\183 " .. lo .. "\226\128\147" .. hi)
+      else
+        t.l:SetText("") t.r:SetText("")
+      end
+    end
+  end
+
+  list.onClick = function(i)
+    local d = data[i]
+    if d and d.first then showTip(d.first) end
+  end
+  list.onItemClick = function(id) showTip(id) end
+  for _, b in ipairs(lines) do
+    b:SetScript("OnClick", function(self) if self.id then showTip(self.id) end end)
+    b:SetScript("OnEnter", function(self) if self.id then showItemTip(self, self.id) end end)
+    b:SetScript("OnLeave", hideTip)
+  end
+  -- the item name in the side panel shows the game tooltip too
+  local tnameHit = CreateFrame("Frame", nil, tip)
+  tnameHit:SetPoint("TOPLEFT", 14, -30)
+  tnameHit:SetSize(RIGHT_W - 28, 24)
+  tnameHit:EnableMouse(true)
+  tnameHit:SetScript("OnEnter", function(self) if chosen then showItemTip(self, chosen) end end)
+  tnameHit:SetScript("OnLeave", hideTip)
+
+  return function()
+    local rows, d = {}, {}
+    local counts = {}
+    for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
+      local pl = PEL.state.players[name]
+      local ids = activeItems(name)
+      local me = PEL.db.settings.prefs.highlightMine ~= false and PEL:Canonical(UnitName("player")) == name
+      local function chipFor(id)
+        if not id then return hex(C.muted) .. "\226\128\148|r" end
+        counts[id] = (counts[id] or 0) + 1
+        local wk = R.weeksFor(PEL.state, name, id)
+        return { res = id, weeks = PEL.db.settings.prefs.showWeeks ~= false and wk or nil }
+      end
+      rows[#rows + 1] = {
+        (me and hex(C.gold) .. "> |r" or "") .. classColor(pl.class) .. name .. "|r", chipFor(ids[1]), chipFor(ids[2]),
+      }
+      d[#d + 1] = { first = ids[1] }
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No reserves yet. Import a Softres.it string on the Import tab.|r" } end
+    data = d
+    list:Set(rows)
+    -- stacks, most reserved first
+    local ids = {}
+    for id in pairs(counts) do ids[#ids + 1] = id end
+    table.sort(ids, function(a, b) if counts[a] ~= counts[b] then return counts[a] > counts[b] end return a < b end)
+    for i, b in ipairs(lines) do
+      local id = ids[i]
+      b.id = id
+      if id then
+        b.name:SetText(itemLabel(id))
+        b.count:SetText(counts[id] .. (counts[id] == 1 and " reserve" or " reserves"))
+        b:Show()
+      else
+        b:Hide()
+      end
+    end
+    if not chosen or not counts[chosen] then showTip(ids[1]) else showTip(chosen) end
+  end
+end
+
+-- One row per player: what they've won, newest first, each item with its tooltip.
+-- Read-only for everyone; awards are edited on All awards, plus ones on Plus ones.
+B["dist/Last wins"] = function(p)
+  local ROW_H, NAME_W, PILL_W, PILLS = 52, 150, 192, 3
+  local card = box(p, C.card, C.cardEdge)
+  card:SetPoint("TOPLEFT", 0, 0)
+  card:SetPoint("BOTTOMRIGHT", 0, 0)
+  local hName = label(card, 12, C.muted)
+  hName:SetPoint("TOPLEFT", 16, -13)
+  setFont(hName, 12, true)
+  hName:SetText("Player")
+  local hWon = label(card, 12, C.muted)
+  hWon:SetPoint("TOPLEFT", NAME_W + 16, -13)
+  setFont(hWon, 12, true)
+  hWon:SetText("Won (newest first)")
+  hline(card, C.rowLine, -37)
+  local sf = CreateFrame("ScrollFrame", nil, card)
+  sf:SetPoint("TOPLEFT", 1, -26)
+  sf:SetPoint("BOTTOMRIGHT", -1, 1)
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(self, delta)
+    local cur, max = self:GetVerticalScroll(), self:GetVerticalScrollRange()
+    if type(cur) ~= "number" or type(max) ~= "number" then return end
+    self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * ROW_H * 2)))
+  end)
+  local child = CreateFrame("Frame", nil, sf)
+  child:SetSize(NAME_W + PILLS * PILL_W + 140, 10)
+  sf:SetScrollChild(child)
+  local empty = label(card, 13, C.muted)
+  empty:SetPoint("TOPLEFT", 16, -54)
+  empty:SetText("No wins yet. Awards show up here.")
+
+  local KIND_HEX = { RESERVE = C.gold, MS = C.green, OS = { 0.61, 0.76, 0.90 }, TM = { 0.78, 0.61, 0.90 } }
+  local pool = {}
+  local function makeRow(i)
+    local r = CreateFrame("Frame", nil, child)
+    r:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
+    r:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -((i - 1) * ROW_H))
+    r:SetHeight(ROW_H)
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    setColor(r.bg, { 0, 0, 0, 0 })
+    r.line = r:CreateTexture(nil, "ARTWORK")
+    r.line:SetPoint("TOPLEFT") r.line:SetPoint("TOPRIGHT") r.line:SetHeight(1)
+    setColor(r.line, i == 1 and { 0, 0, 0, 0 } or C.rowLine)
+    r.name = label(r, 13, C.text)
+    setFont(r.name, 13, true)
+    r.name:SetPoint("TOPLEFT", 16, -10)
+    r.name:SetWidth(NAME_W - 20)
+    r.name:SetWordWrap(false)
+    r.sub = label(r, 11, C.muted)
+    r.sub:SetPoint("TOPLEFT", 16, -28)
+    r.sub:SetWidth(NAME_W - 20)
+    r.sub:SetWordWrap(false)
+    r.more = label(r, 12, C.muted)
+    r.more:SetPoint("LEFT", NAME_W + 16 + PILLS * PILL_W, 0)
+    r.pills = {}
+    for k = 1, PILLS do
+      local pl = CreateFrame("Frame", nil, r)
+      pl:SetSize(PILL_W - 10, ROW_H - 12)
+      pl:SetPoint("LEFT", NAME_W + 16 + (k - 1) * PILL_W, 0)
+      pl:EnableMouse(true)
+      pl.icon = iconBox(pl, 30)
+      pl.icon:SetPoint("LEFT", 0, 0)
+      pl.name = label(pl, 13, C.text)
+      pl.name:SetPoint("TOPLEFT", 38, -3)
+      pl.name:SetWidth(PILL_W - 52)
+      pl.name:SetWordWrap(false)
+      pl.meta = label(pl, 11, C.muted)
+      pl.meta:SetPoint("TOPLEFT", 38, -21)
+      pl.meta:SetWidth(PILL_W - 52)
+      pl.meta:SetWordWrap(false)
+      pl:SetScript("OnEnter", function(self) if self.item then showItemTip(self, self.item) end end)
+      pl:SetScript("OnLeave", hideTip)
+      r.pills[k] = pl
+    end
+    return r
+  end
+
+  return function()
+    -- every non-void award, grouped by player, newest first (Entries is newest first)
+    local byPlayer, order = {}, {}
+    for _, e in ipairs(PEL.Awards:Entries()) do
+      if not byPlayer[e.name] then byPlayer[e.name] = {} order[#order + 1] = e.name end
+      table.insert(byPlayer[e.name], e)
+    end
+    table.sort(order)
+    for i, name in ipairs(order) do
+      local r = pool[i] or makeRow(i)
+      pool[i] = r
+      local pl = PEL.state.players[name]
+      r.name:SetText(classColor(pl and pl.class) .. name .. "|r")
+      local list = byPlayer[name]
+      r.sub:SetText(#list == 1 and "1 item" or (#list .. " items"))
+      for k, pill in ipairs(r.pills) do
+        local e = list[k]
+        if e then
+          pill.item = e.item
+          pill.icon:SetItem(e.item)
+          pill.name:SetText(itemLabel(e.item))
+          pill.meta:SetText(hex(KIND_HEX[e.kind] or C.muted) .. kindText(e.kind) .. "|r  " .. dateText(e.t))
+          pill:Show()
+        else
+          pill.item = nil
+          pill:Hide()
+        end
+      end
+      r.more:SetText(#list > PILLS and ("+" .. (#list - PILLS) .. " more") or "")
+      r:Show()
+    end
+    for i = #order + 1, #pool do pool[i]:Hide() end
+    child:SetHeight(math.max(#order * ROW_H + 4, 10))
+    empty:SetShown(#order == 0)
+  end
+end
+
+-- Every roll made on an awarded item: pick an award on the left, its rolls show
+-- on the right in the order the loot went. Read only, for everyone.
+B["dist/Roll history"] = function(p)
+  local CH = { RES = hex(C.gold) .. "Reserve|r", MS = hex(C.green) .. "MS|r", OS = "|cff9cc3e6OS|r", TM = "|cffc79be6Transmog|r", PASS = hex(C.muted) .. "Pass|r" }
+  -- any other button (BiS or one added in Settings > Roll): its name, coloured by what it counts as
+  local function choiceHex(id)
+    local counts = R.countsOf(PEL.state.cfg, id)
+    local text = R.button(PEL.state.cfg, id) and R.labelOf(PEL.state.cfg, id) or tostring(id)
+    if counts == "OS" then return "|cff9cc3e6" .. text .. "|r" end
+    if counts == "TM" then return "|cffc79be6" .. text .. "|r" end
+    return hex(C.green) .. text .. "|r"
+  end
+  local left = CreateFrame("Frame", nil, p)
+  left:SetPoint("TOPLEFT", 0, 0)
+  left:SetPoint("BOTTOMLEFT", 0, 34)
+  left:SetWidth(380)
+  local awards = newList(left, { { "Item", 0, 210 }, { "Winner", 210, 110 }, { "Date", 320, 50 } }, 0, { rowH = 44, icon = true })
+  local right = CreateFrame("Frame", nil, p)
+  right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
+  right:SetPoint("BOTTOMRIGHT", 0, 34)
+  local rolls = newList(right, { { "#", 0, 24 }, { "Player", 28, 130 }, { "Choice", 162, 100 }, { "Roll", 266, 100 } }, 0, { rowH = 30 })
+  local foot = label(p, 12, C.muted)
+  foot:SetPoint("BOTTOMLEFT", 0, 6)
+  foot:SetText("Rolls are kept from now on; older awards have none. A red roll was out of range and didn't count.")
+  local selected, shown = nil, {}
+  awards.onClick = function(i) if shown[i] then selected = shown[i].id PEL:Fire("AWARDS") end end
+
+  local function refresh()
+    shown = {}
+    local rows = {}
+    for _, e in ipairs(PEL.Awards:Entries()) do
+      if type(e.rolls) == "table" and #e.rolls > 0 then
+        shown[#shown + 1] = e
+        if selected == nil then selected = e.id end
+        local pl = PEL.state.players[e.name]
+        rows[#rows + 1] = { itemLabel(e.item), classColor(pl and pl.class) .. e.name .. "|r", date and date("%b %d", e.t or 0) or "",
+                            item = e.item, selected = (e.id == selected) }
+      end
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No roll history yet.|r" } end
+    awards:Set(rows)
+    local cur
+    for _, e in ipairs(shown) do if e.id == selected then cur = e end end
+    local out, n, lastStage = {}, 0, nil
+    for _, r in ipairs(cur and cur.rolls or {}) do
+      if r.c ~= "PASS" and r.s and r.s ~= lastStage then
+        out[#out + 1] = { stage = true, "", hex({ 0.66, 0.58, 0.33 }) .. PEL.Roll.stageName(r.s) .. "|r" }
+        lastStage = r.s
+      elseif r.c == "PASS" and lastStage ~= "PASS" then
+        out[#out + 1] = { stage = true, "", hex(C.muted) .. "Passed|r" }
+        lastStage = "PASS"
+      end
+      local pl = PEL.state.players[r.n]
+      local won = cur and r.n == cur.name
+      local rollText = ""
+      if r.r then
+        local col = won and C.gold or (r.ok and C.text or C.red)
+        rollText = hex(col) .. r.r .. "|r " .. hex(C.muted) .. (r.lo or "?") .. "-" .. (r.hi or "?") .. "|r"
+      elseif r.c ~= "PASS" then rollText = hex(C.muted) .. "no roll|r" end
+      if r.c ~= "PASS" then n = n + 1 end
+      out[#out + 1] = { r.c ~= "PASS" and tostring(n) or "", classColor(pl and pl.class) .. r.n .. "|r" .. (won and (hex(C.gold) .. "  won|r") or ""),
+                        CH[r.c] or choiceHex(r.c), rollText, selected = won }
+    end
+    if #out == 0 then out[1] = { "", hex(C.muted) .. "Pick an award.|r" } end
+    rolls:Set(out)
+  end
+  PEL:On("AWARDS", refresh)
+  return refresh
+end
+
+B["dist/All awards"] = function(p)
+  local filter = "Everyone"
+  local editing, adding   -- the award being edited, or true when adding
+  local holder = CreateFrame("Frame", nil, p)
+  local list = newList(holder, { { "Item", 62, 250 }, { "Player", 320, 130 }, { "Type", 450, 90 }, { "Weeks used", 540, 90 }, { "Date", 640, 80 } }, 0,
+    { rowH = 52, icon = true, buttons = { { key = "edit", x = -16, w = 56, right = true } } })
+
+  -- filter chips
+  local fl = label(p, 13, C.muted)
+  fl:SetPoint("TOPLEFT", 0, -8)
+  fl:SetText("Filter")
+  local chips, prev = {}, nil
+  for _, name in ipairs({ "Everyone", "Reserve", "MS", "OS", "TM" }) do
+    local b = button(p, name, 70, 26, function() filter = name PEL:Fire("AWARDS") end)
+    if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("LEFT", fl, "RIGHT", 12, 0) end
+    chips[name] = b
+    prev = b
+  end
+  local addBtn = button(p, "Add award", 100, 26, function() adding = true editing = nil PEL:Fire("AWARDS") end)
+  addBtn:SetPoint("TOPRIGHT", 0, -2)
+
+  local foot = label(p, 12, C.muted)
+  foot:SetText("Winning a reserve uses up its weeks but keeps them in history. Every edit is logged with who changed it.")
+
+  -- editing card
+  local card = box(p, C.bg, C.outer)
+  card:SetPoint("BOTTOMLEFT", 0, 0)
+  card:SetPoint("BOTTOMRIGHT", 0, 0)
+  card:SetHeight(150)
+  local ct = label(card, 12, C.muted)
+  ct:SetPoint("TOPLEFT", 18, -14)
+  local cn = label(card, 12, C.muted, "RIGHT")
+  cn:SetPoint("TOPRIGHT", -18, -14)
+  cn:SetText("Changes are logged and go to the group automatically")
+  local function field(x, w, cap)
+    local l = label(card, 12, C.muted)
+    l:SetPoint("TOPLEFT", x, -38)
+    l:SetText(cap)
+    local box2 = inputBox(card, w)
+    box2:SetPoint("TOPLEFT", x, -56)
+    return box2
+  end
+  local fWho = field(18, 130, "Player")
+  local fItem = field(160, 150, "Item ID")
+  local kindBtn = dropdown(card, 100, 24, function()
+    local o = {}
+    for _, k in ipairs(PEL.Awards.KINDS) do o[#o + 1] = { value = k, text = kindText(k) } end
+    return o
+  end)
+  kindBtn:SetValue("MS")
+  local kl = label(card, 12, C.muted)
+  kl:SetPoint("TOPLEFT", 322, -38)
+  kl:SetText("Type")
+  kindBtn:SetPoint("TOPLEFT", 322, -56)
+  local dl = label(card, 12, C.muted)
+  dl:SetPoint("TOPLEFT", 430, -38)
+  dl:SetText("Date")
+  local dateTxt = label(card, 13, C.text)
+  dateTxt:SetPoint("TOPLEFT", 430, -62)
+  local save = button(card, "Save", 90, 34, function()
+    if not PEL.Awards.canEdit() then return end
+    if adding then
+      local id = tonumber(fItem:GetText())
+      if not id then PEL:Print("Enter an item id.") return end
+      local e, err = PEL.Awards:Add(fWho:GetText(), id, kindBtn:GetValue())
+      if not e then PEL:Print("Could not add: " .. tostring(err)) return end
+    elseif editing then
+      PEL.Awards:Change(editing, (fWho:GetText() ~= "" and fWho:GetText()) or editing.name, kindBtn:GetValue())
+    end
+    editing, adding = nil, nil
+    PEL:Fire("AWARDS")
+  end, true)
+  save:SetPoint("BOTTOMLEFT", 18, 16)
+  local cancel = button(card, "Cancel", 90, 34, function() editing, adding = nil, nil PEL:Fire("AWARDS") end)
+  cancel:SetPoint("LEFT", save, "RIGHT", 8, 0)
+  local void = confirmButton(card, "Remove award", 150, 34, function()
+    if editing then PEL.Awards:Void(editing) end
+    editing, adding = nil, nil
+    PEL:Fire("AWARDS")
+  end)
+  void:SetPoint("BOTTOMRIGHT", -18, 16)
+  void.text:SetTextColor(C.red[1], C.red[2], C.red[3])
+
+  PEL:On("AWARDS", function() PEL:Fire("DATA") end)
+  local shownFor
+
+  return function()
+    if PEL.UI.pendingEdit then editing = PEL.UI.pendingEdit adding = nil PEL.UI.pendingEdit = nil end
+    -- everyone reads this page; only the master looter adds, edits or removes
+    local officer = PEL.Awards.canEdit()
+    if not officer then editing, adding = nil, nil end
+    local open = officer and (editing or adding)
+    -- layout depends on whether the card is showing
+    holder:ClearAllPoints()
+    holder:SetPoint("TOPLEFT", 0, -40)
+    holder:SetPoint("BOTTOMRIGHT", 0, open and 166 or 34)
+    foot:ClearAllPoints()
+    foot:SetPoint("BOTTOMLEFT", 0, open and 166 - 24 or 6)
+    if open then card:Show() else card:Hide() end
+    for name, b in pairs(chips) do
+      b.primary = (name == filter)
+      setColor(b.fillTex, b.primary and C.gold or C.btn)
+      setColor(b.edge, b.primary and C.gold or C.edge)
+      local c = b.primary and C.onGold or C.text
+      b.text:SetTextColor(c[1], c[2], c[3])
+    end
+    if officer then addBtn:Show() addBtn:Enable() else addBtn:Hide() end
+    -- fill the card only when it opens, so an update arriving mid-edit keeps your choices
+    local target = open and (adding and "add" or editing) or nil
+    if open and target ~= shownFor then
+      if adding then
+        ct:SetText("ADD AWARD")
+        void:Hide()
+        dateTxt:SetText("Today")
+        kindBtn:SetValue("MS")
+      else
+        ct:SetText("EDITING AWARD")
+        void:Show()
+        fWho:SetText(editing.name)
+        fItem:SetText(tostring(editing.item or ""))
+        kindBtn:SetValue(editing.kind or "MS")
+        dateTxt:SetText(dateText(editing.t))
+      end
+    end
+    shownFor = target
+    if not open then closeMenu() end
+    local rows = {}
+    for _, e in ipairs(PEL.Awards:Entries()) do
+      local kindOk = (filter == "Everyone") or (filter == "Reserve" and e.kind == "RESERVE") or (filter == e.kind)
+      if kindOk then
+        local pl = PEL.state.players[e.name]
+        local ck = ({ RESERVE = "reserve", MS = "ms", OS = "os", TM = "tm" })[e.kind] or "gray"
+        local row = { itemLabel(e.item), classColor(pl and pl.class) .. e.name .. "|r",
+                      { chip = ck, text = kindText(e.kind) },
+                      (e.weeks or 0) > 0 and (e.weeks .. " wks") or hex(C.muted) .. "\226\128\148|r", dateText(e.t), item = e.item }
+        if officer then row.btn = { edit = { text = "Edit", fn = function() editing = e adding = nil PEL:Fire("AWARDS") end } } end
+        rows[#rows + 1] = row
+      end
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No awards yet.|r" } end
+    list:Set(rows)
+  end
+end
+
+B["dist/Plus ones"] = function(p)
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", 0, 96)
+  local list = newList(holder, { { "Player", 0, 180 }, { "+1 armor", 200, 120 }, { "", 232, 40, "CENTER" }, { "+1 weapon", 370, 120 }, { "", 402, 40, "CENTER" } }, 0,
+    { rowH = 50, buttons = {
+      { key = "am", x = 200, w = 32 }, { key = "ap", x = 272, w = 32 },
+      { key = "wm", x = 370, w = 32 }, { key = "wp", x = 442, w = 32 },
+      { key = "rs", x = -16, w = 110, right = true } } })
+  local reset = box(p, C.bg, C.redEdge)
+  reset:SetPoint("BOTTOMLEFT", 0, 0)
+  reset:SetPoint("BOTTOMRIGHT", 0, 0)
+  reset:SetHeight(80)
+  local rt = label(reset, 14, C.text)
+  rt:SetPoint("TOPLEFT", 18, -14)
+  rt:SetText("Reset everyone")
+  local rd = label(reset, 12, C.muted)
+  rd:SetPoint("TOPLEFT", 18, -36)
+  rd:SetWidth(470)
+  rd:SetWordWrap(true)
+  rd:SetJustifyV("TOP")
+  rd:SetText("Starts a new tier. Wins are archived first and weeks are kept in history. Only the master looter can do this.")
+  local nt = confirmButton(reset, "Reset all...", 150, 40, function() PEL.Awards:NewTier() end)
+  nt:SetPoint("RIGHT", -18, 0)
+  nt.text:SetTextColor(C.red[1], C.red[2], C.red[3])
+
+  return function()
+    -- everyone reads this page; only the master looter changes plus ones or resets
+    local officer = PEL.Awards.canEdit()
+    holder:ClearAllPoints()
+    holder:SetPoint("TOPLEFT", 0, 0)
+    holder:SetPoint("BOTTOMRIGHT", 0, officer and 96 or 0)
+    reset:SetShown(officer)
+    local rows = {}
+    for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
+      local pl, w0 = PEL.state.players[name], PEL.state.wins[name] or {}
+      local function adj(field, d) return function() PEL.Awards:AdjustPlusOne(name, field, d) end end
+      local a, wp = w0.msArmor or 0, w0.msWeapon or 0
+      local row = { classColor(pl.class) .. name .. "|r", "", (a > 0 and hex(C.gold) or "") .. a .. (a > 0 and "|r" or ""), "", (wp > 0 and hex(C.gold) or "") .. wp .. (wp > 0 and "|r" or "") }
+      if officer then
+        row.btn = {
+          am = { text = "-", fn = adj("armor", -1) }, ap = { text = "+", fn = adj("armor", 1) },
+          wm = { text = "-", fn = adj("weapon", -1) }, wp = { text = "+", fn = adj("weapon", 1) },
+          rs = { text = "Reset", fn = function() PEL.Awards:ResetPlayer(name, true) end },
+        }
+      end
+      rows[#rows + 1] = row
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No players yet.|r" } end
+    list:Set(rows)
+    if officer then nt:Enable() else nt:Disable() end
+  end
+end
+
+-- Sync has two jobs:
+--   GROUP    live sharing: the master looter's data goes to everyone in the group
+--   WEBSITE  the PXL1 export string for the website, and bringing website edits back in
+B["dist/Sync"] = function(p)
+  local back = backing(p, 322)
+  p = (function(o) local f = CreateFrame("Frame", nil, o) f:SetPoint("TOPLEFT", 14, -14) f:SetPoint("BOTTOMRIGHT", -14, 0) return f end)(p)
+  -- website controls live in their own frame: shown to the master looter only
+  local web = CreateFrame("Frame", nil, p)
+  web:SetAllPoints()
+  local function syncBox(top, height) return multiline(web, 0, top, 650, height) end
+
+  -- GROUP ------------------------------------------------------------
+  local h0 = label(p, 12, C.gold)
+  h0:SetPoint("TOPLEFT", 0, 0)
+  h0:SetText("GROUP")
+  local live = label(p, 13, C.text)
+  live:SetPoint("TOPLEFT", 0, -20)
+  live:SetWidth(650)
+  live:SetJustifyH("LEFT")
+  live:SetWordWrap(true)
+  local groupNote = label(p, 12, C.muted)
+  local sendBtn = button(p, "Send to group now", 140, 24, function()
+    local ok = PEL.Live.send(true)
+    groupNote:SetText(ok and "Sending to the group..." or (hex(C.red) .. "Only the master looter in a group can send.|r"))
+  end)
+  sendBtn:SetPoint("TOPLEFT", 0, -44)
+  local askBtn = button(p, "Ask for latest", 120, 24, function()
+    PEL.Live.ask()
+    groupNote:SetText("Asked the master looter for the latest data.")
+  end)
+  askBtn:SetPoint("TOPLEFT", 0, -44)
+  local undoBtn = button(p, "Undo last update", 130, 24, function()
+    if PEL.Live.undo() then groupNote:SetText("Put back your data from before the last update.") end
+  end)
+  groupNote:SetPoint("TOPLEFT", 0, -74)
+  groupNote:SetWidth(650)
+
+  -- WEBSITE (master looter only: one person brings data in and out) --
+  local h1 = label(web, 12, C.gold)
+  h1:SetPoint("TOPLEFT", 0, -104)
+  h1:SetText("WEBSITE")
+  local h1b = label(web, 12, C.muted)
+  h1b:SetPoint("TOPLEFT", 0, -122)
+  h1b:SetText("Export: copy this into the website's Sync page.")
+  local exportBox = syncBox(140, 44)
+  local exportNote = label(web, 12, C.muted)
+  local exportBtn = button(web, "Make export string", 150, 24, function(self)
+    local s = PEL.Sync.export()
+    exportBox:SetText(s)
+    exportBox:HighlightText()
+    exportBox:SetFocus()
+    exportNote:SetText("Press Ctrl+C to copy, then paste it into the website.")
+  end)
+  exportBtn:SetPoint("TOPLEFT", 0, -188)
+  exportNote:SetPoint("LEFT", exportBtn, "RIGHT", 10, 0)
+  exportNote:SetWidth(480)
+
+  local h2 = label(web, 12, C.muted)
+  h2:SetPoint("TOPLEFT", 0, -222)
+  h2:SetText("Import: paste a string from the website to bring its changes in.")
+  local importBox = syncBox(240, 44)
+  local check = button(web, "Check", 80, 24, nil)
+  check:SetPoint("TOPLEFT", 0, -288)
+  local result = label(web, 13, C.text)
+  result:SetPoint("LEFT", check, "RIGHT", 10, 0)
+  result:SetWidth(560)
+  result:SetWordWrap(true)
+
+  local box = CreateFrame("Frame", nil, web)
+  box:SetPoint("TOPLEFT", -14, -320)
+  box:SetPoint("BOTTOMRIGHT", 14, 0)
+  local list = newList(box, { { "Difference", 0, 330 }, { "Mine", 330, 100 }, { "Website", 430, 100 }, { "Use", 530, 120 } }, 34,
+    { buttons = { { key = "use", x = 530, w = 130, dropdown = true } } })
+  local USE = { { value = "mine", text = "Mine" }, { value = "theirs", text = "Website" } }
+  local keepAll = button(box, "Keep all mine", 110, 24, nil)
+  keepAll:SetPoint("BOTTOMLEFT", 0, 4)
+  local takeAll = button(box, "Take all website", 120, 24, nil)
+  takeAll:SetPoint("LEFT", keepAll, "RIGHT", 6, 0)
+  local apply = button(box, "Apply import", 120, 24, nil)
+  apply:SetPoint("LEFT", takeAll, "RIGHT", 16, 0)
+
+  local doc, diff
+  local function canImport() return PEL:CanEditRules() end
+  local function render()
+    local rows = {}
+    if diff then
+      for _, c in ipairs(diff.conflicts) do
+        local use = c.choice == "theirs" and "Website" or c.choice == "mine" and "Mine" or (hex(C.red) .. "Choose|r")
+        local itemRef = (c.kind == "weeks" or c.kind == "spent" or c.kind == "prio") and tonumber(c.field) or nil
+        local row = { c.text, tostring(c.mine == nil and "—" or c.mine), tostring(c.theirs == nil and "—" or c.theirs), "", item = itemRef }
+        if canImport() then
+          row.btn = { use = { text = use, fn = function(btn)
+            UI.openMenu(btn, USE, c.choice, function(v) c.choice = v render() end)
+          end } }
+        else
+          row[4] = use
+        end
+        rows[#rows + 1] = row
+      end
+      if #rows == 0 then rows[1] = { hex(C.green) .. "No differences in existing players.|r" } end
+    end
+    list:Set(rows)
+    local open = diff and canImport()
+    for _, b in ipairs({ keepAll, takeAll }) do if open and #diff.conflicts > 0 then b:Enable() else b:Disable() end end
+    if open and PEL.Sync.unresolved(diff) == 0 then apply:Enable() else apply:Disable() end
+  end
+  keepAll:SetScript("OnClick", function() PEL.Sync.resolveAll(diff, "mine") render() end)
+  takeAll:SetScript("OnClick", function() PEL.Sync.resolveAll(diff, "theirs") render() end)
+  check:SetScript("OnClick", function()
+    if not canImport() then return end
+    doc, diff = nil, nil
+    local d, err = PEL.Sync.parse(importBox:GetText() or "")
+    if not d then result:SetText(hex(C.red) .. tostring(err) .. "|r") render() return end
+    doc, diff = d, PEL.Sync.diff(d)
+    result:SetText(string.format("From %s, %s. %d new players, %d differences to decide, %d history entries to add.",
+      tostring(d.exportedBy or "unknown"), d.exportedAt and date("%b %d %H:%M", d.exportedAt) or "unknown time",
+      #diff.new, #diff.conflicts, diff.logAdds))
+    render()
+  end)
+  apply:SetScript("OnClick", function()
+    if not (doc and diff) or not canImport() then return end
+    local ok, why = PEL.Sync.apply(doc, diff)
+    if ok then
+      result:SetText(hex(C.green) .. "Imported. Your choices are in the audit log, and the group gets them in a few seconds.|r")
+      doc, diff = nil, nil
+      render()
+    else
+      result:SetText(hex(C.red) .. "Not applied: " .. tostring(why) .. "|r")
+    end
+  end)
+
+  return function()
+    local st = PEL.Live.status
+    local ml = PEL:RealMasterLooter()
+    local t = function(x) return x and date("%H:%M", x) or "" end
+    sendBtn:SetShown(ml and true or false)
+    askBtn:SetShown(not ml)
+    local hasUndo = not ml and PEL.db and PEL.db.liveBackup and PEL:IsOfficer()
+    undoBtn:ClearAllPoints()
+    undoBtn:SetPoint("LEFT", ml and sendBtn or askBtn, "RIGHT", 8, 0)
+    undoBtn:SetShown(hasUndo and true or false)
+    if ml then
+      live:SetText(hex(C.green) .. "You're the master looter.|r Everyone in the group gets your loot data automatically. "
+        .. (st.progress and ("Sending " .. st.progress .. "...") or st.sent and ("Last sent at " .. t(st.sent) .. ".") or "Changes go out a few seconds after you make them."))
+    elseif st.got then
+      live:SetText(hex(C.green) .. "Up to date|r with " .. tostring(st.gotFrom) .. " as of " .. t(st.got) .. ". Updates arrive automatically.")
+    else
+      live:SetText("Updates arrive automatically from the master looter while you're in their group.")
+    end
+    web:SetShown(canImport() and true or false)
+    back:SetHeight(canImport() and 322 or 104)
+    if canImport() then
+      check:Enable()
+      if not diff then result:SetText(hex(C.muted) .. "Nothing changes until you press Apply.|r") end
+    else
+      check:Disable()
+      result:SetText(hex(C.muted) .. "Only the master looter imports, so the group has one copy of the data.|r")
+    end
+    render()
+  end
+end
+
+B["prio/BiS"] = function(p)
+  backing(p, 230)
+  p = (function(o) local f = CreateFrame("Frame", nil, o) f:SetPoint("TOPLEFT", 14, -14) f:SetPoint("BOTTOMRIGHT", -14, 0) return f end)(p)
+  local intro = label(p, 13, C.muted)
+  intro:SetPoint("TOPLEFT", 0, 0)
+  intro:SetWidth(660)
+  intro:SetWordWrap(true)
+  intro:SetText("Pull BiS lists from OneForAll, or paste rows:  class, spec, slot, rank, itemId, source, list.  Prio you set by hand always wins over BiS.")
+
+  local eb = multiline(p, 0, 36, 650, 80)
+
+  local check = button(p, "Check", 70, 24, nil)
+  check:SetPoint("TOPLEFT", 0, -124)
+  local add = button(p, "Import (add or update)", 160, 24, nil)
+  add:SetPoint("LEFT", check, "RIGHT", 6, 0)
+  local replace = button(p, "Replace all BiS", 130, 24, nil)
+  replace:SetPoint("LEFT", add, "RIGHT", 6, 0)
+  local pull = button(p, "Pull from OneForAll (tier 1)", 210, 24, nil)
+  pull:SetPoint("TOPLEFT", 0, -154)
+  local pullAll = button(p, "Pull pre-raid + tier 1", 170, 24, nil)
+  pullAll:SetPoint("LEFT", pull, "RIGHT", 6, 0)
+  local pullSims = button(p, "Add WoWSims Forever sets", 190, 24, nil)
+  pullSims:SetPoint("LEFT", pullAll, "RIGHT", 6, 0)
+  local result = label(p, 13, C.text)
+  result:SetPoint("TOPLEFT", 0, -184)
+  result:SetWidth(660)
+  result:SetWordWrap(true)
+
+  local box = CreateFrame("Frame", nil, p)
+  box:SetPoint("TOPLEFT", -14, -226)
+  box:SetPoint("BOTTOMRIGHT", 14, 0)
+  local list = newList(box, { { "Item", 0, 230 }, { "Prio from BiS lists", 230, 330 }, { "Used", 560, 100 } })
+
+  local function doPull(phases)
+    local entries, info = PEL.Bis.pull(phases)
+    if not entries then result:SetText(hex(C.red) .. tostring(info) .. "|r") return end
+    if PEL.Bis.apply(entries, "merge") then
+      result:SetText(string.format("%sPulled %d rows for %d specs (%d different items) from OneForAll.|r", hex(C.green), info.rows, info.specs, info.items))
+    end
+  end
+  pullSims:SetScript("OnClick", function()
+    if not PEL:IsOfficer() then result:SetText(hex(C.red) .. "Only officers can import BiS lists.|r") return end
+    local ok, err = pcall(function()
+      local entries, info = PEL.Bis.pullSims()
+      if not entries then result:SetText(hex(C.red) .. tostring(info) .. "|r") return end
+      if PEL.Bis.apply(entries, "merge") then
+        result:SetText(string.format("%sAdded %d rows for %d spec lists (%d items) from WoWSims Forever.|r", hex(C.green), info.rows, info.specs, info.items))
+      end
+    end)
+    if not ok then result:SetText(hex(C.red) .. "Import failed: " .. tostring(err) .. "|r") end
+  end)
+  pull:SetScript("OnClick", function() doPull({ "t1" }) end)
+  pullAll:SetScript("OnClick", function() doPull({ "preraid", "t1" }) end)
+
+  local parsed
+  local function doCheck()
+    local entries, errors = PEL.Bis.parse(eb:GetText() or "")
+    parsed = entries
+    local msg = string.format("%s%d rows read.|r", hex(C.green), #entries)
+    if #errors > 0 then msg = msg .. "  " .. hex(C.red) .. #errors .. " problems:|r " .. table.concat(errors, "; ", 1, math.min(#errors, 3)) end
+    result:SetText(msg)
+  end
+  check:SetScript("OnClick", doCheck)
+  add:SetScript("OnClick", function()
+    doCheck()
+    if parsed and #parsed > 0 and PEL.Bis.apply(parsed, "merge") then result:SetText(hex(C.green) .. "Imported " .. #parsed .. " rows.|r") end
+  end)
+  local armed = false
+  replace:SetScript("OnClick", function()
+    if not armed then
+      armed = true
+      replace:SetText("Click again")
+      if C_Timer and C_Timer.After then C_Timer.After(5, function() armed = false replace:SetText("Replace all BiS") end) end
+      return
+    end
+    armed = false
+    replace:SetText("Replace all BiS")
+    doCheck()
+    if parsed and #parsed > 0 and PEL.Bis.apply(parsed, "replace") then result:SetText(hex(C.green) .. "Replaced all BiS data. The old data is archived.|r") end
+  end)
+
+  return function()
+    local officer = PEL:IsOfficer()
+    for _, b in ipairs({ check, add, replace, pull, pullAll, pullSims }) do if officer then b:Enable() else b:Disable() end end
+    if not officer and not parsed then result:SetText(hex(C.red) .. "Locked · Officers only|r  Everyone can read the derived prio below.") end
+    -- Cap the list: building and querying hundreds of rows at once froze the client.
+    local rows, all = {}, PEL.Bis.items()
+    local CAP = 120
+    for i = 1, math.min(#all, CAP) do
+      local id = all[i]
+      local _, src = PEL.Prio.effective(id)
+      rows[#rows + 1] = { itemName(id, i > 40), PEL.Prio.format(PEL.Bis.derive(id)), src == "manual" and (hex(C.gold) .. "Hand-set wins|r") or "BiS", item = id }
+    end
+    if #all > CAP then rows[#rows + 1] = { hex(C.muted) .. string.format("+ %d more items. Use /pxl bis why <item> to look one up.|r", #all - CAP) } end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No BiS data yet. Pull a list above to get started.|r" } end
+    list:Set(rows)
+  end
+end
+
+B["prio/Manual"] = function(p)
+  backing(p, 218)
+  p = (function(o) local f = CreateFrame("Frame", nil, o) f:SetPoint("TOPLEFT", 14, -14) f:SetPoint("BOTTOMRIGHT", -14, 0) return f end)(p)
+  local intro = label(p, 13, C.muted)
+  intro:SetPoint("TOPLEFT", 0, 0)
+  intro:SetWidth(660)
+  intro:SetWordWrap(true)
+  intro:SetText("One item per line:  itemId | ROG Combat MS = MAG MS > HUN MS > All OS | note.   Use TEAM for Team Rank items.")
+
+  local eb = multiline(p, 0, 36, 650, 90)
+
+  local check = button(p, "Check", 80, 24, nil)
+  check:SetPoint("TOPLEFT", 0, -134)
+  local add = button(p, "Import (add or update)", 170, 24, nil)
+  add:SetPoint("LEFT", check, "RIGHT", 8, 0)
+  local replace = confirmButton(p, "Replace all prio", 170, 24, function() end)
+  replace:SetPoint("LEFT", add, "RIGHT", 8, 0)
+  local result = label(p, 13, C.text)
+  result:SetPoint("TOPLEFT", 0, -164)
+  result:SetWidth(660)
+  result:SetWordWrap(true)
+
+  local box = CreateFrame("Frame", nil, p)
+  box:SetPoint("TOPLEFT", -14, -214)
+  box:SetPoint("BOTTOMRIGHT", 14, 0)
+  local list = newList(box, { { "Item", 0, 240 }, { "Priority", 240, 420 } })
+
+  local parsed
+  local function doCheck()
+    local entries, errors = PEL.Prio.parse(eb:GetText() or "")
+    parsed = entries
+    local msg = string.format("%s%d items read.|r", hex(C.green), #entries)
+    if #errors > 0 then
+      msg = msg .. "  " .. hex(C.red) .. #errors .. " problems:|r " .. table.concat(errors, "; ", 1, math.min(#errors, 3))
+    end
+    result:SetText(msg)
+  end
+  check:SetScript("OnClick", doCheck)
+  add:SetScript("OnClick", function()
+    doCheck()
+    if parsed and #parsed > 0 and PEL.Prio.apply(parsed, "merge") then
+      result:SetText(hex(C.green) .. "Imported " .. #parsed .. " items.|r")
+    end
+  end)
+  replace:SetScript("OnClick", function()
+    doCheck()
+    if parsed and #parsed > 0 and PEL.Prio.apply(parsed, "replace") then
+      result:SetText(hex(C.green) .. "Replaced all prio with " .. #parsed .. " items. The old list is archived.|r")
+    end
+  end)
+  -- confirmButton fires onConfirm; point it at the same action
+  replace:SetScript("OnClick", nil)
+  local armed = false
+  replace:SetScript("OnClick", function()
+    if not armed then
+      armed = true
+      replace:SetText("Click again to confirm")
+      if C_Timer and C_Timer.After then C_Timer.After(5, function() armed = false replace:SetText("Replace all prio") end) end
+      return
+    end
+    armed = false
+    replace:SetText("Replace all prio")
+    doCheck()
+    if parsed and #parsed > 0 and PEL.Prio.apply(parsed, "replace") then
+      result:SetText(hex(C.green) .. "Replaced all prio with " .. #parsed .. " items. The old list is archived.|r")
+    end
+  end)
+
+  return function()
+    local officer = PEL:IsOfficer()
+    for _, b in ipairs({ check, add, replace }) do if officer then b:Enable() else b:Disable() end end
+    if not officer and not parsed then
+      result:SetText(hex(C.red) .. "Locked · Officers only|r  Everyone can read the prio below.")
+    end
+    local rows = {}
+    local ids = {}
+    for id in pairs(PEL.Prio.store()) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do rows[#rows + 1] = { itemName(id), PEL.Prio.format(PEL.state.prio[id]), item = id } end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No prio loaded yet.|r" } end
+    list:Set(rows)
+  end
+end
+
+B["reserves/Roster"] = function(p)
+  local list = newList(p, { { "Player", 0, 220 }, { "Class", 220, 140 }, { "Reserves", 360, 90 } })
+  return function()
+    local rows = {}
+    for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
+      local pl = PEL.state.players[name]
+      rows[#rows + 1] = {
+        classColor(pl.class) .. name .. "|r",
+        (pl.class and pl.class ~= "") and (pl.class:sub(1, 1) .. pl.class:sub(2):lower()) or hex(C.red) .. "Unknown|r",
+        tostring(#activeItems(name)),
+      }
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No players yet. Import a Softres.it string first.|r" } end
+    list:Set(rows)
+  end
+end
+
+B["reserves/By item"] = function(p)
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", 0, 34)
+  local list = newList(holder, { { "Item", 0, 270 }, { "Reserves", 270, 70 }, { "Reserved by (most weeks first)", 340, 440 } }, 0,
+    { rowH = 70, icon = true })
+  local note = label(p, 12, C.muted)
+  note:SetPoint("BOTTOMLEFT", 0, 6)
+  note:SetText("Click an item to see its prio classes and who would roll first.")
+  return function()
+    note:SetShown(PEL.Prio.enabled())
+    local byItem = {}
+    for name, items in pairs(PEL.state.active) do
+      for id in pairs(items) do
+        byItem[id] = byItem[id] or {}
+        table.insert(byItem[id], name)
+      end
+    end
+    local ids = {}
+    for id in pairs(byItem) do ids[#ids + 1] = id end
+    table.sort(ids, function(a, b)
+      if #byItem[a] ~= #byItem[b] then return #byItem[a] > #byItem[b] end
+      return a < b
+    end)
+    local rows = {}
+    for _, id in ipairs(ids) do
+      local names = byItem[id]
+      table.sort(names, function(a, b)
+        local wa, wb = R.weeksFor(PEL.state, a, id), R.weeksFor(PEL.state, b, id)
+        if wa ~= wb then return wa > wb end
+        return a < b
+      end)
+      local chips = {}
+      for _, n in ipairs(names) do
+        local pl = PEL.state.players[n]
+        chips[#chips + 1] = { kind = "dark", text = classColor(pl and pl.class) .. n .. "|r  " .. hex(C.gold) .. R.weeksFor(PEL.state, n, id) .. "|r" }
+      end
+      rows[#rows + 1] = { itemLabel(id), "          " .. #names, { chips = chips }, item = id }
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No reserves yet.|r" } end
+    list:Set(rows)
+  end
+end
+
+B["reserves/Import"] = function(p)
+  local RIGHT_W = 330
+  local left = box(p, C.card, C.cardEdge)
+  left:SetPoint("TOPLEFT", 0, 0)
+  left:SetPoint("BOTTOMRIGHT", -(RIGHT_W + 16), 0)
+  local h1 = label(left, 12, C.muted)
+  h1:SetPoint("TOPLEFT", 18, -16)
+  h1:SetText("1 \194\183 PASTE THE SOFTRES.IT EXPORT")
+  local eb = multiline(left, 18, 42, 400, 380)
+
+  -- right: what was found
+  local found = box(p, C.card, C.cardEdge)
+  found:SetPoint("TOPRIGHT", 0, 0)
+  found:SetSize(RIGHT_W, 150)
+  local h2 = label(found, 12, C.muted)
+  h2:SetPoint("TOPLEFT", 18, -16)
+  h2:SetText("2 \194\183 WHAT WAS FOUND")
+  local rowsF = {}
+  for i, name in ipairs({ "Instance", "Raiders", "Reserves", "Counts for raid week" }) do
+    local l = label(found, 13, C.muted)
+    l:SetPoint("TOPLEFT", 18, -36 - (i - 1) * 20)
+    l:SetText(name)
+    local v = label(found, 13, C.text, "RIGHT")
+    v:SetPoint("TOPRIGHT", -18, -36 - (i - 1) * 20)
+    v:SetWidth(180)
+    v:SetWordWrap(false)
+    rowsF[i] = v
+  end
+  local foundNote = label(found, 12, C.green)
+  foundNote:SetPoint("TOPLEFT", 18, -118)
+  foundNote:SetWidth(RIGHT_W - 36)
+  foundNote:SetWordWrap(true)
+  foundNote:SetJustifyV("TOP")
+
+  -- right: needs a look
+  local look = box(p, C.bg, C.goldEdge)
+  look:SetPoint("TOPRIGHT", found, "BOTTOMRIGHT", 0, -8)
+  look:SetSize(RIGHT_W, 110)
+  local h3 = label(look, 12, C.gold)
+  h3:SetPoint("TOPLEFT", 18, -16)
+  h3:SetText("NEEDS A LOOK")
+  local lookText = label(look, 13, C.text)
+  lookText:SetPoint("TOPLEFT", 18, -38)
+  lookText:SetWidth(RIGHT_W - 36)
+  lookText:SetWordWrap(true)
+  lookText:SetJustifyV("TOP")
+
+  local result = label(p, 13, C.text)
+  local current
+  local go, cancel
+
+  local function doCheck()
+    current = nil
+    local doc, err = PEL.Softres.decode(eb:GetText() or "")
+    if not doc then
+      for _, v in ipairs(rowsF) do v:SetText("") end
+      foundNote:SetTextColor(C.red[1], C.red[2], C.red[3])
+      foundNote:SetText("Could not read that: " .. tostring(err))
+      lookText:SetText("")
+      return
+    end
+    local sm = PEL.Softres.summary(doc)
+    current = doc
+    rowsF[1]:SetText(#sm.instances > 0 and table.concat(sm.instances, ", ") or "unknown")
+    rowsF[2]:SetText(tostring(sm.players))
+    rowsF[3]:SetText(tostring(sm.reserves))
+    rowsF[4]:SetText(hex(C.gold) .. "Week of " .. date("%b %d", time()) .. "|r")
+    foundNote:SetTextColor(C.green[1], C.green[2], C.green[3])
+    foundNote:SetText("Weeks added: " .. sm.reserves .. ". Importing the same week twice never counts it twice.")
+    local reserves, classes = PEL.Softres.reserves(doc)
+    local looks = {}
+    for name in pairs(reserves) do
+      local canon = PEL:Canonical(name)
+      local pl = PEL.state.players[canon]
+      if not pl then looks[#looks + 1] = name .. " is not in the roster yet. They will be added." end
+    end
+    table.sort(looks)
+    lookText:SetText(#looks > 0 and table.concat(looks, "\n") or hex(C.muted) .. "Nothing to flag.|r")
+  end
+
+  local check = button(p, "Check", 100, 26, doCheck)
+  check:SetPoint("TOPLEFT", look, "BOTTOMLEFT", 0, -12)
+  go = button(p, "Import and count this week", RIGHT_W, 32, function()
+    if not PEL:CanManage() then return end
+    if not current then doCheck() end
+    if not current then return end
+    local res = PEL.Softres.import(current)
+    if res.changed and PEL.Announce then PEL.Announce.softresImported() end
+    foundNote:SetTextColor(C.green[1], C.green[2], C.green[3])
+    local msg = res.changed and string.format("Imported. %d raiders' reserves changed%s.", #res.changes,
+      #res.swapped > 0 and (" (swapped: " .. table.concat(res.swapped, ", ") .. ")") or "") or "No changes: these reserves were already in."
+    if #res.added > 0 then msg = msg .. " New players added as Dabber: " .. table.concat(res.added, ", ") end
+    foundNote:SetText(msg)
+  end, true)
+  go:SetPoint("TOPRIGHT", look, "BOTTOMRIGHT", 0, -10)
+  cancel = button(p, "Cancel", RIGHT_W, 26, function()
+    eb:SetText("")
+    current = nil
+    for _, v in ipairs(rowsF) do v:SetText("") end
+    foundNote:SetText("")
+    lookText:SetText("")
+  end)
+  cancel:SetPoint("TOPRIGHT", go, "BOTTOMRIGHT", 0, -6)
+  check:ClearAllPoints()
+  check:SetPoint("BOTTOMLEFT", left, "BOTTOMLEFT", 12, 10)
+
+  return function()
+    if PEL:CanManage() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only officers or the master looter can import.|r") end
+  end
+end
+
+local RULE_DEFS = {
+  reserves = {
+    rules = {
+      { key = "reservesPerPlayer", label = "Reserves per player", desc = "Soft reserves each raider can hold", min = 1, max = 4 },
+      { key = "weekCap", label = "Weeks cap", desc = "Most weeks that add to the weighted roll", min = 2, max = 10 },
+    },
+    prefs = {
+      { key = "highlightMine", label = "Highlight my reserves", desc = "Gold marker on your own row" },
+      { key = "showWeeks", label = "Show weeks", desc = "Show weeks reserved beside each item" },
+    },
+  },
+  roll = {
+    rules = {
+      { key = "prioEnabled", bool = true, label = "Use prio",
+        desc = "Off: every reserve counts and there are no prio stages. On: reserves count only in prio.",
+        set = function(on) PEL:SetPrioEnabled(on) end },
+    },
+    buttons = true,
+    prefs = { { key = "altClickRoll", label = "Alt+Click starts a roll", desc = "Officers and the master looter: Alt+Click an item in bags or loot" } } },
+    auto = { note = "Rules are on the Rules tab. Reserved items are never auto-looted unless a rule names that exact item." },
+  trades = { note = "Trades are read from this character. Each raider's addon logs the trades they make." },
+  prio = { note = "BiS settings (how far down the lists count, by class or by spec) are on the BiS tab. Officers change them there." },
+  dist = {
+    rules = {
+      { key = "maxMsArmorWins", label = "MS armor wins", desc = "Main spec armor wins before a +1 applies", min = 1, max = 3 },
+      { key = "maxMsWeaponWins", label = "MS weapon or trinket wins", desc = "Main spec weapon or trinket wins before a +1", min = 1, max = 3 },
+      { key = "maxReserveWins", label = "Reserve wins", desc = "Items a raider can win with reserves", min = 1, max = 4 },
+    },
+  },
+}
+
+
+----------------------------------------------------------------------
+-- Bags, auto-loot rules, trades
+----------------------------------------------------------------------
+local function throttled(p, seconds, fn)
+  local acc = 0
+  p:SetScript("OnUpdate", function(_, dt)
+    acc = acc + (dt or 0)
+    if acc >= seconds then acc = 0 if p:IsShown() then fn() end end
+  end)
+end
+
+local function tonight()
+  -- awards from the last 14 hours
+  local cutoff = time() - 14 * 3600
+  local out = {}
+  for _, e in ipairs(PEL.Awards:Entries()) do
+    if (e.t or 0) >= cutoff then out[#out + 1] = e end
+  end
+  return out
+end
+
+local function awardStatus(e)
+  if e.given == "master loot" then return hex(C.green) .. "Looted directly|r", "done" end
+  if e.given == "trade" then return hex(C.green) .. "Traded|r", "done" end
+  if e.waiting or PEL.Trade:Waiting(e.name) > 0 then return hex(C.gold) .. "Waiting for trade|r", "waiting" end
+  return hex(C.red) .. "Not handed over|r", "open"
+end
+
+B["bags/Bags"] = function(p)
+  -- A small pop-out: loot in the master looter's bags that can still be traded.
+  -- On top, what is still to roll (with a Roll button and "Announce to raid");
+  -- below, what is awarded but not traded yet (with the winner and a Trade button).
+  local Bags = PEL.Bags
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", 0, 44)
+  local list = newList(holder, { { "Item", 0, 190 }, { "Winner", 190, 90 }, { "Time left", 280, 70 } }, 0,
+    { rowH = 40, icon = true, buttons = { { key = "act", x = -8, w = 56, right = true } } })
+  local announce = button(p, "Announce to raid", 150, 28, function() Bags:AnnounceUnrolled() end, true)
+  announce:SetPoint("BOTTOMLEFT", 0, 6)
+  local count = label(p, 12, C.muted)
+  count:SetPoint("LEFT", announce, "RIGHT", 12, 0)
+
+  local scanned, open, awaiting = 0, {}, {}
+  local function refresh()
+    if not PEL:CanManage() then
+      list:Set({ { hex(C.muted) .. "Master looter only.|r" } })
+      announce:Disable()
+      return
+    end
+    local now = GetTime and GetTime() or time()
+    if scanned == 0 or now - scanned > 20 then open, awaiting = Bags.split() scanned = now end
+    local function timeCell(it)
+      local left = math.max(0, it.left - (now - (it.scannedAt or now)))
+      local ck = left < 900 and "red" or (left < 3600 and "gold" or "green")
+      return left, { chip = ck, text = Bags.timeText(math.floor(left)) }
+    end
+    local out, nOpen, nWait = {}, 0, 0
+    for _, it in ipairs(open) do
+      local left, cell = timeCell(it)
+      if left > 0 then
+        nOpen = nOpen + 1
+        out[#out + 1] = { it.link, hex(C.muted) .. "-|r", cell, item = it.itemId,
+          btn = { act = { text = "Roll", fn = function() PEL.Roll:Start(it.link) PEL.UI:OpenRoll() end } } }
+      end
+    end
+    if #out == 0 then out[1] = { hex(C.muted) .. "Nothing left to roll.|r" } end
+    local waitRows = {}
+    for _, w in ipairs(awaiting) do
+      local it, e = w.it, w.award
+      local left, cell = timeCell(it)
+      if left > 0 then
+        nWait = nWait + 1
+        local pl = PEL.state.players[e.name]
+        waitRows[#waitRows + 1] = { it.link, classColor(pl and pl.class) .. e.name .. "|r", cell, item = it.itemId,
+          btn = { act = { text = "Trade", fn = function()
+            PEL.Trade:Award(e.name, it.itemId, it.link)
+            if not e.waiting then e.waiting = true PEL:Fire("DATA") end
+          end } } }
+      end
+    end
+    if #waitRows > 0 then
+      out[#out + 1] = { stage = true, "Awarded, not traded yet" }
+      for _, r in ipairs(waitRows) do out[#out + 1] = r end
+    end
+    count:SetText(nOpen .. " to roll \194\183 " .. nWait .. " to trade")
+    if nOpen == 0 then announce:Disable() else announce:Enable() end
+    list:Set(out)
+  end
+  throttled(p, 5, refresh)
+  PEL:On("BAGS", function() scanned = 0 end)
+  PEL:On("DATA", function() scanned = 0 end)
+  return refresh
+end
+
+B["auto/Rules"] = function(p)
+  local Bags = PEL.Bags
+  local MAXROWS = 8
+  local ROW = 46
+
+  local banner = label(p, 12, C.muted)
+  banner:SetPoint("TOPLEFT", 0, -6)
+  banner:SetText("Greens and blues go to the disenchanter (@DE), grey and white to you (@ML). Epics are rolled. Reserved items are always skipped.")
+
+  local card = box(p, C.card, C.cardEdge)
+  card:SetPoint("TOPLEFT", 0, -42)
+  card:SetPoint("TOPRIGHT", -296, -42)
+  card:SetHeight(MAXROWS * ROW + 38)
+  local function head(text, x)
+    local h = label(card, 12, C.muted)
+    h:SetPoint("TOPLEFT", x, -11)
+    h:SetText(text)
+  end
+  head("ON", 16) head("QUALITY IS", 76) head("OR ITEM ID", 262) head("GIVE TO", 342)
+
+  local rowsUI = {}
+  for i = 1, MAXROWS do
+    local r = {}
+    local top = -(34 + (i - 1) * ROW)
+    r.holder = CreateFrame("Frame", nil, card)
+    r.holder:SetPoint("TOPLEFT", 0, top)
+    r.holder:SetPoint("TOPRIGHT", 0, top)
+    r.holder:SetHeight(ROW)
+    hline(r.holder, C.rowLine, 0)
+    r.on = toggle(r.holder, function(self)
+      local rule = Bags.settings().autoRules[i]
+      if rule then rule.enabled = self:GetChecked() and true or false end
+    end)
+    r.on:SetPoint("LEFT", 16, 0)
+    local function setRule(field, v)
+      local rule = Bags.settings().autoRules[i]
+      if rule and PEL:CanManage() then rule[field] = v PEL:Fire("AUTO") end
+    end
+    r.op = dropdown(r.holder, 56, 28, function()
+      local o = {}
+      for _, op in ipairs(Bags.OPS) do o[#o + 1] = { value = op, text = op } end
+      return o
+    end, function(v) setRule("op", v) end)
+    r.op:SetPoint("LEFT", 76, 0)
+    r.qual = dropdown(r.holder, 116, 28, function()
+      local o = {}
+      for q = 0, 5 do o[#o + 1] = { value = q, text = Bags.QUALITY[q] or tostring(q) } end
+      return o
+    end, function(v) setRule("quality", v) end)
+    r.qual:SetPoint("LEFT", r.op, "RIGHT", 4, 0)
+    r.item = inputBox(r.holder, 70)
+    r.item:SetPoint("LEFT", 262, 0)
+    r.item:SetNumeric(true)
+    r.item:SetScript("OnEnterPressed", function(self)
+      local rule = Bags.settings().autoRules[i]
+      if rule then rule.itemId = tonumber(self:GetText()) end
+      self:ClearFocus()
+      PEL:Fire("AUTO")
+    end)
+    r.del = button(r.holder, "X", 28, 28, function() Bags:RemoveRule(i) end)
+    r.del:SetPoint("RIGHT", -16, 0)
+    -- names have two words, so this box takes all the room up to the X button
+    r.to = inputBox(r.holder, 150)
+    r.to:ClearAllPoints()
+    r.to:SetPoint("LEFT", 342, 0)
+    r.to:SetPoint("RIGHT", r.del, "LEFT", -8, 0)
+    r.to:SetScript("OnEnterPressed", function(self)
+      local rule = Bags.settings().autoRules[i]
+      if rule then rule.target = PEL:Canonical(self:GetText()) end
+      self:ClearFocus()
+      PEL:Fire("AUTO")
+    end)
+    rowsUI[i] = r
+  end
+  local empty = label(card, 13, C.muted)
+  empty:SetPoint("TOPLEFT", 16, -50)
+  empty:SetText("No rules yet. Add one below.")
+
+  local add = button(p, "Add rule", 110, 34, function()
+    if #Bags.settings().autoRules < MAXROWS then Bags:AddRule({ op = ">=", quality = 2 }) end
+  end, true)
+  add:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 0, -14)
+  local master = button(p, "", 170, 34, function()
+    local s = Bags.settings()
+    s.autoEnabled = not s.autoEnabled
+    PEL:Fire("AUTO")
+  end)
+  master:SetPoint("LEFT", add, "RIGHT", 10, 0)
+  local state = chip(p, "", "gray")
+  state:SetPoint("LEFT", master, "RIGHT", 12, 0)
+
+  local lr = box(p, C.card, C.cardEdge)
+  lr:SetPoint("TOPLEFT", card, "TOPRIGHT", 16, 0)
+  lr:SetSize(280, 190)
+  local lt = label(lr, 11, C.muted)
+  lt:SetPoint("TOPLEFT", 16, -14)
+  lt:SetText("LAST RUN")
+  local lbody = label(lr, 12, C.text)
+  lbody:SetPoint("TOPLEFT", 16, -36)
+  lbody:SetWidth(248)
+  lbody:SetWordWrap(true)
+  lbody:SetJustifyV("TOP")
+
+  PEL:On("AUTO", function() if p:IsShown() then PEL.UI:RefreshAll() end end)
+
+  return function()
+    local s = Bags.settings()
+    if s.lastRun then
+      local parts = {}
+      for who, n in pairs(s.lastRun.by) do parts[#parts + 1] = n .. " to " .. who end
+      table.sort(parts)
+      lbody:SetText(s.lastRun.n .. " item" .. (s.lastRun.n == 1 and "" or "s") .. " handed out " .. dateText(s.lastRun.t) .. "\n" .. table.concat(parts, "\n"))
+    else
+      lbody:SetText(hex(C.muted) .. "No auto-loot has run yet.|r")
+    end
+    empty:SetShown(#s.autoRules == 0)
+    for i, r in ipairs(rowsUI) do
+      local rule = s.autoRules[i]
+      if rule then r.holder:Show() else r.holder:Hide() end
+      if rule then
+        r.on:SetChecked(rule.enabled ~= false)
+        r.op:SetValue(rule.op)
+        r.qual:SetValue(rule.quality)
+        r.item:SetText(rule.itemId and tostring(rule.itemId) or "")
+        r.to:SetText(rule.target or "")
+      end
+    end
+    master:SetText(s.autoEnabled and "Turn auto-loot off" or "Turn auto-loot on")
+    state:Set(s.autoEnabled and "ON" or "OFF", s.autoEnabled and "green" or "gray")
+    if PEL:CanManage() then add:Enable() master:Enable() else add:Disable() master:Disable() end
+  end
+end
+
+B["trades/Tonight"] = function(p)
+  local list = cardList(p, 0)
+  return function()
+    local cards = {}
+    local officer = PEL:IsOfficer()
+    for _, e in ipairs(tonight()) do
+      local status, kind = awardStatus(e)
+      local pl = PEL.state.players[e.name]
+      local steps = {
+        { text = "Dropped", kind = "dark" },
+        { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = (e.kind == "MS" and "ms") or (e.kind == "OS" and "os") or (e.kind == "TM" and "tm") or "reserve" },
+      }
+      local bad = false
+      -- every trade of this item that involves the winner: the hand-over, then
+      -- anything they passed it on to
+      local chain = {}
+      for _, x in ipairs(PEL.Trade.chain(e.item, (e.t or 0) - 60)) do
+        if U.key(x.to or "") == U.key(e.name) or U.key(x.from or "") == U.key(e.name) then chain[#chain + 1] = x end
+      end
+      for _, x in ipairs(chain) do
+        local toWinner = U.key(x.to or "") == U.key(e.name)
+        local passed = (not toWinner) and U.key(x.from or "") == U.key(e.name)
+        steps[#steps + 1] = {
+          text = (passed and ("Passed on to " .. tostring(x.to)) or ("Traded to " .. tostring(x.to)))
+                 .. ((not passed and x.from and x.from ~= PEL:Me()) and (" by " .. x.from) or "")
+                 .. " \194\183 " .. (date and date("%H:%M", x.t or 0) or ""),
+          kind = toWinner and "green" or "gold" }
+      end
+      if #chain > 0 then
+        -- shown above
+      elseif e.given == "trade" then
+        steps[#steps + 1] = { text = "Traded to " .. e.name, kind = "green" }
+      elseif e.given then
+        steps[#steps + 1] = { text = (e.given == "manual" and "Marked handed over") or (e.given == "dismissed" and "Dismissed") or ("Given (" .. tostring(e.given) .. ")"), kind = "green" }
+      else
+        steps[#steps + 1] = { text = "Not handed over yet", kind = (time() - (e.t or 0)) > 300 and "red" or "gray" }
+        bad = (time() - (e.t or 0)) > 300
+      end
+      local card = { item = e.item, steps = steps, note = tostring(status or ""), bad = bad,
+                     right = { text = (date and date("%H:%M", e.t or 0) or ""), kind = "gray" } }
+      if not e.given and PEL:CanManage() then
+        card.buttons = { { text = "Mark handed over", fn = function() PEL.Trade:MarkGiven(e, "manual") end } }
+        if bad then card.buttons[2] = { text = "Dismiss", ghost = true, fn = function() PEL.Trade:MarkGiven(e, "dismissed") end } end
+      end
+      cards[#cards + 1] = card
+    end
+    if #cards == 0 then cards[1] = { title = hex(C.muted) .. "No awards in the last 14 hours.|r" } end
+    list:Set(cards)
+  end
+end
+
+B["trades/Tradable now"] = function(p)
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", 0, 44)
+  local list = newList(holder, { { "Item", 0, 270 }, { "Held by", 270, 130 }, { "Awarded to", 400, 170 }, { "Trade time left", 580, 140 } }, 0, { rowH = 52, icon = true })
+  local note = label(p, 12, C.muted)
+  note:SetPoint("BOTTOMLEFT", 0, 6)
+  note:SetWidth(760)
+  note:SetWordWrap(true)
+  note:SetText("Only items that can still be traded to raid members. When the timer hits zero the item drops off this list and stays in the history.")
+  local function refresh()
+    if not PEL.Bags then return end
+    local rows = {}
+    local me = PEL:Me() or ""
+    -- the master looter reads their own bags; everyone else sees the copy the
+    -- master looter shares (their own bags aren't the raid's loot)
+    local source
+    if PEL:RealMasterLooter() then
+      source = PEL.Bags:Scan()
+    else
+      local held, by = PEL.Bags.heldList()
+      if by then source, me = held, by else source = PEL.Bags:Scan() end
+    end
+    for _, it in ipairs(source) do
+      if it.left then
+        local who = hex(C.muted) .. "Not awarded|r"
+        for _, e in ipairs(tonight()) do
+          if e.item == it.itemId then who = classColor(PEL.state.players[e.name] and PEL.state.players[e.name].class) .. e.name .. "|r" .. (e.given and ("  " .. hex(C.muted) .. "traded|r") or "") break end
+        end
+        local ck = it.left < 900 and "red" or (it.left < 3600 and "gold" or "green")
+        rows[#rows + 1] = { it.link or itemLabel(it.itemId), me, who, { chip = ck, text = PEL.Bags.timeText(math.floor(it.left)) .. " left" }, item = it.link or it.itemId }
+      end
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "Nothing in your bags has a trade timer.|r" } end
+    list:Set(rows)
+  end
+  throttled(p, 15, refresh)
+  return refresh
+end
+
+B["trades/Mismatches"] = function(p)
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", 0, 44)
+  local list = cardList(holder, 0)
+  local note = label(p, 12, C.muted)
+  note:SetPoint("BOTTOMLEFT", 0, 6)
+  note:SetWidth(760)
+  note:SetWordWrap(true)
+  note:SetText("Mismatches appear when only one side reports a trade, or an award is never handed over. Nothing changes until an officer decides.")
+  return function()
+    local cards = {}
+    -- dismissals live in the shared data so the master looter's choices reach everyone
+    local st = PEL.state
+    if type(st.dismissed) ~= "table" then st.dismissed = {} end
+    if type(PEL.db.dismissed) == "table" then
+      for k, v in pairs(PEL.db.dismissed) do st.dismissed[k] = v end
+      PEL.db.dismissed = nil
+    end
+    local dis = st.dismissed
+    local aw = tonight()
+    local officer = PEL:IsOfficer()
+    for _, e in ipairs(aw) do
+      local _, kind = awardStatus(e)
+      local key = "a" .. tostring(e.id)
+      if kind == "open" and (time() - (e.t or 0)) > 300 and not dis[key] then
+        local c = { item = e.item, bad = true, right = { text = "Needs a look", kind = "red" },
+          steps = { { text = "Dropped", kind = "dark" }, { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = "ms" }, { text = "Never handed over", kind = "red" } },
+          note = "The award was logged but no trade or master loot was seen." }
+        if officer then
+          c.buttons = { { text = "Accept trade", fn = function() e.given = "manual" PEL:Fire("DATA") end },
+                        { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+        end
+        cards[#cards + 1] = c
+      end
+    end
+    local cutoff = time() - 14 * 3600
+    for _, t in ipairs(PEL.state.trades or {}) do
+      local key = "t" .. tostring(t.t) .. ":" .. tostring(t.itemId)
+      if (t.t or 0) >= cutoff and not dis[key] then
+        -- matched: it went to the winner, or the winner passed it on (shown on Tonight)
+        local matched
+        for _, e in ipairs(aw) do
+          if e.item == t.itemId and (U.key(e.name) == U.key(t.to) or U.key(e.name) == U.key(t.from or "")) then matched = true break end
+        end
+        if not matched then
+          local c = { item = t.itemId, bad = true, right = { text = "Needs a look", kind = "gold" },
+            steps = { { text = "Traded to " .. tostring(t.to), kind = "green" }, { text = "No matching award", kind = "red" } },
+            note = "A trade happened for an item nobody was awarded." }
+          if officer then
+            c.buttons = { { text = "Record winner", fn = function() PEL.Awards:Add(t.to, t.itemId, "MS") PEL:Fire("DATA") end },
+                          { text = "Disenchanted", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end },
+                          { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+          end
+          cards[#cards + 1] = c
+        end
+      end
+    end
+    if #cards == 0 then cards[1] = { title = hex(C.green) .. "Everything matches.|r" } end
+    list:Set(cards)
+  end
+end
+
+B["roll/Roll order"] = function(p)
+  local Roll = PEL.Roll
+  local QC = { [0] = { 0.62, 0.62, 0.62 }, [1] = { 1, 1, 1 }, [2] = { 0.12, 1, 0 }, [3] = { 0, 0.44, 0.87 }, [4] = { 0.718, 0.424, 0.941 }, [5] = { 1, 0.5, 0 } }
+  local RIGHT_W = 248
+
+  -- header: icon, name, sub on the left; responded count and status chip on the right
+  local iconEdge = p:CreateTexture(nil, "BACKGROUND")
+  iconEdge:SetSize(48, 48)
+  iconEdge:SetPoint("TOPLEFT", 0, 0)
+  local iconBg = p:CreateTexture(nil, "BORDER")
+  iconBg:SetSize(44, 44)
+  iconBg:SetPoint("CENTER", iconEdge)
+  setColor(iconBg, { 0.098, 0.102, 0.098, 1 })
+  local icon = p:CreateTexture(nil, "ARTWORK")
+  icon:SetSize(38, 38)
+  icon:SetPoint("CENTER", iconEdge)
+  if icon.SetTexCoord then icon:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
+  local tipHit = CreateFrame("Frame", nil, p)
+  tipHit:SetPoint("TOPLEFT", 0, 0)
+  tipHit:SetSize(420, 48)
+  tipHit:EnableMouse(true)
+  tipHit:SetScript("OnEnter", function(self) showItemTip(self, self.ref) end)
+  tipHit:SetScript("OnLeave", hideTip)
+  local head = label(p, 20, C.text)
+  head:SetPoint("TOPLEFT", 62, -2)
+  head:SetWidth(380)
+  head:SetWordWrap(false)
+  local sub = label(p, 13, C.muted)
+  sub:SetPoint("TOPLEFT", 62, -28)
+  sub:SetWidth(380)
+  sub:SetWordWrap(false)
+  local status = chip(p, "", "gold")
+  status:SetPoint("TOPRIGHT", 0, -8)
+  local responded = label(p, 13, C.muted, "RIGHT")
+  responded:SetPoint("RIGHT", status, "LEFT", -12, 0)
+
+  -- left: ranking card
+  local box0 = CreateFrame("Frame", nil, p)
+  box0:SetPoint("TOPLEFT", 0, -60)
+  box0:SetPoint("BOTTOMRIGHT", -(RIGHT_W + 16), 0)
+  local list = newList(box0, { { "Player \194\183 click to pick the winner", 0, 190 }, { "Range", 190, 80 }, { "Rolled", 270, 56, nil, "big" }, { "Check", 330, 110 } }, 0, { rowH = 32 })
+  local data = {}
+
+  -- right: one compact card. Winner, award, kind, note, then the roll controls.
+  local IN = RIGHT_W - 28
+  local right = box(p, C.card, C.cardEdge)
+  right:SetPoint("TOPRIGHT", 0, -60)
+  right:SetSize(RIGHT_W, 300)
+  local selLabel = label(right, 11, C.muted)
+  selLabel:SetPoint("TOPLEFT", 14, -12)
+  selLabel:SetText("WINNER")
+  local selName = label(right, 18, C.text)
+  selName:SetPoint("TOPLEFT", 14, -28)
+  selName:SetWidth(IN)
+  selName:SetWordWrap(false)
+  -- shown only when the officer overrides the roll order
+  local note = CreateFrame("Frame", nil, right)
+  note:SetPoint("TOPLEFT", 14, -52)
+  note:SetSize(IN, 28)
+  local noteText = label(note, 11, C.gold)
+  noteText:SetPoint("TOPLEFT", 0, 0)
+  noteText:SetWidth(IN)
+  noteText:SetWordWrap(true)
+  noteText:SetJustifyV("TOP")
+  local award = button(right, "Award", IN, 36, function() Roll:Award() end, true)
+  award:SetPoint("TOPLEFT", 14, -84)
+  local third = math.floor((IN - 12) / 3)
+  local kinds = {}
+  for i, k in ipairs({ "MS", "OS", "TM" }) do
+    local b = button(right, k, third, 26, function() Roll:SetKind(k) end)
+    b:SetPoint("TOPLEFT", 14 + (i - 1) * (third + 6), -126)
+    kinds[k] = b
+  end
+  local explain = label(right, 11, C.muted)
+  explain:SetPoint("TOPLEFT", 14, -158)
+  explain:SetWidth(IN)
+  explain:SetWordWrap(true)
+  explain:SetJustifyV("TOP")
+  local reason = inputBox(right, IN)
+  reason:SetPoint("TOPLEFT", 14, -190)
+  reason:SetScript("OnTextChanged", function(self)
+    if Roll.session then Roll.session.reason = self:GetText() end
+  end)
+  local back = button(right, "Back to suggested winner", IN, 22, function()
+    if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end
+  end)
+  back:SetPoint("TOPLEFT", 14, -220)
+  -- roll controls, one row along the bottom of the card
+  hline(right, C.line, -250)
+  local rr = button(right, "Re-roll", third, 26, function() Roll:Reroll() end)
+  rr:SetPoint("TOPLEFT", 14, -260)
+  local closeB = button(right, "Close", third, 26, function() Roll:Stop() end)
+  closeB:SetPoint("TOPLEFT", 14 + third + 6, -260)
+  local cancelB = button(right, "Cancel", third, 26, function() Roll:Clear() end)
+  cancelB:SetPoint("TOPLEFT", 14 + 2 * (third + 6), -260)
+  cancelB.tone = "danger"
+
+  list.onClick = function(i)
+    local d = data[i]
+    if d and d.name then Roll:Select(d.name) end
+  end
+
+  local function timeLeft(s)
+    if s.closed then return nil end
+    local left = s.seconds - ((s.startedAtT and GetTime and GetTime() or time()) - (s.startedAtT or s.startedAt))
+    if left < 0 then left = 0 end
+    left = math.ceil(left)
+    return string.format("%d:%02d", math.floor(left / 60), left % 60)
+  end
+
+  local function setKinds(active, enabled)
+    for k, b in pairs(kinds) do
+      b.tone = (k == active) and "active" or nil
+      if enabled then b:Enable() else b:Disable() end
+    end
+  end
+
+  local function refresh()
+    local s = Roll.session
+    local can = Roll.canRun()
+    if not s then
+      setColor(iconEdge, C.line)
+      tipHit.ref = nil
+      icon:SetTexture(nil)
+      head:SetText(hex(C.muted) .. "No roll running|r")
+      head:SetTextColor(C.muted[1], C.muted[2], C.muted[3])
+      sub:SetText("Alt+Click an item in your bags or loot window.")
+      status:Hide()
+      responded:SetText("")
+      list:Set({ { hex(C.muted) .. "Nothing here. Keep it mellow.|r" } })
+      data = {}
+      selName:SetText(hex(C.muted) .. "Nobody|r")
+      note:Hide()
+      award:SetText("Award")
+      closeB:Show() cancelB:Show()
+      award:Disable(); closeB:Disable(); cancelB:Disable(); rr:Disable(); back:Hide()
+      setKinds(nil, false)
+      explain:SetText("")
+      return
+    end
+    status:Show()
+    local item = Roll.info(s.item.link or s.item.id)
+    local qc = QC[item.quality or -1] or C.text
+    tipHit.ref = s.item.link or s.item.id
+    setColor(iconEdge, qc)
+    icon:SetTexture(item.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    head:SetText(item.name or ("Item " .. s.item.id))
+    head:SetTextColor(qc[1], qc[2], qc[3])
+    local slot = item.equipLoc and item.equipLoc ~= "" and _G[item.equipLoc] or nil
+    local armor = (item.category == "weapon" and "Weapon") or (item.category == "trinket" and "Trinket") or "Armor"
+    local parts = {}
+    for _, x in ipairs({ slot, armor }) do if x and x ~= "" then parts[#parts + 1] = x end end
+    local okp, pi = pcall(PEL.Prio.ItemFor, PEL.Prio, s.item.id, item.category, {})
+    local pr = okp and pi and pi.prio and pi.prio[1]
+    if pr and #pr > 0 then
+      local t = {}
+      for _, tok in ipairs(pr) do t[#t + 1] = (tok:gsub(":", " ")):gsub("(%a)(%a*)", function(c, d2) return c:upper() .. d2:lower() end) .. " MS" end
+      parts[#parts + 1] = "Prio: " .. table.concat(t, ", ")
+    end
+    sub:SetText(table.concat(parts, "  \194\183  "))
+    local answered, rolled = 0, 0
+    for _ in pairs(s.interest) do answered = answered + 1 end
+    for _ in pairs(s.rolls) do rolled = rolled + 1 end
+    local total = 0
+    for _ in pairs(s.present or {}) do total = total + 1 end
+    total = math.max(total, answered)
+    responded:SetText(total > 0 and (answered .. " of " .. total .. " responded") or (answered .. " responded \194\183 " .. rolled .. " rolled"))
+    if s.awarded then status:Set("Awarded to " .. s.awarded, "green")
+    elseif s.closed then status:Set("Closed", "gray")
+    else status:Set("Rolling \194\183 " .. (timeLeft(s) or ""), "gold") end
+
+    local ranking = Roll:Ranking() or {}
+    local winner, def = Roll:Winner()
+    local rows, d = {}, {}
+    for si, stage in ipairs(ranking) do
+      rows[#rows + 1] = { si .. " \194\183 " .. stage.label, stage = true, stageRight = (si == (function() for k, st in ipairs(ranking) do for _, en in ipairs(st.entries) do if en.name == winner then return k end end end end)()) and winner and "winner so far" or nil }
+      d[#d + 1] = {}
+      for _, e in ipairs(stage.entries) do
+        local pl = PEL.state.players[e.name]
+        local wk = (e.weeks and e.weeks > 0) and (" " .. hex(C.muted) .. e.weeks .. " wks|r") or ""
+        local sug = (e.name == def and not s.selected) and "Suggested" or nil
+        local rollText = e.roll and tostring(e.roll) or hex(C.muted) .. "waiting|r"
+        local check = hex(C.muted) .. "-|r"
+        if e.roll and e.valid then check = hex(C.green) .. "OK|r"
+        elseif e.roll then check = hex(C.red) .. (e.why or "Invalid") .. "|r" end
+        local rng = e.min .. "\226\128\147" .. e.max
+        if e.max ~= 100 or e.min ~= 1 then rng = hex(C.gold) .. rng .. "|r" end
+        rows[#rows + 1] = { sug and { text = classColor(pl and pl.class) .. e.name .. "|r" .. wk, tag = sug } or (classColor(pl and pl.class) .. e.name .. "|r" .. wk), rng, rollText, check, selected = (e.name == winner) }
+        d[#d + 1] = { name = e.name }
+      end
+    end
+    local skipped = Roll:Skipped()
+    if #skipped > 0 then
+      rows[#rows + 1] = { "Not ranked", stage = true }
+      d[#d + 1] = {}
+      for _, e in ipairs(skipped) do
+        rows[#rows + 1] = { e.name .. (e.kind and (" " .. hex(C.muted) .. e.kind .. "|r") or ""), "-", e.roll and tostring(e.roll) or "-", hex(C.red) .. e.why .. "|r" }
+        d[#d + 1] = {}
+      end
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "Waiting for answers and rolls...|r" } d[1] = {} end
+    data = d
+    list:Set(rows)
+
+    local pl = winner and PEL.state.players[winner]
+    selName:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or hex(C.muted) .. "Nobody yet|r")
+    if s.selected and def and s.selected ~= def then
+      noteText:SetText("Not the top of the roll order. " .. def .. " ranks first, and you are overriding that.")
+      note:Show() back:Show()
+    else
+      note:Hide() back:Hide()
+    end
+    local kindLabel = s.kind or "default"
+    award:SetText(winner and ("Award to " .. winner .. (s.kind and (" as " .. s.kind) or "")) or "Award")
+    if can and winner and not s.awarded then award:Enable() else award:Disable() end
+    setKinds(s.kind, can and not s.awarded)
+    explain:SetText(s.kind and ("Counts as " .. s.kind .. ". The override and your name are logged.") or "Kind follows the stage the winner is in. Pick MS, OS or TM to override.")
+    -- once awarded there is nothing left to close or cancel
+    if s.awarded then closeB:Hide() cancelB:Hide() else closeB:Show() cancelB:Show() end
+    if can and not s.closed then closeB:Enable() else closeB:Disable() end
+    if can then cancelB:Enable() rr:Enable() else cancelB:Disable() rr:Disable() end
+  end
+  throttled(p, 1, refresh)
+  return refresh
+end
+
+----------------------------------------------------------------------
+-- Settings > Keybindings: click "Not set", press a key. X clears it.
+----------------------------------------------------------------------
+----------------------------------------------------------------------
+-- Settings: every setting lives here, grouped by area.
+----------------------------------------------------------------------
+-- Cards of rows, each row a label, a description and one control on the right.
+-- group = { title=, rows={ { label=, desc=, make=function(holder) return refreshFn end } } }
+local function customSettings(parent, groups, opts)
+  local sf = CreateFrame("ScrollFrame", nil, parent)
+  sf:SetAllPoints()
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(self, delta)
+    local cur, max = self:GetVerticalScroll(), self:GetVerticalScrollRange()
+    if type(cur) ~= "number" or type(max) ~= "number" then return end
+    self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * 60)))
+  end)
+  local child = CreateFrame("Frame", nil, sf)
+  local sw = sf:GetWidth()
+  child:SetSize((type(sw) == "number" and sw > 200) and sw or 800, 10)
+  sf:SetScrollChild(child)
+  local y, refreshers = 0, {}
+  local ROW = 40
+  if opts and opts.banner then
+    local bn = box(child, C.goldBg, C.goldEdge)
+    bn:SetPoint("TOPLEFT", 0, 0)
+    bn:SetPoint("TOPRIGHT", 0, 0)
+    bn:SetHeight(26)
+    local t = label(bn, 11, C.gold)
+    t:SetPoint("LEFT", 10, 0)
+    t:SetText(opts.banner)
+    y = 34
+  end
+  for _, g0 in ipairs(groups) do
+    -- rows marked needsPrio are left out while prio is off (they return after a /reload)
+    local g = { title = g0.title, rows = {} }
+    for _, r in ipairs(g0.rows) do
+      if not r.needsPrio or (PEL.Prio and PEL.Prio.enabled()) then g.rows[#g.rows + 1] = r end
+    end
+    local h = label(child, 11, C.muted)
+    h:SetPoint("TOPLEFT", 2, -y)
+    h:SetText(string.upper(g.title))
+    y = y + 16
+    local c = box(child, C.card, C.cardEdge)
+    c:SetPoint("TOPLEFT", 0, -y)
+    c:SetPoint("TOPRIGHT", 0, -y)
+    c:SetHeight(#g.rows * ROW + 2)
+    y = y + #g.rows * ROW + 2 + 10
+    for i, r in ipairs(g.rows) do
+      local top = -(1 + (i - 1) * ROW)
+      if i > 1 then hline(c, C.rowLine, top) end
+      local holder = CreateFrame("Frame", nil, c)
+      holder:SetPoint("TOPLEFT", 0, top)
+      holder:SetPoint("TOPRIGHT", 0, top)
+      holder:SetHeight(ROW)
+      local n = label(holder, 12, C.text)
+      n:SetPoint("TOPLEFT", 12, -6)
+      n:SetText(r.label)
+      local d = label(holder, 11, C.muted)
+      d:SetPoint("TOPLEFT", 12, -22)
+      d:SetText(r.desc or "")
+      local fn = r.make(holder)
+      if fn then refreshers[#refreshers + 1] = fn end
+    end
+  end
+  child:SetHeight(y + 8)
+  return function() for _, fn in ipairs(refreshers) do fn() end end
+end
+
+B["prefs/Roll"] = function(p) return buildSettings(p, RULE_DEFS.roll) end
+B["prefs/Reserves"] = function(p) return buildSettings(p, RULE_DEFS.reserves) end
+B["prefs/Distribution"] = function(p) return buildSettings(p, RULE_DEFS.dist) end
+
+B["prefs/Prio"] = function(p)
+  local Bis = PEL.Bis
+  local function pick(holder, getOptions, onPick)
+    local b = dropdown(holder, 190, 30, getOptions, onPick)
+    b:SetPoint("RIGHT", -16, 0)
+    return b
+  end
+  return customSettings(p, { { title = "BiS lists", rows = {
+    { label = "Count down to", desc = "How far down a class's BiS list still counts for prio", make = function(h)
+        local b = pick(h, function()
+          local o = {}
+          for r = 1, 5 do o[#o + 1] = { value = r, text = Bis.RANK_LABEL[r] } end
+          return o
+        end, function(v) Bis.setMaxRank(v) end)
+        return function() b:SetValue(Bis.cfg().maxRank) if PEL:CanEditRules() then b:Enable() else b:Disable() end end
+      end },
+    { label = "Match by", desc = "Use the whole class or the player's spec", make = function(h)
+        local b = pick(h, function() return { { value = false, text = "Class" }, { value = true, text = "Spec" } } end,
+          function(v) Bis.setBySpec(v) end)
+        return function() b:SetValue(Bis.cfg().bySpec and true or false) if PEL:CanEditRules() then b:Enable() else b:Disable() end end
+      end },
+    { label = "Skip raiders who wear better", desc = "Drop a raider from prio when their gear already beats the item", make = function(h)
+        local t = toggle(h, function(self) Bis.setGear(self:GetChecked()) end)
+        t:SetPoint("RIGHT", -16, 0)
+        return function() t:SetChecked(Bis.cfg().gear ~= false) if PEL:CanEditRules() then t:Enable() else t:Disable() end end
+      end },
+  } } })
+end
+
+local function masterLooterGroups()
+  local Bags = PEL.Bags
+  -- mlOnly: only the master looter may change it; everyone else sees it locked
+  local function pref(key, default, mlOnly)
+    local function may() if mlOnly then return PEL:CanEditRules() end return PEL:CanManage() end
+    return function(h)
+      local t = toggle(h, function(self)
+        if may() then PEL.db.settings.prefs[key] = self:GetChecked() and true or false end
+      end)
+      t:SetPoint("RIGHT", -16, 0)
+      return function()
+        local v = PEL.db.settings.prefs[key]
+        if v == nil then v = default end
+        t:SetChecked(v and true or false)
+        if mlOnly then if may() then t:Enable() else t:Disable() end end
+      end
+    end
+  end
+  local D = PEL.Announce.DEFAULTS
+  return {
+    { title = "Raid announcements", rows = {
+      { label = "Announce when I become master looter", desc = "Once per raid, in raid or party chat", make = pref("announceMasterLooter", D.announceMasterLooter) },
+      { label = "Announce when a roll starts", desc = "Item, time to roll and who reserved it", make = pref("announceStart", D.announceStart) },
+      { label = "Start message in raid warning", desc = "Needs raid lead or assist, otherwise raid chat", make = pref("announceStartInRW", D.announceStartInRW) },
+      { label = "Show who reserved the item", desc = "Reserved by, most weeks first", make = pref("announceReserved", D.announceReserved) },
+      { label = "Show prio for the item", desc = "Which classes have prio, from BiS or hand-set lists", make = pref("announcePrio", D.announcePrio), needsPrio = true },
+      { label = "Countdown in chat", desc = "5 seconds to roll, 4, 3, 2, 1", make = pref("announceCountdown", D.announceCountdown) },
+      { label = "Stop message when the roll ends", desc = "Stop rolling, in raid warning", make = pref("announceEnd", D.announceEnd) },
+    } },
+    { title = "Award announcements", rows = {
+      { label = "Announce awards", desc = "Item, winner and roll type", make = pref("announceAward", D.announceAward) },
+      { label = "Include the winner's +1 count", desc = "Added to the award message when it is above zero", make = pref("announceAwardPlusOnes", D.announceAwardPlusOnes) },
+      { label = "Award in raid warning", desc = "Needs raid lead or assist", make = pref("announceAwardInRW", D.announceAwardInRW) },
+      { label = "Also tell guild chat", desc = "Only when the winner is in your guild", make = pref("announceGuild", D.announceGuild) },
+    } },
+    { title = "Whispers and soft reserves", rows = {
+      { label = "Answer !sr and !plusone by whisper", desc = "Master looter only. Also !po and !+1", make = pref("whisperCommands", D.whisperCommands) },
+      { label = "Announce when reserves are imported", desc = "Tells the raid to whisper !sr to check theirs", make = pref("announceSoftres", D.announceSoftres) },
+    } },
+    { title = "Loot posting", rows = {
+      { label = "Post loot to /raid", desc = "Once per corpse, as master looter", make = pref("postLoot", true) },
+      { label = "Include greens and below", desc = "Also list uncommon items in the post", make = pref("postGreens", false) },
+    } },
+    { title = "Auto-loot", rows = {
+      { label = "If the target can't take the item", desc = "Keep it, ask each time, or leave it on the corpse", make = function(h)
+          local btns = {}
+          local x = -16
+          for i = 3, 1, -1 do
+            local o = ({ { "keep", "Keep" }, { "ask", "Ask me" }, { "leave", "Leave" } })[i]
+            local b = button(h, o[2], 64, 22, function()
+              Bags.settings().autoFallback = o[1] PEL:Fire("AUTO")
+            end)
+            b:SetPoint("RIGHT", x, 0)
+            x = x - 68
+            b.mode = o[1]
+            btns[#btns + 1] = b
+          end
+          return function()
+            for _, b in ipairs(btns) do
+              local on = (Bags.settings().autoFallback or "keep") == b.mode
+              b.tone = on and "active" or nil
+              b:Enable()
+            end
+          end
+        end },
+      { label = "Disenchanter", desc = "Who @DE in an auto-loot rule means", make = function(h)
+          local eb = inputBox(h, 190)
+          eb:SetPoint("RIGHT", -16, 0)
+          eb:SetScript("OnEnterPressed", function(self)
+            Bags.settings().autoDisenchanter = PEL:Canonical(self:GetText())
+            self:ClearFocus()
+            PEL:Fire("AUTO")
+          end)
+          return function()
+            if not eb:HasFocus() then eb:SetText(Bags.settings().autoDisenchanter or "") end
+          end
+        end },
+    } },
+  }
+end
+
+B["prefs/Announcements"] = function(p)
+  local g = masterLooterGroups()
+  return customSettings(p, { g[1], g[2], g[3] })
+end
+
+B["prefs/Master looter"] = function(p)
+  local g = masterLooterGroups()
+  return customSettings(p, { g[4], g[5] }, { banner = "Used when you're master looter. Set them any time; they only change your own addon." })
+end
+
+B["prefs/Keybindings"] = function(p)
+  local K = PEL.Keys
+  local ROW = 28
+  local rows = {}
+  local listening
+  local y = 0
+  local msg = label(p, 12, C.muted)
+  msg:SetPoint("BOTTOMLEFT", 0, 4)
+  msg:SetWidth(760)
+  msg:SetWordWrap(true)
+  msg:SetText("Click a key box, then press the key or combination you want. Esc cancels. Keys work anywhere in the game.")
+
+  local lastGroup
+  local groups = {}
+  for _, a in ipairs(K.ACTIONS) do
+    groups[a.group] = groups[a.group] or {}
+    table.insert(groups[a.group], a)
+  end
+  local function refresh()
+    for _, r in ipairs(rows) do
+      local key = K.map()[r.a.id]
+      if listening == r.a.id then r.key:SetText("Press a key...") r.key.tone = "active"
+      else r.key:SetText(key or "Not set") r.key.tone = key and nil or nil end
+      r.key.text:SetTextColor((key and C.text or C.muted)[1], (key and C.text or C.muted)[2], (key and C.text or C.muted)[3])
+      if listening == r.a.id then r.key.text:SetTextColor(C.gold[1], C.gold[2], C.gold[3]) end
+      if key then r.clear:Show() else r.clear:Hide() end
+    end
+  end
+  for _, g in ipairs({ "Windows", "Roll" }) do
+    local h = label(p, 11, C.muted)
+    h:SetPoint("TOPLEFT", 2, -y)
+    h:SetText(string.upper(g == "Roll" and "Roll tools" or g))
+    y = y + 16
+    local list = groups[g]
+    local card = box(p, C.card, C.cardEdge)
+    card:SetPoint("TOPLEFT", 0, -y)
+    card:SetPoint("TOPRIGHT", 0, -y)
+    card:SetHeight(#list * ROW + 2)
+    for i, a in ipairs(list) do
+      local top = -(1 + (i - 1) * ROW)
+      if i > 1 then hline(card, C.rowLine, top) end
+      local l = label(card, 12, C.text)
+      setFont(l, 12, true)
+      l:SetPoint("TOPLEFT", 12, top - 8)
+      l:SetText(a.label)
+      local r = { a = a }
+      r.key = button(card, "", 150, 22, function(self)
+        if listening == a.id then K.CancelListen() listening = nil refresh() return end
+        listening = a.id
+        refresh()
+        K.Listen(function(s)
+          listening = nil
+          if s then
+            local _, note = K.Set(a.id, s)
+            msg:SetText(note and (a.label .. ": " .. s .. ". " .. note .. ".") or (a.label .. " is now " .. s .. "."))
+          else
+            msg:SetText("Cancelled.")
+          end
+          refresh()
+        end)
+      end)
+      r.key.minW = 150
+      r.key:SetPoint("TOPRIGHT", -36, top - 3)
+      r.clear = button(card, "x", 24, 22, function() K.Clear(a.id) msg:SetText(a.label .. " cleared.") refresh() end)
+      r.clear:SetPoint("TOPRIGHT", -6, top - 3)
+      rows[#rows + 1] = r
+    end
+    y = y + #list * ROW + 2 + 10
+  end
+  PEL:On("PROFILE", function() if p:IsShown() then refresh() end end)
+  return refresh
+end
+
+----------------------------------------------------------------------
+-- Settings > Profiles
+----------------------------------------------------------------------
+B["prefs/Profiles"] = function(p)
+  local P = PEL.Profiles
+  local function card(top, h, title)
+    local c = box(p, C.card, C.cardEdge)
+    c:SetPoint("TOPLEFT", 0, -top)
+    c:SetPoint("TOPRIGHT", 0, -top)
+    c:SetHeight(h)
+    local t = label(c, 14, C.text)
+    setFont(t, 14, true)
+    t:SetPoint("TOPLEFT", 16, -14)
+    t:SetText(title)
+    hline(c, C.rowLine, -38)
+    return c
+  end
+  local msg = label(p, 12, C.muted)
+  msg:SetPoint("BOTTOMLEFT", 0, 4)
+  msg:SetWidth(760)
+  msg:SetWordWrap(true)
+
+  -- active profile chips
+  local c1 = card(0, 100, "Profile")
+  local note1 = label(c1, 12, C.muted)
+  note1:SetPoint("TOPLEFT", 16, -86)
+  note1:SetText("A profile holds your keybindings, auto-loot rules and display options. Loot data and rosters are shared.")
+  local chips = {}
+  local function layoutChips()
+    local x = 16
+    for i, name in ipairs(P.list()) do
+      local b = chips[i]
+      if not b then
+        b = button(c1, "", 90, 28, nil)
+        chips[i] = b
+      end
+      b.minW = 80
+      b:SetText(name)
+      b:SetScript("OnClick", function() local ok, e = P.Switch(name) msg:SetText(ok and ("Switched to " .. name .. ".") or e) end)
+      b:ClearAllPoints()
+      b:SetPoint("TOPLEFT", x, -48)
+      b:Show()
+      b.tone = (name == P.current()) and "active" or nil
+      b.isEnabled = true
+      b:Enable()
+      x = x + b:GetWidth() + 6
+    end
+    for i = #P.list() + 1, #chips do chips[i]:Hide() end
+  end
+
+  -- manage
+  local c2 = card(112, 100, "Manage")
+  local nameBox = inputBox(c2, 220)
+  nameBox:SetPoint("TOPLEFT", 16, -50)
+  local function act(fn)
+    return function()
+      local ok, e = fn(nameBox:GetText())
+      msg:SetText(ok and "Done." or e)
+      if ok then nameBox:SetText("") end
+    end
+  end
+  local bNew = button(c2, "New", 70, 28, act(function(n) return P.New(n) end))
+  bNew:SetPoint("LEFT", nameBox, "RIGHT", 10, 0)
+  local bCopy = button(c2, "Copy", 70, 28, act(function(n) return P.Copy(n) end))
+  bCopy:SetPoint("LEFT", bNew, "RIGHT", 6, 0)
+  local bRen = button(c2, "Rename", 80, 28, act(function(n) return P.Rename(n) end))
+  bRen:SetPoint("LEFT", bCopy, "RIGHT", 6, 0)
+  local bDel = confirmButton(c2, "Delete", 80, 28, function()
+    local ok, e = P.Delete()
+    msg:SetText(ok and "Profile deleted." or e)
+  end)
+  bDel:SetPoint("LEFT", bRen, "RIGHT", 6, 0)
+  bDel.tone = "danger"
+  local hint = label(c2, 12, C.muted)
+  hint:SetPoint("TOPLEFT", 16, -86)
+  hint:SetText("Type a name, then New (blank defaults), Copy (of this profile) or Rename.")
+
+  -- share: one mode at a time, so it is always clear what the box is for
+  local c3 = card(224, 268, "Share")
+  local mode = "export"
+  local bModeExp = button(c3, "Export", 100, 28, function() end)
+  bModeExp:SetPoint("TOPLEFT", 16, -48)
+  local bModeImp = button(c3, "Import", 100, 28, function() end)
+  bModeImp:SetPoint("LEFT", bModeExp, "RIGHT", 6, 0)
+  local caption = label(c3, 12, C.muted)
+  caption:SetPoint("LEFT", bModeImp, "RIGHT", 16, 0)
+  local eb = multiline(c3, 16, 88, 640, 84)
+
+  -- export hint
+  local hintExp = label(c3, 12, C.muted)
+  hintExp:SetPoint("TOPLEFT", 16, -180)
+  hintExp:SetText("Click in the box, press Ctrl+A then Ctrl+C. Send it to anyone; they paste it under Import.")
+
+  -- import controls
+  local imp = CreateFrame("Frame", nil, c3)
+  imp:SetPoint("TOPLEFT", 0, -176)
+  imp:SetPoint("BOTTOMRIGHT", 0, 0)
+  local bReview = button(imp, "Review", 90, 28, function()
+    local ok, info = P.Peek(eb:GetText())
+    if ok then
+      msg:SetText(("This string holds %d auto-loot rules and %d keybindings. Choose how to bring it in."):format(info.rules, info.keys))
+    else
+      msg:SetText(info)
+    end
+  end, true)
+  bReview:SetPoint("TOPLEFT", 16, 0)
+  local nameLbl = label(imp, 12, C.muted)
+  nameLbl:SetPoint("LEFT", bReview, "RIGHT", 18, 0)
+  nameLbl:SetText("New profile name")
+  local impName = inputBox(imp, 150)
+  impName:SetPoint("LEFT", nameLbl, "RIGHT", 8, 0)
+  impName:SetText("Imported")
+  local bNewImp = button(imp, "Import as new profile", 170, 30, function()
+    local ok, e = P.Import(eb:GetText(), impName:GetText())
+    msg:SetText(ok and ("Imported as " .. e .. " and switched to it. Your other profiles are untouched.") or e)
+    if ok then eb:SetText("") end
+  end)
+  bNewImp:SetPoint("TOPLEFT", 16, -40)
+  local bRepl
+  bRepl = confirmButton(imp, "Replace current profile", 190, 30, function()
+    local cur = P.current()
+    local ok, e = P.Replace(eb:GetText())
+    msg:SetText(ok and ("Replaced " .. e .. " with the imported settings. Use Undo to bring the old ones back.") or e)
+    if ok then eb:SetText("") end
+  end)
+  bRepl:SetPoint("LEFT", bNewImp, "RIGHT", 8, 0)
+  bRepl.tone = "danger"
+  local bUndo = button(imp, "Undo last replace", 140, 30, function()
+    local ok, e = P.Restore()
+    msg:SetText(ok and ("Restored " .. e .. " to how it was before the import.") or e)
+  end)
+  bUndo:SetPoint("LEFT", bRepl, "RIGHT", 8, 0)
+  local replNote = label(imp, 12, C.muted)
+  replNote:SetPoint("TOPLEFT", 16, -78)
+
+  local function setMode(m)
+    mode = m
+    bModeExp.tone = (m == "export") and "active" or nil
+    bModeImp.tone = (m == "import") and "active" or nil
+    bModeExp.isEnabled = true bModeExp:Enable()
+    bModeImp.isEnabled = true bModeImp:Enable()
+    if m == "export" then
+      caption:SetText("Copy this to share your profile \"" .. P.current() .. "\".")
+      eb:SetText(P.Export())
+      hintExp:Show()
+      imp:Hide()
+    else
+      caption:SetText("Paste a profile string below. Nothing changes until you pick a button.")
+      eb:SetText("")
+      hintExp:Hide()
+      imp:Show()
+      replNote:SetText("Replace overwrites \"" .. P.current() .. "\"" .. (P.current() == "Default" and " (your Default profile)" or "") .. ". It asks you to click twice.")
+    end
+  end
+  bModeExp:SetScript("OnClick", function() setMode("export") msg:SetText("Export string ready.") end)
+  bModeImp:SetScript("OnClick", function() setMode("import") msg:SetText("") end)
+  setMode(UI.startProfileMode or "export")
+
+  PEL:On("PROFILE", function() if p:IsShown() then PEL.UI:RefreshAll() end end)
+  return function()
+    layoutChips()
+    local cur = P.current()
+    if cur == "Default" then bRen:Disable() bDel:Disable() else bRen:Enable() bDel:Enable() end
+    if mode == "export" and not eb:HasFocus() then setMode("export") end
+  end
+end
+
+UI.style = { C = C, button = button, label = label, box = box, chip = chip, edged = edged, fill = fill, setColor = setColor, hex = hex, setFont = setFont }
+local SECTIONS = {
+  -- popout: never drawn inside the main window; its menu entry opens its own window
+  { key = "roll", label = "Roll", popout = true, tabs = { "Roll order" } },
+  { key = "reserves", label = "Reserves", tabs = { "By player", "By item", "Roster", "Import" } },
+  -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
+  { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
+  { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
+  { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
+  { key = "bags", label = "Bags", ml = true, popout = true, tabs = { "Bags" } },
+  { key = "auto", label = "Auto-loot", ml = true, tabs = { "Rules" } },
+  { key = "prefs", label = "Settings", tabs = { "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } },
+}
+local byKey = {}
+for _, s in ipairs(SECTIONS) do byKey[s.key] = s end
+
+local COMING = {
+    ["dist/Last wins"] = "Last MS, OS and TM win for each player.",
+  ["dist/All awards"] = "Every award, editable, with filters.",
+  ["dist/Plus ones"] = "Plus ones per player, with per-player and whole-tier resets.",
+}
+
+----------------------------------------------------------------------
+-- A section view: a tab bar plus one panel per tab. The main window and
+-- every detached window each build their own, so they work independently.
+----------------------------------------------------------------------
+local GROUP_OF = { roll = "LOOT", reserves = "LOOT", prio = "LOOT", dist = "LOOT", trades = "LOOT", bags = "MASTER LOOTER", auto = "MASTER LOOTER", prefs = "SETTINGS" }
+
+-- A screen that fails to build or refresh says so once in chat, instead of
+-- taking the rest of the window down with it.
+local reported = {}
+local function reportError(where, err)
+  local msg = where .. ": " .. tostring(err)
+  if reported[msg] then return end
+  reported[msg] = true
+  if PEL and PEL.Print then PEL:Print("screen error in " .. msg) end
+end
+
+-- opts.compact: a pop-out window. Its title bar already names the section, so a
+-- one-tab section skips the heading and the screen starts at the top.
+local function newSectionView(parent, sec, opts)
+  local view = { sec = sec, tab = sec.tabs[1], panels = {}, refreshers = {}, buttons = {} }
+  local single = #sec.tabs == 1
+  local bare = single and opts and opts.compact
+  local bar = CreateFrame("Frame", nil, parent)
+  bar:SetPoint("TOPLEFT", 12, -4)
+  bar:SetPoint("TOPRIGHT", -12, -4)
+  bar:SetHeight(single and 1 or 28)
+  bar:Hide()
+  view.bar = bar
+  view.kicker = label(bar, 11, C.gold)
+  setFont(view.kicker, 11, true)
+  view.kicker:SetPoint("TOPLEFT", 0, 0)
+  view.kicker:SetText(GROUP_OF[sec.key] or "LOOT")
+  view.kicker:Hide()   -- compact: the sidebar and title bar already say where you are
+  view.title = label(bar, 22, C.text)
+  view.title:SetPoint("TOPLEFT", 0, -16)
+  view.title:SetText(sec.label)
+  view.title:Hide()
+
+  -- underlined text tabs, one thin rule under the whole row
+  if not single then
+    local rule = bar:CreateTexture(nil, "ARTWORK")
+    rule:SetPoint("BOTTOMLEFT", 0, 0)
+    rule:SetPoint("BOTTOMRIGHT", 0, 0)
+    rule:SetHeight(1)
+    setColor(rule, C.line)
+    local x = 0
+    for _, tab in ipairs(sec.tabs) do
+      local tb = CreateFrame("Button", nil, bar)
+      local probe = label(bar, 12, C.text)
+      setFont(probe, 12, true)
+      probe:SetText(tab)
+      local tw = math.floor(textWidth(probe, tab) + 22)
+      probe:Hide()
+      tb:SetSize(tw, 26)
+      tb:SetPoint("BOTTOMLEFT", x, 0)
+      x = x + tw
+      tb.bgTex = tb:CreateTexture(nil, "ARTWORK")
+      tb.bgTex:SetPoint("BOTTOMLEFT", 6, 0)
+      tb.bgTex:SetPoint("BOTTOMRIGHT", -6, 0)
+      tb.bgTex:SetHeight(2)
+      setColor(tb.bgTex, { 0, 0, 0, 0 })
+      tb.text = label(tb, 12, C.muted, "CENTER")
+      setFont(tb.text, 12, true)
+      tb.text:SetPoint("CENTER", 0, 1)
+      tb.text:SetText(tab)
+      tb:SetScript("OnClick", function() view.tab = tab; view:Refresh() end)
+      tb:SetScript("OnEnter", function(self) if view.tab ~= tab then self.text:SetTextColor(C.text[1], C.text[2], C.text[3]) end end)
+      tb:SetScript("OnLeave", function(self) if view.tab ~= tab then self.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3]) end end)
+      view.buttons[tab] = tb
+    end
+  end
+
+  function view:Panel(tab)
+    local key = sec.key .. "/" .. tab
+    if self.panels[tab] then return self.panels[tab], self.refreshers[tab] end
+    local p = CreateFrame("Frame", nil, parent)
+    p:SetPoint("TOPLEFT", 12, (bare or single) and -10 or -40)
+    p:SetPoint("BOTTOMRIGHT", -12, 12)
+    p:Hide()
+    local refresh
+    if B[key] then
+      refresh = B[key](p)
+    else
+      refresh = placeholder(p, tab, (COMING[key] or "") .. "\n\nThis screen is built in a later step.")
+    end
+    self.panels[tab], self.refreshers[tab] = p, refresh
+    return p, refresh
+  end
+
+  function view:Refresh()
+    if bare then bar:Hide() else bar:Show() end
+    -- only the tabs this role may see, laid out left to right
+    local vis = UI.visibleTabs and UI.visibleTabs(sec) or sec.tabs
+    local okTab = false
+    for _, t in ipairs(vis) do if t == self.tab then okTab = true end end
+    if not okTab then self.tab = vis[1] or sec.tabs[1] end
+    if not single then
+      local x = 0
+      local shown = {}
+      for _, t in ipairs(vis) do shown[t] = true end
+      for _, t in ipairs(sec.tabs) do
+        local tb = self.buttons[t]
+        if tb then
+          if shown[t] then tb:ClearAllPoints() tb:SetPoint("BOTTOMLEFT", x, 0) x = x + tb:GetWidth() tb:Show() else tb:Hide() end
+        end
+      end
+    end
+    for tab, tb in pairs(self.buttons) do
+      local on = (tab == self.tab)
+      setColor(tb.bgTex, on and C.gold or { 0, 0, 0, 0 })
+      local c = on and C.text or C.muted
+      tb.text:SetTextColor(c[1], c[2], c[3])
+    end
+    for _, p in pairs(self.panels) do p:Hide() end
+    local okp, panel, refresh = pcall(self.Panel, self, self.tab)
+    if not okp then reportError("building " .. sec.key .. "/" .. tostring(self.tab), panel) return end
+    panel:Show()
+    if refresh then
+      local ok, err = pcall(refresh)
+      if not ok then reportError(sec.key .. "/" .. tostring(self.tab), err) end
+    end
+  end
+
+  function view:Show() self:Refresh() end
+
+  function view:Hide()
+    bar:Hide()
+    for _, p in pairs(self.panels) do p:Hide() end
+  end
+
+  return view
+end
+
+local function titleBar(frame, text)
+  local title = CreateFrame("Frame", nil, frame)
+  title:SetPoint("TOPLEFT")
+  title:SetPoint("TOPRIGHT")
+  title:SetHeight(28)
+  fill(title, C.bar)
+  hline(title, C.line, -27)
+  local mark = leaf(title, 14, C.green)
+  mark:SetPoint("LEFT", 8, 0)
+  local tt = label(title, 13, C.text)
+  tt:SetPoint("LEFT", mark, "RIGHT", 6, 0)
+  tt:SetText(text)
+  local rolePill = chip(title, "", "gold")
+  rolePill:SetPoint("LEFT", tt, "RIGHT", 10, 0)
+  local close = CreateFrame("Button", nil, title)
+  close:SetSize(20, 20)
+  close:SetPoint("RIGHT", -4, 0)
+  close.x = label(close, 15, C.muted, "CENTER")
+  close.x:SetAllPoints()
+  close.x:SetText("x")
+  close:SetScript("OnClick", function() frame:Hide() end)
+  hoverClose(close)
+  local week = label(title, 11, C.barText, "RIGHT")
+  week:SetPoint("RIGHT", close, "LEFT", -8, 0)
+  week:SetText(date and date("Week of %b %d") or "")
+  -- the guild tagline, only where there's room for it
+  if (tonumber(frame:GetWidth()) or 0) >= 700 then
+    local tag = label(title, 11, C.muted, "RIGHT")
+    tag:SetPoint("RIGHT", week, "LEFT", -18, 0)
+    tag:SetText("it's always 4:20 somewhere")
+  end
+  -- a wrapper so existing code can keep calling role:SetText(...)
+  local role = { SetText = function(_, t) rolePill:Set(t, "gold") end }
+  return role
+end
+
+local function makeMovable(f, saveKey)
+  f:SetClampedToScreen(true)
+  f:EnableMouse(true)
+  f:SetMovable(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", f.StartMoving)
+  f:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    if saveKey and PEL.db then
+      local point, _, rel, x, y = self:GetPoint()
+      PEL.db.ui[saveKey] = { point = point, rel = rel, x = x, y = y }
+    end
+  end)
+end
+
+----------------------------------------------------------------------
+-- Scale grip: a handle in the bottom-right corner. Dragging it makes the whole
+-- window bigger or smaller (the layout scales with it, so nothing reflows);
+-- right-click puts it back to normal size. Saved per window in db.ui.scale.
+----------------------------------------------------------------------
+local SCALE_MIN, SCALE_MAX = 0.5, 1.3
+local function savedScale(key)
+  local s = PEL.db and PEL.db.ui and PEL.db.ui.scale and PEL.db.ui.scale[key]
+  return tonumber(s)
+end
+local function saveScale(key, s)
+  if not (PEL.db and PEL.db.ui) then return end
+  PEL.db.ui.scale = PEL.db.ui.scale or {}
+  PEL.db.ui.scale[key] = s
+end
+-- keep the top-left corner where it is while the scale changes
+local function setScaleKeepCorner(f, ns)
+  local s, left, top = tonumber(f:GetScale()) or 1, tonumber(f:GetLeft()), tonumber(f:GetTop())
+  if not (left and top) then f:SetScale(ns) return end
+  f:SetScale(ns)
+  f:ClearAllPoints()
+  f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * s / ns, top * s / ns)
+end
+local function scaleGrip(f, key)
+  local g = CreateFrame("Button", nil, f)
+  g:SetSize(20, 20)
+  g:SetPoint("BOTTOMRIGHT", -2, 2)
+  if g.SetFrameLevel and f.GetFrameLevel then g:SetFrameLevel((tonumber(f:GetFrameLevel()) or 1) + 20) end
+  -- six dots in a corner triangle
+  g.dots = {}
+  for _, d in ipairs({ { 14, 4 }, { 9, 9 }, { 14, 9 }, { 4, 14 }, { 9, 14 }, { 14, 14 } }) do
+    local t = g:CreateTexture(nil, "OVERLAY")
+    t:SetSize(3, 3)
+    t:SetPoint("TOPLEFT", d[1], -d[2])
+    setColor(t, C.muted)
+    g.dots[#g.dots + 1] = t
+  end
+  local function tint(c) for _, t in ipairs(g.dots) do setColor(t, c) end end
+  g:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  g:SetScript("OnEnter", function(self)
+    tint(C.gold)
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+      GameTooltip:SetText("Drag to make the window bigger or smaller")
+      GameTooltip:AddLine("Right-click: normal size", 1, 1, 1)
+      GameTooltip:Show()
+    end
+  end)
+  g:SetScript("OnLeave", function() tint(C.muted) hideTip() end)
+  g:SetScript("OnMouseDown", function(self, btn)
+    if btn ~= "LeftButton" or not GetCursorPosition then return end
+    local s, left, top = tonumber(f:GetScale()) or 1, tonumber(f:GetLeft()), tonumber(f:GetTop())
+    if not (left and top) then return end
+    -- work in the parent's units, where the frame's size is size * scale
+    local pe = (tonumber(f:GetEffectiveScale()) or s) / s
+    local cx = GetCursorPosition() / pe
+    local startDist = math.max(cx - left * s, 40)
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+    self.drag = { s = s, left = left * s, top = top * s, dist = startDist, pe = pe }
+    self:SetScript("OnUpdate", function()
+      local d = self.drag
+      if not d then return end
+      local x = GetCursorPosition() / d.pe
+      local ns = d.s * (x - d.left) / d.dist
+      ns = math.max(SCALE_MIN, math.min(SCALE_MAX, ns))
+      f:SetScale(ns)
+      f:ClearAllPoints()
+      f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", d.left / ns, d.top / ns)
+    end)
+  end)
+  g:SetScript("OnMouseUp", function(self, btn)
+    if btn == "RightButton" then
+      setScaleKeepCorner(f, 1)
+    end
+    self:SetScript("OnUpdate", nil)
+    self.drag = nil
+    saveScale(key, tonumber(f:GetScale()) or 1)
+    if PEL.db and PEL.db.ui and tonumber(f:GetLeft()) then
+      PEL.db.ui[key] = { point = "TOPLEFT", rel = "BOTTOMLEFT", x = f:GetLeft(), y = f:GetTop() }
+    end
+  end)
+  f.scaleGrip = g
+  return g
+end
+-- Apply a saved scale before the saved position (positions are in scaled units).
+local function applyScale(f, key)
+  local s = savedScale(key)
+  if s and s >= SCALE_MIN and s <= SCALE_MAX then f:SetScale(s) end
+end
+UI.scaleGrip, UI.applyScale, UI.setScaleKeepCorner = scaleGrip, applyScale, setScaleKeepCorner
+
+-- /pxl scale <n>: every window at once (0.5 to 1.3)
+function UI:SetAllScales(n)
+  n = math.max(SCALE_MIN, math.min(SCALE_MAX, n))
+  if self.frame then setScaleKeepCorner(self.frame, n) saveScale("main", n) end
+  for k, d in pairs(self.detached or {}) do setScaleKeepCorner(d.frame, n) saveScale(k, n) end
+  local pop = _G.PineappleLootRollPopup
+  if pop then setScaleKeepCorner(pop, n) end
+  saveScale("popup", n)
+  return n
+end
+
+----------------------------------------------------------------------
+-- Main window
+----------------------------------------------------------------------
+-- Bottom bar: "< previous" link on the left, Close on the right.
+local function footer(frame, left, onLeft)
+  local bar = CreateFrame("Frame", nil, frame)
+  bar:SetPoint("BOTTOMLEFT", 0, 0)
+  bar:SetPoint("BOTTOMRIGHT", 0, 0)
+  bar:SetHeight(48)
+  fill(bar, C.bar)
+  hline(bar, C.line, 0)
+  if left then
+    local l = CreateFrame("Button", nil, bar)
+    l:SetSize(220, 48)
+    l:SetPoint("LEFT", 24, 0)
+    l.text = label(l, 13, C.muted)
+    l.text:SetPoint("LEFT", 0, 0)
+    l.text:SetText("<  " .. left)
+    l:SetScript("OnClick", onLeft)
+  end
+  local c = button(bar, "Close", 110, 30, function() frame:Hide() end)
+  c:SetPoint("RIGHT", -24, 0)
+  if not left then
+    local lf = leaf(bar, 14, C.green)
+    lf:SetPoint("LEFT", 24, 0)
+    -- the tagline stops short of the Close button; small pop-outs show just the leaf
+    local narrow = (tonumber(frame:GetWidth()) or 900) < 560
+    if not narrow then
+      local tag = label(bar, 12, C.barText)
+      tag:SetPoint("LEFT", 46, 0)
+      tag:SetPoint("RIGHT", c, "LEFT", -12, 0)
+      tag:SetWordWrap(false)
+      tag:SetJustifyH("LEFT")
+      tag:SetText("Pineapple Express Loot  -  it's always 4:20 somewhere")
+    end
+  end
+  return bar
+end
+
+function UI:Build()
+  if self.frame then return end
+  local f = CreateFrame("Frame", "PineappleLootWindow", UIParent)
+  self.frame = f
+  f:SetSize(980, 560)
+  f:SetFrameStrata("HIGH")
+  if f.SetToplevel then f:SetToplevel(true) end
+  applyScale(f, "main")
+  local saved = PEL.db and PEL.db.ui and PEL.db.ui.main
+  if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER") end
+  makeMovable(f, "main")
+  edged(f, C.bg, C.outer)
+  if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow") end
+  -- Escape always closes the main window, even with popouts or the roll popup
+  -- open. The Roll and Bags pop-outs and the roll popup close on the next Escape.
+  if f.EnableKeyboard and f.SetPropagateKeyboardInput then
+    f:EnableKeyboard(true)
+    f:SetPropagateKeyboardInput(true)
+    f:SetScript("OnKeyDown", function(self, key)
+      if key == "ESCAPE" then
+        pcall(self.SetPropagateKeyboardInput, self, false)
+        self:Hide()
+      else
+        pcall(self.SetPropagateKeyboardInput, self, true)
+      end
+    end)
+    f:HookScript("OnShow", function(self) pcall(self.SetPropagateKeyboardInput, self, true) UI.resetQualityRetry() end)
+  end
+
+  self.role = titleBar(f, "Pineapple Express Loot")
+
+  local side = CreateFrame("Frame", nil, f)
+  side:SetPoint("TOPLEFT", 0, -28)
+  side:SetPoint("BOTTOMLEFT", 0, 0)
+  side:SetWidth(150)
+  fill(side, C.side)
+  local sep = side:CreateTexture(nil, "ARTWORK")
+  sep:SetPoint("TOPRIGHT")
+  sep:SetPoint("BOTTOMRIGHT")
+  sep:SetWidth(1)
+  setColor(sep, C.line)
+
+  self.nav = {}
+  local ny, lastGroup = 10, nil
+  for i, sec in ipairs(SECTIONS) do
+    local g = GROUP_OF[sec.key]
+    if g ~= lastGroup then
+      if lastGroup then ny = ny + 6 end
+      lastGroup = g
+      local h = label(side, 10, C.gold)
+      setFont(h, 10, true)
+      h:SetPoint("TOPLEFT", 12, -ny)
+      h:SetText(g)
+      local ln = side:CreateTexture(nil, "ARTWORK")
+      ln:SetPoint("TOPLEFT", 12 + textWidth(h, g) + 8, -(ny + 5))
+      ln:SetPoint("TOPRIGHT", -10, -(ny + 5))
+      ln:SetHeight(1)
+      setColor(ln, C.line)
+      self.navHeads = self.navHeads or {}
+      self.navHeads[g] = { h = h, ln = ln, w = textWidth(h, g) }
+      ny = ny + 18
+    end
+    local b = CreateFrame("Button", nil, side)
+    b:SetSize(138, 24)
+    b:SetPoint("TOPLEFT", 6, -ny)
+    ny = ny + 26
+    if sec.key == "dist" or sec.key == "trades" or sec.key == "prio" then end
+    b.bg = fill(b, C.side)
+    b.bar = b:CreateTexture(nil, "ARTWORK")
+    b.bar:SetPoint("TOPLEFT")
+    b.bar:SetPoint("BOTTOMLEFT")
+    b.bar:SetWidth(3)
+    setColor(b.bar, { 0, 0, 0, 0 })
+    b.text = label(b, 12, C.muted)
+    setFont(b.text, 12, true)
+    b.text:SetPoint("LEFT", 10, 0)
+    b.text:SetText(sec.label)
+    b.pill = chip(b, "", "gray")
+    b.pill:SetPoint("RIGHT", -4, 0)
+    b.pill:Hide()
+    b:SetScript("OnClick", function() UI:Select(sec.key) end)
+    self.nav[sec.key] = b
+  end
+  ny = ny + 6
+  self.side = side
+
+  local content = CreateFrame("Frame", nil, f)
+  content:SetPoint("TOPLEFT", 150, -28)
+  content:SetPoint("BOTTOMRIGHT")
+  self.content = content
+  scaleGrip(f, "main")
+
+  self.views, self.detached = {}, {}
+
+  PEL:On("DATA", function() UI:RefreshAll() end)
+  PEL:On("ITEMINFO", function() UI:RefreshAll() end)
+  PEL:On("ROLE", function() UI:RefreshAll() end)
+  PEL:On("ROLL", function() UI:RefreshAll() end)
+  PEL:On("BAGS", function() UI:RefreshAll() end)
+  PEL:On("TRADE", function() UI:RefreshAll() end)
+  PEL:On("LIVE", function() UI:RefreshAll() end)
+  f:Hide()
+end
+
+-- Who sees what. Raiders see reserves, weeks and wins; everything that runs or
+-- changes the loot system is for officers and the master looter ("staff").
+-- Sections flagged ml need staff; officer needs an officer. Tabs are listed here.
+local TAB_ACCESS = {
+  ["reserves/Roster"] = "staff", ["reserves/Import"] = "staff",
+  ["dist/Sync"] = "staff",
+  -- officers and the master looter see the rule tabs; only the master looter changes them
+  ["prefs/Roll"] = "staff", ["prefs/Reserves"] = "staff", ["prefs/Distribution"] = "staff", ["prefs/Prio"] = "staffPrio",
+  ["prefs/Announcements"] = "staff", ["prefs/Master looter"] = "staff", ["prefs/Profiles"] = "staff",
+}
+local function prioOn() return PEL.Prio and PEL.Prio.enabled() end
+local function can(need)
+  if need == "officer" then return PEL:IsOfficer() end
+  if need == "staffPrio" then return PEL:CanManage() and prioOn() end
+  if need == "staff" then return PEL:CanManage() end
+  return true
+end
+local function allowed(sec)
+  if sec.needsPrio and not prioOn() then return false end
+  if sec.officer and not PEL:IsOfficer() then return false end
+  if sec.ml and not PEL:CanManage() then return false end
+  return true
+end
+local function tabAllowed(sec, tab) return can(TAB_ACCESS[sec.key .. "/" .. tab]) end
+local function visibleTabs(sec)
+  local out = {}
+  for _, t in ipairs(sec.tabs) do if tabAllowed(sec, t) then out[#out + 1] = t end end
+  return out
+end
+UI.allowed, UI.tabAllowed, UI.visibleTabs, UI.TAB_ACCESS = allowed, tabAllowed, visibleTabs, TAB_ACCESS
+
+local function managed(sec)
+  if not allowed(sec) then
+    if sec.needsPrio and not prioOn() then PEL:Print("Prio is off. Officers can turn it on in Settings > Roll.") return false end
+    PEL:Print((sec.officer and "Only officers can open " or "Only the master looter or an officer can open ") .. sec.label .. ".")
+    return false
+  end
+  return true
+end
+
+function UI:Select(secKey, tabName)
+  self:Build()
+  local sec = byKey[secKey]
+  if not sec or not managed(sec) then return end
+  if secKey == "roll" then
+    self:ShowRoll()
+    if self.frame and self.frame:IsShown() and not self.current then self.current = "reserves" self:RefreshAll() end
+    return
+  end
+  if secKey == "bags" then
+    -- the compact trade-timer strip, never the old section window
+    local f = self.bags or self:BuildBags()
+    f:Show()
+    if f.Raise then f:Raise() end
+    if self.frame and self.frame:IsShown() and not self.current then self.current = "reserves" self:RefreshAll() end
+    return
+  end
+  if sec.popout then
+    -- shown in its own window only; the main window stays on what it was showing
+    local d = self.detached[secKey] or self:BuildDetached(sec)
+    if tabName then d.view.tab = tabName end
+    d.frame:Show()
+    if d.frame.Raise then d.frame:Raise() end
+    d.role:SetText(PEL:RoleText())
+    d.view:Refresh()
+    if self.frame and self.frame:IsShown() and not self.current then self.current = "reserves" self:RefreshAll() end
+    return
+  end
+  self.current = secKey
+  local view = self.views[secKey]
+  if not view then
+    view = newSectionView(self.content, sec)
+    self.views[secKey] = view
+  end
+  if tabName then
+    if not tabAllowed(sec, tabName) then PEL:Print("Only officers or the master looter can open " .. sec.label .. " > " .. tabName .. ".") else view.tab = tabName end
+  end
+  self:RefreshAll()
+end
+
+function UI:RefreshAll()
+  if not self.frame then return end
+  if self.frame:IsShown() then
+    self.role:SetText(PEL:RoleText())
+    -- lay the side menu out again: sections this role can't use are not shown at all
+    do
+      local ny, lastGroup = 10, nil
+      for _, head in pairs(self.navHeads or {}) do head.h:Hide() head.ln:Hide() end
+      for _, sec in ipairs(SECTIONS) do
+        local b = self.nav[sec.key]
+        if allowed(sec) then
+          local g = GROUP_OF[sec.key]
+          if g ~= lastGroup then
+            if lastGroup then ny = ny + 6 end
+            lastGroup = g
+            local head = self.navHeads and self.navHeads[g]
+            if head then
+              head.h:ClearAllPoints() head.h:SetPoint("TOPLEFT", 18, -ny) head.h:Show()
+              head.ln:ClearAllPoints()
+              head.ln:SetPoint("TOPLEFT", 18 + head.w + 10, -(ny + 6))
+              head.ln:SetPoint("TOPRIGHT", -14, -(ny + 6))
+              head.ln:Show()
+            end
+            ny = ny + 24
+          end
+          b:ClearAllPoints() b:SetPoint("TOPLEFT", 10, -ny) b:Show()
+          ny = ny + 38
+        else
+          b:Hide()
+        end
+      end
+    end
+    for _, sec in ipairs(SECTIONS) do
+      local locked = not allowed(sec)
+      local b = self.nav[sec.key]
+      local on = (self.current == sec.key)
+      setColor(b.bg, on and C.goldBg or C.side)
+      setColor(b.bar, on and C.gold or { 0, 0, 0, 0 })
+      local c = on and C.text or (locked and { 0.42, 0.45, 0.5 } or C.muted)
+      b.text:SetTextColor(c[1], c[2], c[3])
+      if locked then b.pill:Set("Locked", "gray") b.pill:Show()
+      elseif sec.key == "roll" and PEL.Roll and PEL.Roll.session and not PEL.Roll.session.closed then b.pill:Set("Live", "red") b.pill:Show()
+      else b.pill:Hide() end
+    end
+    if self.current and byKey[self.current] and (byKey[self.current].popout or not allowed(byKey[self.current])) then self.current = "reserves" end
+    -- hide everything else first, so one screen failing can never leave
+    -- another screen drawn on top of it
+    for key, view in pairs(self.views) do
+      if key ~= self.current then view:Hide() end
+    end
+    local cur = self.views[self.current]
+    if cur then cur:Show() end
+  end
+  for _, d in pairs(self.detached) do
+    if d.frame:IsShown() then
+      if not allowed(d.sec) then
+        d.frame:Hide()
+      else
+        d.role:SetText(PEL:RoleText())
+        d.view:Refresh()
+      end
+    end
+  end
+end
+
+function UI:Open(secKey, tab)
+  self:Build()
+  self.frame:Show()
+  local sec = byKey[secKey or ""]
+  if sec and sec.popout then
+    -- the main window opens on its own page; the pop-out opens beside it
+    if not self.current then self:Select("reserves") end
+    self:Select(secKey, tab)
+    return
+  end
+  self:Select(secKey or self.current or "reserves", tab)
+end
+
+function UI:Toggle()
+  self:Build()
+  if self.frame:IsShown() then
+    self.frame:Hide()
+  else
+    self:Open()
+  end
+end
+
+----------------------------------------------------------------------
+-- Detached windows: /pxl <section> opens that section on its own, so it
+-- can stay open during a raid. Running the command again closes it.
+----------------------------------------------------------------------
+local detachedCount = 0
+-- pop-out sizes: the roll window only needs room for the ranking and one panel
+local DETACHED_SIZE = { roll = { 780, 520 }, bags = { 480, 420 } }
+function UI:BuildDetached(sec)
+  detachedCount = detachedCount + 1
+  local f = CreateFrame("Frame", "PineappleLootWindow_" .. sec.key, UIParent)
+  local size = DETACHED_SIZE[sec.key] or { 830, 560 }
+  f:SetSize(size[1], size[2])
+  f:SetFrameStrata("DIALOG") -- its own layer, so the main window never draws through it
+  if f.SetToplevel then f:SetToplevel(true) end
+  applyScale(f, sec.key)
+  local saved = PEL.db and PEL.db.ui and PEL.db.ui[sec.key]
+  if saved then
+    f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y)
+  else
+    f:SetPoint("CENTER", 36 * detachedCount, -36 * detachedCount)
+  end
+  makeMovable(f, sec.key)
+  edged(f, C.bg, C.outer)
+  -- the small pop-outs (Roll, Bags) close with Escape too; closing the Roll
+  -- window never cancels the roll, it only hides it
+  if (sec.key == "roll" or sec.key == "bags") and UISpecialFrames then
+    table.insert(UISpecialFrames, "PineappleLootWindow_" .. sec.key)
+  end
+  local role = titleBar(f, sec.label)
+  local content = CreateFrame("Frame", nil, f)
+  content:SetPoint("TOPLEFT", 0, -28)
+  content:SetPoint("BOTTOMRIGHT")
+  scaleGrip(f, sec.key)
+  local d = { frame = f, sec = sec, role = role, view = newSectionView(content, sec, { compact = true }) }
+  self.detached[sec.key] = d
+  return d
+end
+
+----------------------------------------------------------------------
+-- Bags: a compact strip of trade timers (the idea of Gargul's "Trade
+-- expiration timers", our own build). One thin row per tradable item in the
+-- master looter's bags: icon, name, a bar that shrinks as the 2-hour trade
+-- window runs out, time left. Extras: awarded items show their winner and
+-- trade on click; items still to roll start a roll on click; Announce posts
+-- what is left to roll; bars go gold under 1h, red under 15m.
+----------------------------------------------------------------------
+local STRIP_W, STRIP_ROW, STRIP_MAX = 330, 20, 14
+local function clockText(sec)
+  sec = math.max(0, math.floor(sec))
+  local h, m, s = math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60
+  if h > 0 then return string.format("%d:%02d:%02d", h, m, s) end
+  return string.format("%d:%02d", m, s)
+end
+UI.clockText = clockText
+
+function UI:BuildBags()
+  local f = CreateFrame("Frame", "PineappleLootWindow_bags", UIParent)
+  f:SetSize(STRIP_W, 60)
+  f:SetFrameStrata("DIALOG")
+  local saved = PEL.db and PEL.db.ui and PEL.db.ui.bags
+  if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER", 300, 120) end
+  makeMovable(f, "bags")
+  edged(f, { 0.06, 0.065, 0.06, 0.92 }, C.outer)
+  applyScale(f, "bags")
+  scaleGrip(f, "bags")
+  if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow_bags") end
+
+  -- header: leaf, title, Announce, close
+  local mark = leaf(f, 12, C.green)
+  mark:SetPoint("TOPLEFT", 6, -5)
+  local title = label(f, 12, C.text)
+  title:SetPoint("LEFT", mark, "RIGHT", 5, 0)
+  title:SetText("Trade timers")
+  local close = CreateFrame("Button", nil, f)
+  close:SetSize(18, 18)
+  close:SetPoint("TOPRIGHT", -3, -2)
+  close.x = label(close, 14, C.muted, "CENTER")
+  close.x:SetAllPoints()
+  close.x:SetText("x")
+  close:SetScript("OnClick", function() f:Hide() end)
+  hoverClose(close)
+  local announce = button(f, "Announce", 72, 18, function() PEL.Bags:AnnounceUnrolled() end)
+  setFont(announce.text, 11, true)
+  announce:SetPoint("RIGHT", close, "LEFT", -4, 0)
+  f.announce = announce
+
+  f.rows = {}
+  local function rowAt(i)
+    local r = f.rows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, f)
+    r:SetHeight(STRIP_ROW)
+    r:SetPoint("TOPLEFT", 2, -(22 + (i - 1) * (STRIP_ROW + 1)))
+    r:SetPoint("TOPRIGHT", -2, -(22 + (i - 1) * (STRIP_ROW + 1)))
+    r:RegisterForClicks("LeftButtonUp")
+    r.bg = r:CreateTexture(nil, "BACKGROUND")
+    r.bg:SetAllPoints()
+    setColor(r.bg, { 0.10, 0.10, 0.10, 0.9 })
+    r.bar = r:CreateTexture(nil, "BORDER")
+    r.bar:SetPoint("TOPLEFT", STRIP_ROW, 0)
+    r.bar:SetPoint("BOTTOMLEFT", STRIP_ROW, 0)
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(STRIP_ROW, STRIP_ROW)
+    r.icon:SetPoint("LEFT")
+    if r.icon.SetTexCoord then r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
+    r.name = label(r, 12, C.text)
+    r.name:SetPoint("LEFT", STRIP_ROW + 4, 0)
+    r.name:SetPoint("RIGHT", -64, 0)
+    r.name:SetWordWrap(false)
+    r.time = label(r, 12, C.text, "RIGHT")
+    r.time:SetPoint("RIGHT", -4, 0)
+    r.time:SetWidth(60)
+    r:SetScript("OnEnter", function(self)
+      if not (GameTooltip and self.data) then return end
+      showItemTip(self, self.data.link or self.data.itemId)
+      local hint = self.data.winner and ("Click: trade to " .. self.data.winner) or "Click: start a roll"
+      GameTooltip:AddLine(" ")
+      GameTooltip:AddLine(hint, 0.95, 0.77, 0.3)
+      GameTooltip:AddLine("Shift-click: link in chat", 0.6, 0.6, 0.6)
+      GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", hideTip)
+    r:SetScript("OnClick", function(self)
+      local d = self.data
+      if not d then return end
+      if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then ChatEdit_InsertLink(d.link) return end
+      if d.award then
+        PEL.Trade:Award(d.winner, d.itemId, d.link)
+        if not d.award.waiting then d.award.waiting = true PEL:Fire("DATA") end
+      else
+        PEL.Roll:Start(d.link) PEL.UI:OpenRoll()
+      end
+    end)
+    f.rows[i] = r
+    return r
+  end
+  f.sep = label(f, 10, C.muted)
+  f.foot = label(f, 10, C.muted)
+
+  local scanned, open, awaiting = 0, {}, {}
+  function f:Refresh()
+    if not PEL:CanManage() then
+      for _, r in ipairs(self.rows) do r:Hide() end
+      self.sep:Hide()
+      self.foot:ClearAllPoints() self.foot:SetPoint("TOPLEFT", 8, -26)
+      self.foot:SetText("Master looter only.")
+      self:SetHeight(44)
+      self.announce:Disable()
+      return
+    end
+    local now = GetTime and GetTime() or time()
+    if scanned == 0 or now - scanned > 20 then open, awaiting = PEL.Bags.split() scanned = now end
+    local list = {}
+    for _, it in ipairs(open) do list[#list + 1] = { it = it } end
+    local firstAwarded = #list + 1
+    for _, w in ipairs(awaiting) do list[#list + 1] = { it = w.it, award = w.award } end
+    local y, shown, nOpen, nWait = 22, 0, 0, 0
+    for _, r in ipairs(self.rows) do r:Hide() end
+    self.sep:Hide()
+    local idx = 0
+    for i, e in ipairs(list) do
+      local it = e.it
+      local left = math.max(0, it.left - (now - (it.scannedAt or now)))
+      if left > 0 then
+        if e.award then nWait = nWait + 1 else nOpen = nOpen + 1 end
+        if shown < STRIP_MAX then
+          if i == firstAwarded and not self.sep:IsShown() then
+            -- a thin caption before the awarded items
+            idx = idx + 1
+            self.sep:ClearAllPoints()
+            self.sep:SetPoint("TOPLEFT", 8, -(y + 4))
+            self.sep:SetText("AWARDED, NOT TRADED YET")
+            self.sep:Show()
+            y = y + STRIP_ROW + 1
+          end
+          shown = shown + 1
+          local r = rowAt(shown)
+          r:ClearAllPoints()
+          r:SetPoint("TOPLEFT", 2, -y)
+          r:SetPoint("TOPRIGHT", -2, -y)
+          local pl = e.award and PEL.state.players[e.award.name]
+          r.data = { link = it.link, itemId = it.itemId, award = e.award, winner = e.award and e.award.name }
+          r.icon:SetTexture(itemTexture(it.itemId))
+          local nameText = it.link or itemLabel(it.itemId)
+          if e.award then nameText = nameText .. "  " .. classColor(pl and pl.class) .. e.award.name .. "|r" end
+          r.name:SetText(nameText)
+          local col = left < 900 and { 0.42, 0.11, 0.10, 0.9 } or (left < 3600 and { 0.36, 0.28, 0.07, 0.9 } or { 0.10, 0.32, 0.12, 0.9 })
+          if e.award then col = { col[1] * 0.6, col[2] * 0.6, col[3] * 0.6, 0.7 } end
+          setColor(r.bar, col)
+          local full = (tonumber(r:GetWidth()) or (STRIP_W - 4)) - STRIP_ROW
+          r.bar:SetWidth(math.max(1, full * math.min(1, left / 7200)))
+          r.time:SetText(clockText(left))
+          r:Show()
+          y = y + STRIP_ROW + 1
+        end
+      end
+    end
+    self.foot:ClearAllPoints()
+    self.foot:SetPoint("TOPLEFT", 8, -(y + 4))
+    local more = (nOpen + nWait) - shown
+    if nOpen + nWait == 0 then
+      self.foot:SetText("Nothing in your bags with a trade timer.")
+    else
+      self.foot:SetText(nOpen .. " to roll \194\183 " .. nWait .. " to trade" .. (more > 0 and (" \194\183 " .. more .. " more not shown") or ""))
+    end
+    self:SetHeight(y + 22)
+    if nOpen > 0 then self.announce:Enable() else self.announce:Disable() end
+  end
+  -- the clock ticks every second; the bags are read again every 20 seconds
+  local acc = 0
+  f:SetScript("OnUpdate", function(self, el)
+    acc = acc + (el or 0)
+    if acc >= 1 then acc = 0 self:Refresh() end
+  end)
+  f:SetScript("OnShow", function(self) scanned = 0 self:Refresh() end)
+  PEL:On("BAGS", function() scanned = 0 if f:IsShown() then f:Refresh() end end)
+  PEL:On("DATA", function() scanned = 0 end)
+  f:Hide()   -- new frames start shown; the toggle decides
+  self.bags = f
+  return f
+end
+
+----------------------------------------------------------------------
+-- Roll (master looter): the same compact style as Trade timers. Item header
+-- with a shrinking time bar, the roll order in thin rows (click a player to
+-- pick the winner), then winner, Award, MS/OS/TM override, a note, and
+-- Re-roll / Close roll / Cancel. Everything the old Roll window did.
+----------------------------------------------------------------------
+local RS_W, RS_ROW, RS_MAX = 384, 18, 16
+local RS_COLS = { name = 8, range = 196, roll = 252, check = 296 }
+
+function UI:BuildRollStrip()
+  local Roll = PEL.Roll
+  local f = CreateFrame("Frame", "PineappleLootWindow_roll", UIParent)
+  f:SetSize(RS_W, 120)
+  f:SetFrameStrata("DIALOG")
+  local saved = PEL.db and PEL.db.ui and PEL.db.ui.roll
+  if saved then f:SetPoint(saved.point, UIParent, saved.rel, saved.x, saved.y) else f:SetPoint("CENTER", -260, 80) end
+  makeMovable(f, "roll")
+  edged(f, { 0.06, 0.065, 0.06, 0.94 }, C.outer)
+  applyScale(f, "roll")
+  scaleGrip(f, "roll")
+  if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow_roll") end
+
+  -- title line
+  local mark = leaf(f, 12, C.green)
+  mark:SetPoint("TOPLEFT", 6, -5)
+  local title = label(f, 12, C.text)
+  title:SetPoint("LEFT", mark, "RIGHT", 5, 0)
+  title:SetText("Roll")
+  local close = CreateFrame("Button", nil, f)
+  close:SetSize(18, 18)
+  close:SetPoint("TOPRIGHT", -3, -2)
+  close.x = label(close, 14, C.muted, "CENTER")
+  close.x:SetAllPoints()
+  close.x:SetText("x")
+  close:SetScript("OnClick", function() f:Hide() end)
+  hoverClose(close)
+  local status = label(f, 12, C.gold, "RIGHT")
+  status:SetPoint("RIGHT", close, "LEFT", -6, 0)
+
+  -- item: icon, name, slot / type / prio / answers; hover for the tooltip
+  local item = CreateFrame("Frame", nil, f)
+  item:SetPoint("TOPLEFT", 6, -22)
+  item:SetPoint("TOPRIGHT", -6, -22)
+  item:SetHeight(32)
+  item:EnableMouse(true)
+  item:SetScript("OnEnter", function(self) if self.ref then showItemTip(self, self.ref) end end)
+  item:SetScript("OnLeave", hideTip)
+  local ib = iconBox(item, 32)
+  ib:SetPoint("LEFT")
+  ib:EnableMouse(false)
+  local iname = label(item, 13, C.text)
+  iname:SetPoint("TOPLEFT", 38, -1)
+  iname:SetPoint("RIGHT")
+  iname:SetWordWrap(false)
+  local isub = label(item, 11, C.muted)
+  isub:SetPoint("TOPLEFT", 38, -18)
+  isub:SetPoint("RIGHT")
+  isub:SetWordWrap(false)
+  local barBg = f:CreateTexture(nil, "ARTWORK")
+  barBg:SetPoint("TOPLEFT", 1, -57) barBg:SetPoint("TOPRIGHT", -1, -57) barBg:SetHeight(3)
+  setColor(barBg, { 0.09, 0.15, 0.115, 1 })
+  local bar = f:CreateTexture(nil, "OVERLAY")
+  bar:SetPoint("TOPLEFT", 1, -57) bar:SetHeight(3)
+  setColor(bar, C.gold)
+
+  -- column heads
+  local heads = {}
+  for _, h in ipairs({ { "Player \194\183 click to pick", RS_COLS.name }, { "Range", RS_COLS.range }, { "Roll", RS_COLS.roll }, { "Check", RS_COLS.check } }) do
+    local l = label(f, 10, C.muted)
+    l:SetPoint("TOPLEFT", h[2], -64)
+    l:SetText(h[1])
+    heads[#heads + 1] = l
+  end
+
+  local rows = {}
+  local function rowAt(i)
+    local r = rows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, f)
+    r:SetHeight(RS_ROW)
+    r.bg = r:CreateTexture(nil, "BACKGROUND") r.bg:SetAllPoints()
+    r.mark = r:CreateTexture(nil, "ARTWORK") r.mark:SetPoint("TOPLEFT") r.mark:SetPoint("BOTTOMLEFT") r.mark:SetWidth(2)
+    r.name = label(r, 12, C.text) r.name:SetPoint("LEFT", RS_COLS.name - 2, 0) r.name:SetWidth(RS_COLS.range - RS_COLS.name - 6) r.name:SetWordWrap(false)
+    r.range = label(r, 11, C.muted) r.range:SetPoint("LEFT", RS_COLS.range - 2, 0) r.range:SetWidth(54)
+    r.roll = label(r, 12, C.text, "RIGHT") r.roll:SetPoint("LEFT", RS_COLS.roll - 2, 0) r.roll:SetWidth(32)
+    r.check = label(r, 11, C.muted) r.check:SetPoint("LEFT", RS_COLS.check - 2, 0) r.check:SetWidth(RS_W - RS_COLS.check - 8) r.check:SetWordWrap(false)
+    -- underline and player count for a group heading (hidden on player rows)
+    r.under = r:CreateTexture(nil, "ARTWORK")
+    r.under:SetPoint("BOTTOMLEFT", RS_COLS.name - 2, 0) r.under:SetPoint("BOTTOMRIGHT", -6, 0) r.under:SetHeight(1)
+    setColor(r.under, { 0.66, 0.58, 0.33, 0.45 })
+    r.under:Hide()
+    r.count = label(r, 10, C.muted, "RIGHT") r.count:SetPoint("RIGHT", -6, 1)
+    r:SetScript("OnClick", function(self) if self.pick then Roll:Select(self.pick) end end)
+    r:SetScript("OnEnter", function(self) if self.pick then setColor(self.bg, { 0.12, 0.125, 0.12, 1 }) end end)
+    r:SetScript("OnLeave", function(self) setColor(self.bg, self.base or { 0, 0, 0, 0 }) end)
+    rows[i] = r
+    return r
+  end
+  local more = label(f, 10, C.muted)
+
+  -- footer: winner, award + kind, note, roll controls
+  local foot = CreateFrame("Frame", nil, f)
+  foot:SetPoint("LEFT", 6, 0) foot:SetPoint("RIGHT", -6, 0)
+  foot:SetHeight(104)
+  local fline = foot:CreateTexture(nil, "ARTWORK")
+  fline:SetPoint("TOPLEFT", -5, 0) fline:SetPoint("TOPRIGHT", 5, 0) fline:SetHeight(1)
+  setColor(fline, C.line)
+  local wl = label(foot, 10, C.muted)
+  wl:SetPoint("TOPLEFT", 2, -8)
+  wl:SetText("WINNER")
+  local wname = label(foot, 13, C.text)
+  wname:SetPoint("LEFT", wl, "RIGHT", 8, 0)
+  local wnote = label(foot, 10, C.gold)
+  wnote:SetPoint("LEFT", wname, "RIGHT", 8, 0)
+  wnote:SetPoint("RIGHT", -58, 0)
+  wnote:SetWordWrap(false)
+  local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end end)
+  setFont(undo.text, 10, true)
+  undo:SetPoint("TOPRIGHT", 0, -4)
+  local award = button(foot, "Award", RS_W - 12 - 3 * 44 - 4, 26, function() Roll:Award() end, true)
+  award:SetPoint("TOPLEFT", 0, -26)
+  local kinds = {}
+  for i, k in ipairs({ "MS", "OS", "TM" }) do
+    local b = button(foot, k, 36, 26, function() Roll:SetKind(k) end)
+    b:SetPoint("TOPLEFT", award, "TOPRIGHT", 4 + (i - 1) * 44, 0)
+    kinds[k] = b
+  end
+  local nl = label(foot, 10, C.muted)
+  nl:SetPoint("TOPLEFT", 2, -62)
+  nl:SetText("NOTE")
+  local reason = inputBox(foot, RS_W - 12 - 40)
+  reason:SetHeight(20)
+  reason:SetPoint("TOPLEFT", 40, -57)
+  reason:SetScript("OnTextChanged", function(self) if Roll.session then Roll.session.reason = self:GetText() end end)
+  local third = math.floor((RS_W - 12 - 8) / 3)
+  local rr = button(foot, "Re-roll", third, 20, function() Roll:Reroll() end)
+  rr:SetPoint("TOPLEFT", 0, -82)
+  local stop = button(foot, "Close roll", third, 20, function() Roll:Stop() end)
+  stop:SetPoint("LEFT", rr, "RIGHT", 4, 0)
+  local cancel = button(foot, "Cancel", third, 20, function() Roll:Clear() end)
+  cancel:SetPoint("LEFT", stop, "RIGHT", 4, 0)
+  cancel.tone = "danger"
+  for _, b in ipairs({ undo, rr, stop, cancel }) do setFont(b.text, 11, true) end
+
+  local lastSession
+  function f:Refresh()
+    local s = Roll.session
+    local can = Roll.canRun()
+    for _, r in ipairs(rows) do r:Hide() end
+    more:Hide()
+    if not s then
+      ib:SetItem(nil) ib.tex:SetTexture(nil) setColor(ib.edge, C.line)
+      item.ref = nil
+      iname:SetText(hex(C.muted) .. "No roll running|r")
+      isub:SetText("Alt+Click an item in your bags or loot window.")
+      status:SetText("")
+      bar:Hide() barBg:Hide()
+      for _, h in ipairs(heads) do h:Hide() end
+      foot:Hide()
+      self:SetHeight(62)
+      return
+    end
+    for _, h in ipairs(heads) do h:Show() end
+    foot:Show()
+    if lastSession ~= s then lastSession = s reason:SetText(s.reason or "") end
+
+    -- item
+    local info = Roll.info(s.item.link or s.item.id)
+    item.ref = s.item.link or s.item.id
+    ib:SetItem(s.item.id)
+    local qc = QUALITY_RGB[info.quality or -1] or C.text
+    iname:SetText(info.name or ("Item " .. s.item.id))
+    iname:SetTextColor(qc[1], qc[2], qc[3])
+    local slot = info.equipLoc and info.equipLoc ~= "" and _G[info.equipLoc] or nil
+    local kindName = (info.category == "weapon" and "Weapon") or (info.category == "trinket" and "Trinket") or "Armor"
+    local parts = {}
+    for _, x in ipairs({ slot, kindName }) do if x and x ~= "" then parts[#parts + 1] = x end end
+    local okp, pi = pcall(PEL.Prio.ItemFor, PEL.Prio, s.item.id, info.category, {})
+    local pr = okp and pi and pi.prio and pi.prio[1]
+    if pr and #pr > 0 then
+      local t = {}
+      for _, tok in ipairs(pr) do t[#t + 1] = (tok:gsub(":", " ")):gsub("(%a)(%a*)", function(c1, d2) return c1:upper() .. d2:lower() end) .. " MS" end
+      parts[#parts + 1] = hex(C.gold) .. "Prio|r " .. table.concat(t, ", ")
+    end
+    local answered, total = 0, 0
+    for _ in pairs(s.interest) do answered = answered + 1 end
+    for _ in pairs(s.present or {}) do total = total + 1 end
+    total = math.max(total, answered)
+    parts[#parts + 1] = answered .. (total > 0 and ("/" .. total) or "") .. " answered"
+    isub:SetText(table.concat(parts, " \194\183 "))
+
+    -- status and time bar
+    local left
+    if not s.closed then
+      left = s.seconds - ((s.startedAtT and GetTime and GetTime() or time()) - (s.startedAtT or s.startedAt))
+      left = math.max(0, math.ceil(left))
+    end
+    if s.awarded then status:SetText(hex(C.green) .. "Awarded|r") bar:Hide() barBg:Hide()
+    elseif s.closed then status:SetText(hex(C.muted) .. "Closed|r") bar:Hide() barBg:Hide()
+    else
+      status:SetText(string.format("%d:%02d", math.floor(left / 60), left % 60))
+      bar:Show() barBg:Show()
+      bar:SetWidth(math.max(1, (RS_W - 2) * math.max(0, math.min(1, left / math.max(1, s.seconds)))))
+    end
+
+    -- the roll order
+    local ranking = Roll:Ranking() or {}
+    local winner, def = Roll:Winner()
+    local lines = {}
+    for _, stage in ipairs(ranking) do
+      if #stage.entries > 0 then
+        lines[#lines + 1] = { stage = Roll.stageName(stage.label), count = #stage.entries }
+        for _, e in ipairs(stage.entries) do lines[#lines + 1] = { e = e } end
+      end
+    end
+    local skipped = Roll:Skipped()
+    if #skipped > 0 then
+      lines[#lines + 1] = { stage = "Not ranked", count = #skipped, muted = true }
+      for _, e in ipairs(skipped) do lines[#lines + 1] = { skip = e } end
+    end
+    local y, shown, hidden = 80, 0, 0
+    if #lines == 0 then lines[1] = { empty = true } end
+    for _, ln in ipairs(lines) do
+      if shown >= RS_MAX then hidden = hidden + ((ln.e or ln.skip) and 1 or 0)
+      else
+        shown = shown + 1
+        local r = rowAt(shown)
+        -- a gap above every group heading but the first
+        if ln.stage and shown > 1 then y = y + 6 end
+        r:ClearAllPoints()
+        r:SetPoint("TOPLEFT", 1, -y) r:SetPoint("TOPRIGHT", -1, -y)
+        r.pick, r.base = nil, { 0, 0, 0, 0 }
+        setColor(r.mark, { 0, 0, 0, 0 })
+        r.range:SetText("") r.roll:SetText("") r.check:SetText("")
+        r.under:SetShown(ln.stage and true or false)
+        r.count:SetText(ln.stage and ln.count and (ln.count .. (ln.count == 1 and " player" or " players")) or "")
+        if ln.empty then
+          r.name:SetText(hex(C.muted) .. "Waiting for answers and rolls...|r")
+        elseif ln.stage then
+          r.name:SetText(hex(ln.muted and C.muted or C.gold) .. string.upper(ln.stage) .. "|r")
+        elseif ln.skip then
+          local e = ln.skip
+          r.name:SetText(hex(C.muted) .. e.name .. (e.kind and (" " .. e.kind) or "") .. "|r")
+          r.roll:SetText(e.roll and (hex(C.muted) .. e.roll .. "|r") or "")
+          r.check:SetText(hex(C.red) .. (e.why or "") .. "|r")
+        else
+          local e = ln.e
+          local pl = PEL.state.players[e.name]
+          local wk = (e.weeks and e.weeks > 0) and (" " .. hex(C.muted) .. e.weeks .. "w|r") or ""
+          local tag = (s.selected and e.name == def and s.selected ~= def) and (" " .. hex(C.gold) .. "suggested|r") or ""
+          r.name:SetText(classColor(pl and pl.class) .. e.name .. "|r" .. wk .. tag)
+          local rng = e.min .. "-" .. e.max
+          r.range:SetText((e.max ~= 100 or e.min ~= 1) and (hex(C.gold) .. rng .. "|r") or rng)
+          r.roll:SetText(e.roll and tostring(e.roll) or (hex(C.muted) .. "...|r"))
+          if e.roll and e.valid then r.check:SetText(hex(C.green) .. "OK|r")
+          elseif e.roll then r.check:SetText(hex(C.red) .. (e.why or "Invalid") .. "|r")
+          else r.check:SetText(hex(C.muted) .. "waiting|r") end
+          r.pick = can and not s.awarded and e.name or nil
+          if e.name == winner then r.base = C.goldBg setColor(r.mark, C.gold) end
+        end
+        setColor(r.bg, r.base)
+        r:Show()
+        y = y + RS_ROW + 1
+      end
+    end
+    if hidden > 0 then
+      more:ClearAllPoints() more:SetPoint("TOPLEFT", 8, -(y + 2))
+      more:SetText("+" .. hidden .. " more")
+      more:Show()
+      y = y + 14
+    end
+
+    -- footer
+    foot:ClearAllPoints()
+    foot:SetPoint("TOPLEFT", 6, -(y + 6)) foot:SetPoint("TOPRIGHT", -6, -(y + 6))
+    local pl = winner and PEL.state.players[winner]
+    wname:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or (hex(C.muted) .. "Nobody yet|r"))
+    if s.selected and def and s.selected ~= def then
+      wnote:SetText("override: " .. def .. " ranks first") undo:Show()
+    else
+      wnote:SetText(s.kind and ("counts as " .. s.kind .. ", logged") or "") undo:Hide()
+    end
+    award:SetText(winner and ("Award to " .. winner .. (s.kind and (" as " .. s.kind) or "")) or "Award")
+    if can and winner and not s.awarded then award:Enable() else award:Disable() end
+    for k, b in pairs(kinds) do
+      b.tone = (k == s.kind) and "active" or nil
+      if can and not s.awarded then b:Enable() else b:Disable() end
+    end
+    if can and not s.closed and not s.awarded then stop:Enable() else stop:Disable() end
+    if can and not s.awarded then cancel:Enable() rr:Enable() else cancel:Disable() rr:Disable() end
+    self:SetHeight(y + 6 + 104 + 4)
+  end
+
+  local acc = 0
+  f:SetScript("OnUpdate", function(self, el)
+    acc = acc + (el or 0)
+    if acc >= 0.5 then acc = 0 self:Refresh() end
+  end)
+  f:SetScript("OnShow", function(self) self:Refresh() end)
+  PEL:On("ROLL", function() if f:IsShown() then f:Refresh() end end)
+  PEL:On("ITEMINFO", function() if f:IsShown() then f:Refresh() end end)
+  f:Hide()
+  self.rollStrip = f
+  return f
+end
+
+function UI:ShowRoll()
+  local f = self.rollStrip or self:BuildRollStrip()
+  f:Show()
+  if f.Raise then f:Raise() end
+  f:Refresh()
+end
+
+function UI:ToggleBags()
+  local f = self.bags or self:BuildBags()
+  if f:IsShown() then f:Hide() else f:Show() f:Refresh() end
+end
+
+-- The Roll keybinding: opens the roll window, or closes it when it's open.
+function UI:ToggleRoll()
+  local f = self.rollStrip
+  if f and f:IsShown() then f:Hide() return end
+  self:ShowRoll()
+end
+
+function UI:OpenRoll()
+  self:ShowRoll()
+end
+function UI:Detach(secKey, tab)
+  self:Build()
+  local sec = byKey[secKey]
+  if not sec or not managed(sec) then return end
+  -- Bags is its own compact trade-timer strip, not a section window
+  if secKey == "bags" then return self:ToggleBags() end
+  -- Roll is its own compact window too: opening with a tab shows it, otherwise toggles
+  if secKey == "roll" then if tab then return self:ShowRoll() end return self:ToggleRoll() end
+  -- the main window is already showing this section: no popout needed
+  if self.frame and self.frame:IsShown() and self.current == secKey then
+    if tab then self:Select(secKey, tab) end
+    return
+  end
+  local d = self.detached[secKey]
+  if d and d.frame:IsShown() and not tab then
+    d.frame:Hide()
+    return
+  end
+  d = d or self:BuildDetached(sec)
+  if tab then d.view.tab = tab end
+  d.frame:Show()
+  d.role:SetText(PEL:RoleText())
+  d.view:Refresh()
+end

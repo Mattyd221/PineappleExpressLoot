@@ -1,0 +1,319 @@
+-- Trade.lua: hand awarded loot to its winner.
+--   Start(name)  opens a trade with the winner, or tells you why it can't.
+--   When a trade window opens with a player who has awards waiting, the items
+--   are placed in it for you. Both parts only act on awards you queued.
+-- Trade must be started from a click or typed command, so the Award and Trade
+-- buttons call Start themselves rather than waiting for a timer.
+local _, PEL = ...
+PEL = PEL or (_G.PEL_TEST or {})
+local U = PEL.Util
+
+local T = { pending = {}, inTrade = nil, completed = false }
+PEL.Trade = T
+
+local MAX_TRADE_SLOTS = 6   -- the seventh slot is never traded
+
+local function numBagSlots(bag)
+  local fn = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  return fn and fn(bag) or 0
+end
+local function bagItemId(bag, slot)
+  local fn = (C_Container and C_Container.GetContainerItemID) or GetContainerItemID
+  return fn and fn(bag, slot)
+end
+local function pickup(bag, slot)
+  local fn = (C_Container and C_Container.PickupContainerItem) or PickupContainerItem
+  if fn then fn(bag, slot) end
+end
+
+----------------------------------------------------------------------
+-- Queue
+----------------------------------------------------------------------
+function T:Queue(winner, itemId, link)
+  local key = U.key(winner)
+  local e = self.pending[key] or { name = winner, items = {} }
+  e.items[#e.items + 1] = { itemId = tonumber(itemId), link = link }
+  self.pending[key] = e
+  PEL:Fire("TRADE")
+end
+
+function T:Waiting(name)
+  local e = self.pending[U.key(name)]
+  return e and #e.items or 0
+end
+
+----------------------------------------------------------------------
+-- Who can I trade right now?
+----------------------------------------------------------------------
+function T:UnitFor(name)
+  local key = U.key(name)
+  if UnitName and U.key(UnitName("player") or "") == key then return "player" end
+  local n = GetNumGroupMembers and GetNumGroupMembers() or 0
+  local raid = IsInRaid and IsInRaid()
+  for i = 1, n do
+    local unit = (raid and "raid" or "party") .. i
+    local uname = UnitName and UnitName(unit)
+    if uname and U.key(uname) == key then return unit end
+  end
+  return nil
+end
+
+-- "ready", "out_of_range", "offline", "not_in_group" or "self"
+function T:Status(name)
+  local unit = self:UnitFor(name)
+  if not unit then return "not_in_group" end
+  if unit == "player" then return "self", unit end
+  if UnitIsConnected and not UnitIsConnected(unit) then return "offline", unit end
+  -- Interact distance 2 is the trade distance.
+  if CheckInteractDistance and not CheckInteractDistance(unit, 2) then return "out_of_range", unit end
+  return "ready", unit
+end
+
+local MESSAGES = {
+  out_of_range = "%s is out of trade range. Move closer and press Trade again.",
+  offline      = "%s is offline.",
+  not_in_group = "%s is not in your group.",
+  self         = "%s is you: nothing to trade.",
+}
+
+function T:Start(name)
+  local status, unit = self:Status(name)
+  if status ~= "ready" then
+    PEL:Print(string.format(MESSAGES[status] or "%s can't be traded with right now.", name))
+    return false, status
+  end
+  local ok, err = pcall(InitiateTrade, unit)
+  if not ok then
+    PEL:Print("Could not open a trade with " .. name .. ": " .. tostring(err))
+    return false, "blocked"
+  end
+  return true, "ready"
+end
+
+-- Queue an award and try to start the trade in one go (call from the Award button).
+function T:Award(winner, itemId, link)
+  self:Queue(winner, itemId, link)
+  return self:Start(winner)
+end
+
+----------------------------------------------------------------------
+-- Fill the trade window
+----------------------------------------------------------------------
+function T:FindInBags(itemId, used)
+  for bag = 0, (NUM_BAG_SLOTS or 4) do
+    for slot = 1, numBagSlots(bag) do
+      if bagItemId(bag, slot) == itemId and not used[bag .. ":" .. slot] then
+        return bag, slot
+      end
+    end
+  end
+end
+
+function T:OnTradeShow()
+  self.completed = false
+  self.inTrade = nil
+  self.done = false
+  local partner = UnitName and UnitName("NPC")
+  if not partner then return end
+  -- every trade is watched, even one the addon didn't fill, so a manual
+  -- hand-over still marks the award as traded
+  self.inTrade = { key = U.key(partner), name = partner, items = {}, seen = {} }
+  local e = self.pending[U.key(partner)]
+  if not e or #e.items == 0 then return end
+
+  local used, placed, slotNo = {}, {}, 0
+  for _, item in ipairs(e.items) do
+    local label = item.link or ("item " .. tostring(item.itemId))
+    if slotNo >= MAX_TRADE_SLOTS then
+      PEL:Print("Trade window is full; the rest of " .. partner .. "'s items go in the next trade.")
+      break
+    end
+    local bag, slot = self:FindInBags(item.itemId, used)
+    if bag then
+      used[bag .. ":" .. slot] = true
+      slotNo = slotNo + 1
+      pickup(bag, slot)
+      if ClickTradeButton then ClickTradeButton(slotNo) end
+      if CursorHasItem and CursorHasItem() then ClearCursor() end
+      placed[#placed + 1] = item
+    else
+      PEL:Print(label .. " for " .. partner .. " is not in your bags.")
+    end
+  end
+  self.inTrade.items = placed
+  if #placed > 0 then
+    PEL:Print("Placed " .. #placed .. " item" .. (#placed == 1 and "" or "s") .. " in the trade with " .. partner .. ". Check it, then accept.")
+  end
+end
+
+-- What I'm giving right now, read from the trade window itself.
+function T:Snapshot()
+  local t = self.inTrade
+  if not t then return end
+  local ids = {}
+  for i = 1, MAX_TRADE_SLOTS do
+    local link = GetTradePlayerItemLink and GetTradePlayerItemLink(i)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    if id then ids[#ids + 1] = id end
+  end
+  t.seen = ids
+end
+
+local function isComplete(message)
+  if not message then return false end
+  if ERR_TRADE_COMPLETE and message == ERR_TRADE_COMPLETE then return true end
+  return type(message) == "string" and message:lower():find("trade complete") ~= nil
+end
+
+function T:OnInfo(message)
+  if isComplete(message) then
+    self.completed = true
+    self:Finish()
+  end
+end
+
+-- Record a finished trade: every item I gave counts, whether the addon placed it
+-- or not. Runs once per trade, whichever of the close and "Trade complete" comes first.
+function T:Finish()
+  local t = self.inTrade
+  if not t or self.done or not self.completed then return end
+  self.done = true
+  local given = {}
+  for _, id in ipairs(t.seen or {}) do given[#given + 1] = id end
+  if #given == 0 then for _, it in ipairs(t.items or {}) do given[#given + 1] = it.itemId end end
+  local e = self.pending[t.key]
+  local st = PEL.db and PEL.db.state
+  local marked = 0
+  -- Only loot hand-overs go in the shared data: everything the master looter
+  -- trades, and anyone's trade of a queued or awarded item. An officer trading a
+  -- potion stays out of it (it would also show up as a mismatch for everyone).
+  local ml = PEL.RealMasterLooter and PEL:RealMasterLooter()
+  for _, id in ipairs(given) do
+    local queued = false
+    if e then
+      for i, it in ipairs(e.items) do
+        if it.itemId == id then table.remove(e.items, i) queued = true break end
+      end
+    end
+    if st then
+      -- the oldest award of this item to this player that isn't handed over yet
+      local matched = queued
+      for _, w in ipairs(st.log or {}) do
+        if w.type == "win" and not w.void and not w.given and U.key(w.name or w.player or "") == t.key
+           and (w.item == id or w.itemId == id) then
+          w.given = "trade"
+          w.waiting = nil
+          marked = marked + 1
+          matched = true
+          break
+        end
+      end
+      -- loot awarded tonight to anyone counts too, so a winner passing their
+      -- item on to someone else is seen
+      local loot = matched or T.awardedTonight(id)
+      if ml or loot then
+        st.trades = st.trades or {}
+        table.insert(st.trades, { t = time(), from = PEL:Me(), to = t.name, itemId = id })
+        -- the master looter keeps the shared record: tell them
+        if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. t.name) end
+      end
+    end
+  end
+  if e and #e.items == 0 then self.pending[t.key] = nil end
+  PEL:Audit("trade_complete", { to = t.name, items = #given, marked = marked })
+  if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
+  PEL:Fire("TRADE")
+  PEL:Fire("DATA")
+end
+
+function T:OnTradeClosed()
+  -- "Trade complete" can arrive just after the window closes, so wait a moment
+  local function settle()
+    T:Finish()
+    T.inTrade, T.completed, T.done = nil, false, false
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(1, settle) else settle() end
+end
+
+-- Was this item awarded to anyone in the last 14 hours?
+function T.awardedTonight(itemId)
+  local cutoff = time() - 14 * 3600
+  for _, w in ipairs((PEL.state and PEL.state.log) or {}) do
+    if w.type == "win" and not w.void and (w.t or 0) >= cutoff and (w.item == itemId or w.itemId == itemId) then return w end
+  end
+end
+
+-- Another addon user reports a trade of loot ("T;itemId;to"). Only the master
+-- looter records it; live sharing then passes it to everyone.
+function T:Reported(from, itemId, to)
+  itemId = tonumber(itemId)
+  if not (itemId and from and to and to ~= "") then return false end
+  if not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+  if U.key(from) == U.key(PEL:Me() or "") then return false end
+  local st = PEL.state
+  st.trades = st.trades or {}
+  local now = time()
+  for _, x in ipairs(st.trades) do
+    if x.itemId == itemId and U.key(x.from or "") == U.key(from) and U.key(x.to or "") == U.key(to) and now - (x.t or 0) < 300 then return false end
+  end
+  table.insert(st.trades, { t = now, from = PEL:Canonical(from), to = PEL:Canonical(to), itemId = itemId, reported = true })
+  -- someone else handing an award to its winner (an officer holding loot) counts as handed over
+  for _, w in ipairs(st.log or {}) do
+    if w.type == "win" and not w.void and not w.given and w.item == itemId and U.key(w.name or "") == U.key(to) then
+      w.given = "trade" w.waiting = nil break
+    end
+  end
+  PEL:Fire("TRADE")
+  PEL:Fire("DATA")
+  return true
+end
+
+-- Every recorded trade of this item since `since`, oldest first.
+function T.chain(itemId, since)
+  local out = {}
+  for _, x in ipairs((PEL.state and PEL.state.trades) or {}) do
+    if x.itemId == itemId and (x.t or 0) >= (since or 0) then out[#out + 1] = x end
+  end
+  table.sort(out, function(a, b) return (a.t or 0) < (b.t or 0) end)
+  return out
+end
+
+-- An officer marks an award as handed over by hand (traded outside the addon, etc.).
+function T:MarkGiven(entry, how)
+  if not PEL:CanManage() then PEL:Print("Only officers or the master looter can do that.") return false end
+  entry.given = how or "manual"
+  entry.waiting = nil
+  local e = self.pending[U.key(entry.name or "")]
+  if e then
+    for i, it in ipairs(e.items) do if it.itemId == entry.item then table.remove(e.items, i) break end end
+    if #e.items == 0 then self.pending[U.key(entry.name)] = nil end
+  end
+  PEL:Audit("award_given", { player = entry.name, item = entry.item, how = entry.given })
+  PEL:Fire("TRADE")
+  PEL:Fire("DATA")
+  return true
+end
+
+----------------------------------------------------------------------
+-- Events
+----------------------------------------------------------------------
+local f = CreateFrame("Frame")
+f:RegisterEvent("TRADE_SHOW")
+f:RegisterEvent("TRADE_CLOSED")
+f:RegisterEvent("UI_INFO_MESSAGE")
+f:RegisterEvent("TRADE_PLAYER_ITEM_CHANGED")
+f:RegisterEvent("TRADE_ACCEPT_UPDATE")
+f:SetScript("OnEvent", function(_, event, a1, a2)
+  if event == "TRADE_PLAYER_ITEM_CHANGED" or event == "TRADE_ACCEPT_UPDATE" then
+    pcall(T.Snapshot, T)
+    return
+  end
+  if event == "TRADE_SHOW" then
+    local ok, err = pcall(T.OnTradeShow, T)
+    if not ok then PEL:Print("trade fill error: " .. tostring(err)) end
+  elseif event == "TRADE_CLOSED" then
+    T:OnTradeClosed()
+  elseif event == "UI_INFO_MESSAGE" then
+    T:OnInfo(a2 or a1)
+  end
+end)

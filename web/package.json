@@ -1,0 +1,8 @@
+{
+  "name": "pineapple-express-loot-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Website for Pineapple Express Loot: raider lookups and officer sync with the addon.",
+  "engines": { "node": ">=22.13" },
+  "scripts": { "start": "node server/index.js", "test": "node --test test/*.test.js" }
+}

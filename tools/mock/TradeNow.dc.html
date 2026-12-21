@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tradable now</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.mut{color:#a0a6b2}
+.tab{padding:8px 16px;border-radius:999px;font-size:14px;font-weight:600;color:#a0a6b2}
+.tab.on{background:#d8b25a;color:#1a1406}
+.trow{display:grid;grid-template-columns:1.5fr 1fr 1fr 0.9fr;gap:10px;align-items:center;padding:13px 16px;border-top:1px solid #20242d;font-size:14px}
+.pill{font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;display:inline-block}
+</style>
+</helmet>
+<div style="width:900px;height:680px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="font-size:22px;font-weight:700">Where is the loot?</div>
+<div style="display:flex;gap:6px;background:#14161c;padding:4px;border-radius:999px;border:1px solid #2a2e38"><span class="tab">Tonight</span><span class="tab on">Tradable now</span><span class="tab">Mismatches</span></div>
+</div>
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;overflow:hidden">
+<div class="trow" style="border-top:0;font-size:12px;font-weight:600;color:#a0a6b2"><span>Item</span><span>Held by</span><span>Awarded to</span><span>Trade time left</span></div>
+<div class="trow"><b style="color:#b76cf0">Riptide Pendant</b><span style="color:#ff7d0a;font-weight:600">Form Issues</span><span style="color:#ff7d0a;font-weight:600">Form Issues</span><span class="pill" style="background:#2a1618;color:#f3a0a0">0:12 left</span></div>
+<div class="trow"><b style="color:#b76cf0">Twin Fang Mantle</b><span style="color:#abd473;font-weight:600">Tempo</span><span style="color:#abd473;font-weight:600">Tempo</span><span class="pill" style="background:#1d1a12;color:#d8b25a">0:48 left</span></div>
+<div class="trow"><b style="color:#b76cf0">Chillhowl's Dominion</b><span style="color:#fff;font-weight:600">Seebo</span><span style="color:#c79c6e;font-weight:600">Zoid <span class="mut" style="font-size:12px;font-weight:500">traded</span></span><span class="pill" style="background:#1d1a12;color:#d8b25a">1:12 left</span></div>
+<div class="trow"><b>Amethrax's Coil</b><span style="color:#ff7d0a;font-weight:600">Master looter</span><span class="mut">Not awarded</span><span class="pill" style="background:#1f2a22;color:#7ddc9a">1:55 left</span></div>
+</div>
+<div class="mut" style="font-size:13px;line-height:1.5">Only items that can still be traded to raid members. When the timer hits zero the item drops off this list and stays in the history.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":680}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

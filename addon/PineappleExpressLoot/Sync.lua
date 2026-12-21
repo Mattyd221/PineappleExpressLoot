@@ -1,0 +1,257 @@
+-- Sync.lua: export the addon's data as a string (for the website) and import one
+-- (from the website or another officer). Nothing is merged automatically: every
+-- difference becomes a conflict row and an officer picks mine or theirs.
+-- String format: "PXL1:" + EncodeForPrint(CompressDeflate(JSON)).
+local _, PEL = ...
+PEL = PEL or (_G.PEL_TEST or {})
+local R, U = PEL.Rules, PEL.Util
+
+local S = {}
+PEL.Sync = S
+
+local PREFIX = "PXL1:"
+local WIN_FIELDS = { "msArmor", "msWeapon", "reserve", "os", "tm" }
+local ITEM_MAPS = { "weeks", "spent", "active", "counted" }  -- name -> itemId -> value
+
+----------------------------------------------------------------------
+-- Export
+----------------------------------------------------------------------
+-- Names of the items in the data, so the website can show them. Only names the
+-- game has already told us are included.
+local function itemNames()
+  local out, st = {}, PEL.state
+  local ids = {}
+  for _, m in ipairs({ st.active, st.weeks, st.spent }) do
+    for _, per in pairs(m or {}) do for id in pairs(per) do ids[tonumber(id) or id] = true end end
+  end
+  for _, e in ipairs(st.log or {}) do if e.item then ids[e.item] = true end end
+  for id in pairs(st.prio or {}) do ids[tonumber(id) or id] = true end
+  if PEL.Roll and PEL.Roll.info then
+    for id in pairs(ids) do
+      local ok, info = pcall(PEL.Roll.info, id, true)
+      if ok and info and info.name then out[tostring(id)] = info.name end
+    end
+  end
+  return out
+end
+
+function S.snapshot()
+  local st = PEL.state
+  if PEL.Bis and PEL.Bis.cfg then PEL.Bis.cfg() end   -- fill defaults first so copies compare equal
+  return {
+    items = itemNames(),
+    format = 1,
+    exportedAt = time(),
+    exportedBy = PEL:Me(),
+    cfg = st.cfg,
+    currentWeek = st.currentWeek,
+    players = st.players,
+    wins = st.wins,
+    weeks = st.weeks,
+    spent = st.spent,
+    active = st.active,
+    counted = st.counted,
+    applied = st.applied or {},
+    nextId = st.nextId or 0,
+    log = U.array(st.log),
+    archive = U.array(st.archive),
+    trades = U.array(st.trades or {}),
+    prio = st.prio or {},
+    bis = U.array(st.bis or {}),
+    bisCfg = st.bisCfg or { maxRank = 3, bySpec = false },
+  }
+end
+
+function S.export()
+  local json = U.jsonEncode(S.snapshot())
+  local lib = LibStub("LibDeflate")
+  return PREFIX .. lib:EncodeForPrint(lib:CompressDeflate(json))
+end
+
+----------------------------------------------------------------------
+-- Import: parse, diff, apply
+----------------------------------------------------------------------
+local function numericKeys(t)
+  local out = {}
+  for name, items in pairs(t or {}) do
+    out[name] = {}
+    if type(items) == "table" then
+      for k, v in pairs(items) do out[name][tonumber(k) or k] = v end
+    end
+  end
+  return out
+end
+
+function S.parse(text)
+  text = (text or ""):gsub("%s+", "")
+  if text:sub(1, #PREFIX) ~= PREFIX then return nil, "not a Pineapple export (should start with " .. PREFIX .. ")" end
+  local lib = LibStub("LibDeflate")
+  local packed = lib:DecodeForPrint(text:sub(#PREFIX + 1))
+  if not packed then return nil, "could not decode the string (was it cut off?)" end
+  local json = lib:DecompressDeflate(packed)
+  if not json then return nil, "could not decompress the string" end
+  local doc, err = U.jsonDecode(json)
+  if not doc then return nil, err end
+  return S.normalizeDoc(doc)
+end
+
+-- Shared by the import box and live updates: fixes key types after JSON.
+function S.normalizeDoc(doc)
+  if type(doc) ~= "table" or type(doc.players) ~= "table" then return nil, "no players in this export" end
+  for _, m in ipairs(ITEM_MAPS) do doc[m] = numericKeys(doc[m]) end
+  doc.wins = doc.wins or {}
+  local pr = {}
+  for k, v in pairs(doc.prio or {}) do pr[tonumber(k) or k] = v end
+  doc.prio = pr
+  for _, k in ipairs({ "log", "archive", "trades", "bis" }) do if type(doc[k]) ~= "table" then doc[k] = {} end end
+  return doc
+end
+
+local function val(v) if v == nil or v == U.null then return nil end return v end
+
+local function label(player, path) return player .. " · " .. path end
+
+-- Compare the document with local data. Returns { new = {names}, conflicts = {...}, logAdds = n }.
+function S.diff(doc)
+  local st = PEL.state
+  local d = { new = {}, conflicts = {}, logAdds = 0, exportedAt = doc.exportedAt, exportedBy = doc.exportedBy }
+  local function conflict(player, kind, field, mine, theirs, text)
+    if mine ~= theirs then
+      d.conflicts[#d.conflicts + 1] = { player = player, kind = kind, field = field, mine = mine, theirs = theirs,
+                                        text = label(player, text), choice = nil }
+    end
+  end
+  for _, name in ipairs(U.sortedKeys(doc.players)) do
+    local theirs = doc.players[name]
+    local mine = st.players[name]
+    if not mine then
+      d.new[#d.new + 1] = name
+    else
+      conflict(name, "player", "class", mine.class, val(theirs.class), "class")
+      local tw, mw = doc.wins[name] or {}, st.wins[name] or {}
+      for _, f in ipairs(WIN_FIELDS) do
+        conflict(name, "wins", f, mw[f] or 0, tw[f] or 0, "wins " .. f)
+      end
+      for _, m in ipairs({ "weeks", "spent" }) do
+        local mm, tm = (st[m][name] or {}), (doc[m][name] or {})
+        local seen = {}
+        for id in pairs(mm) do seen[id] = true end
+        for id in pairs(tm) do seen[id] = true end
+        local ids = {}
+        for id in pairs(seen) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+          conflict(name, m, id, mm[id] or 0, tm[id] or 0, m .. " item " .. id)
+        end
+      end
+    end
+  end
+  -- Prio per item
+  do
+    local mineP, theirP = st.prio or {}, doc.prio or {}
+    local ids, seen = {}, {}
+    for id in pairs(mineP) do seen[id] = true end
+    for id in pairs(theirP) do seen[id] = true end
+    for id in pairs(seen) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+      local m = mineP[id] and PEL.Prio.format(mineP[id]) or "—"
+      local t = theirP[id] and PEL.Prio.format(theirP[id]) or "—"
+      if m ~= t then
+        d.conflicts[#d.conflicts + 1] = { player = "item " .. id, kind = "prio", field = id, mine = m, theirs = t,
+                                          entry = theirP[id], text = "prio · item " .. id }
+      end
+    end
+  end
+  -- BiS lists and their settings: compared as a whole
+  do
+    local function sig(list)
+      local sum = 0
+      for _, e in ipairs(list or {}) do sum = (sum + (e.id or 0) * (e.r or 1) + #(e.c or "") * 7 + #(e.s or "") * 13) % 1000000007 end
+      return #(list or {}) .. " rows #" .. sum
+    end
+    local m, t = sig(st.bis), sig(doc.bis)
+    if m ~= t then
+      d.conflicts[#d.conflicts + 1] = { player = "BiS lists", kind = "bis", field = "bis", mine = m, theirs = t,
+                                        entry = doc.bis or {}, text = "BiS lists (all rows)" }
+    end
+    local mc, tc = PEL.Bis.cfg(), doc.bisCfg or {}
+    local function cs(c) return "rank<=" .. tostring(c.maxRank) .. (c.bySpec and " by spec" or " by class") .. (c.gear == false and ", gear off" or ", gear on") end
+    if cs(mc) ~= cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }) then
+      d.conflicts[#d.conflicts + 1] = { player = "BiS settings", kind = "bisCfg", field = "bisCfg", mine = cs(mc),
+                                        theirs = cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }), entry = tc, text = "BiS settings" }
+    end
+  end
+  -- Log entries missing here (matched on time, player, item and type).
+  local have = {}
+  local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
+  for _, e in ipairs(st.log) do have[sig(e)] = true end
+  for _, e in ipairs(doc.log or {}) do
+    if not have[sig(e)] then d.logAdds = d.logAdds + 1 end
+  end
+  return d
+end
+
+function S.resolveAll(d, choice)
+  for _, c in ipairs(d.conflicts) do c.choice = choice end
+end
+
+function S.unresolved(d)
+  local n = 0
+  for _, c in ipairs(d.conflicts) do if not c.choice then n = n + 1 end end
+  return n
+end
+
+-- Apply an import. Requires every conflict to have a choice. New players and
+-- unseen log entries are added; conflicts follow the officer's choices.
+function S.apply(doc, d)
+  if not PEL:CanEditRules() then PEL:Print("Only the master looter can import data.") return false, "not master looter" end
+  if S.unresolved(d) > 0 then return false, "unresolved" end
+  local st = PEL.state
+  for _, name in ipairs(d.new) do
+    local p = doc.players[name]
+    R.addPlayer(st, name, { class = val(p.class), spec = val(p.spec) })
+    for k, v in pairs(doc.wins[name] or {}) do st.wins[name][k] = v end
+    for _, m in ipairs(ITEM_MAPS) do
+      st[m][name] = st[m][name] or {}
+      for id, v in pairs(doc[m][name] or {}) do st[m][name][id] = v end
+    end
+  end
+  local taken = 0
+  for _, c in ipairs(d.conflicts) do
+    if c.choice == "theirs" then
+      taken = taken + 1
+      if c.kind == "bis" then
+        st.bis = c.entry
+      elseif c.kind == "bisCfg" then
+        st.bisCfg = { maxRank = c.entry.maxRank or 3, bySpec = c.entry.bySpec and true or false, gear = c.entry.gear ~= false }
+      elseif c.kind == "prio" then
+        st.prio = st.prio or {}
+        st.prio[c.field] = c.entry
+      elseif c.kind == "player" then
+        st.players[c.player][c.field] = c.theirs
+      elseif c.kind == "wins" then
+        st.wins[c.player][c.field] = c.theirs
+      else
+        st[c.kind][c.player] = st[c.kind][c.player] or {}
+        st[c.kind][c.player][c.field] = (c.theirs ~= 0) and c.theirs or nil
+      end
+    end
+  end
+  local have = {}
+  local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
+  for _, e in ipairs(st.log) do have[sig(e)] = true end
+  for _, e in ipairs(doc.log or {}) do
+    if not have[sig(e)] then
+      st.nextId = (st.nextId or 0) + 1
+      e.id = e.type == "win" and st.nextId or e.id
+      e.imported = true
+      st.log[#st.log + 1] = e
+    end
+  end
+  st.applied = st.applied or {}
+  for k, v in pairs(doc.applied or {}) do st.applied[k] = v end
+  PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds })
+  PEL:Fire("DATA")
+  return true
+end

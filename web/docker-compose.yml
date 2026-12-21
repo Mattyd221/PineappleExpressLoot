@@ -1,0 +1,14 @@
+services:
+  pineapple-loot:
+    build: .
+    image: pineapple-express-loot-web
+    container_name: pineapple-loot
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "3000:3000"          # put your reverse proxy (HTTPS) in front of this
+    volumes:
+      - pineapple-data:/data
+
+volumes:
+  pineapple-data:

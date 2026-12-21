@@ -1,0 +1,301 @@
+-- Core.lua: saved data, permissions, audit log, slash command.
+local ADDON, PEL = ...
+PEL = PEL or (_G.PEL_TEST or {})
+_G.PineappleLoot = PEL
+
+PEL.name = "Pineapple Express Loot"
+PEL.version = "0.1.0"
+
+local R, U = PEL.Rules, PEL.Util
+
+----------------------------------------------------------------------
+-- Tiny event bus so the window can refresh when data changes.
+----------------------------------------------------------------------
+local listeners = {}
+function PEL:On(event, fn)
+  listeners[event] = listeners[event] or {}
+  table.insert(listeners[event], fn)
+end
+function PEL:Fire(event, ...)
+  for _, fn in ipairs(listeners[event] or {}) do
+    local ok, err = pcall(fn, ...)
+    if not ok then PEL:Print("error in " .. event .. " handler: " .. tostring(err)) end
+  end
+end
+
+function PEL:Print(...)
+  local parts = {}
+  for i = 1, select("#", ...) do parts[#parts + 1] = tostring((select(i, ...))) end
+  print("|cffd8b25aPineapple Loot|r: " .. table.concat(parts, " "))
+end
+
+----------------------------------------------------------------------
+-- Saved data. PineappleLootDB is the source of truth.
+----------------------------------------------------------------------
+local function newDB()
+  return {
+    schema = 1,
+    state = R.newState(),
+    settings = {
+      officerRankIndex = 1,        -- guild rank index at or below this counts as officer (0 = guild master)
+      officers = {},               -- extra officers by name key
+      prefs = { highlightMine = true, showWeeks = true },
+    },
+    audit = {},
+  }
+end
+
+function PEL:Init()
+  PineappleLootDB = PineappleLootDB or newDB()
+  local db = PineappleLootDB
+  db.schema = db.schema or 1
+  db.state = db.state or R.newState()
+  db.settings = db.settings or newDB().settings
+  db.settings.officers = db.settings.officers or {}
+  db.settings.prefs = db.settings.prefs or {}
+  db.audit = db.audit or {}
+  db.ui = db.ui or {}
+  for k, v in pairs(R.defaults) do
+    if db.state.cfg[k] == nil then db.state.cfg[k] = v end
+  end
+  self.db = db
+  self.state = db.state
+  self:BuildNameIndex()
+  self:On("DATA", function() self:BuildNameIndex() end)
+end
+
+----------------------------------------------------------------------
+-- Names
+----------------------------------------------------------------------
+function PEL:BuildNameIndex()
+  self.nameIndex = {}
+  for name in pairs(self.state.players) do
+    self.nameIndex[U.key(name)] = name
+  end
+end
+
+-- Map any spelling of a character name onto the name used in saved data.
+function PEL:Canonical(name)
+  if not name then return nil end
+  return self.nameIndex[U.key(name)] or name
+end
+
+function PEL:Me()
+  local n = UnitName and UnitName("player") or "Unknown"
+  return self:Canonical(n)
+end
+
+function PEL:Audit(action, detail)
+  local log = self.db.audit
+  log[#log + 1] = { t = time(), by = self:Me(), action = action, detail = detail }
+  if #log > 2000 then table.remove(log, 1) end
+end
+
+----------------------------------------------------------------------
+-- Roles. Officer = guild rank at or above the setting, or named by an officer.
+-- Master looter = you are the master looter of the group.
+-- /pl role officer|raider|auto overrides both for testing the raider view.
+----------------------------------------------------------------------
+function PEL:IsOfficer()
+  local o = self.db and self.db.roleOverride
+  if o == "officer" then return true end
+  if o == "raider" then return false end
+  if self.db.settings.officers[U.key(UnitName("player"))] then return true end
+  if IsInGuild and IsInGuild() and GetGuildInfo then
+    local _, _, rankIndex = GetGuildInfo("player")
+    if rankIndex and rankIndex <= (self.db.settings.officerRankIndex or 1) then return true end
+  end
+  return false
+end
+
+local MASTER = 2   -- Enum.LootMethod.MasterLooter
+function PEL:IsMasterLooter()
+  local o = self.db and self.db.roleOverride
+  if o == "officer" then return true end
+  if o == "raider" then return false end
+  local fn = (C_PartyInfo and C_PartyInfo.GetLootMethod) or GetLootMethod
+  if not fn then return false end
+  return PEL:RealMasterLooter()
+end
+
+-- True when you are the group's master looter, ignoring the test override.
+-- In a raid, raidIndex is the looter's raid slot (1-40), never 0, so check
+-- the slot, the roster's isML flag, and the party index (0 means you).
+function PEL:RealMasterLooter()
+  local fn = (C_PartyInfo and C_PartyInfo.GetLootMethod) or GetLootMethod
+  if not fn or not (IsInGroup and IsInGroup()) then return false end
+  local method, partyIndex, raidIndex = fn()
+  if method ~= "master" and method ~= MASTER then return false end
+  if partyIndex == 0 then return true end
+  if IsInRaid and IsInRaid() then
+    if raidIndex and raidIndex > 0 and UnitIsUnit and UnitIsUnit("raid" .. raidIndex, "player") then return true end
+    if GetRaidRosterInfo and GetNumGroupMembers then
+      local me = UnitName and UnitName("player")
+      for i = 1, GetNumGroupMembers() do
+        local name, _, _, _, _, _, _, _, _, _, isML = GetRaidRosterInfo(i)
+        if isML and name and me and (name == me or U.key(name) == U.key(me)) then return true end
+      end
+    end
+  end
+  return false
+end
+
+function PEL:CanManage()
+  return self:IsOfficer() or self:IsMasterLooter()
+end
+
+-- Guild loot rules (Settings > Roll, Reserves, Distribution, Prio): the master
+-- looter only, officers included only when they are the master looter (Dec 19).
+function PEL:CanEditRules()
+  return self:IsMasterLooter() and true or false
+end
+
+function PEL:RoleText()
+  local o, m = self:IsOfficer(), self:IsMasterLooter()
+  if o and m then return "Officer · Master looter" end
+  if o then return "Officer" end
+  if m then return "Master looter" end
+  return "Raider"
+end
+
+----------------------------------------------------------------------
+-- Events and slash command
+----------------------------------------------------------------------
+local frame = CreateFrame("Frame")
+frame:RegisterEvent("ADDON_LOADED")
+frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+frame:SetScript("OnEvent", function(_, event, arg1)
+  if event == "ADDON_LOADED" and arg1 == ADDON then
+    PEL:Init()
+  elseif event == "PLAYER_LOGIN" then
+    PEL:Print("loaded. Type /pxl to open.")
+  elseif event == "GET_ITEM_INFO_RECEIVED" then
+    PEL:Fire("ITEMINFO")
+  end
+end)
+
+-- Prio on or off (master looter). Off: every reserve counts, no prio stages; the lists stay saved.
+function PEL:SetPrioEnabled(on)
+  if not self:CanEditRules() then self:Print("Only the master looter can turn prio on or off.") return false end
+  on = on and true or false
+  local old = self.state.cfg.prioEnabled and true or false
+  self.state.cfg.prioEnabled = on
+  if old ~= on then self:Audit("prio_enabled", { from = old, to = on }) end
+  self:Print(on and "Prio is on: reserves count only for players in prio, and prio stages are back."
+                 or "Prio is off: every reserve counts and there are no prio stages. Your prio lists are kept.")
+  self:Fire("DATA")
+  return true
+end
+-- "Form Issues Beast Mastery" -> "Form Issues", "Beast Mastery": the longest start that is a known player.
+function PEL:SplitPlayerArg(text)
+  local words = {}
+  for w in (text or ""):gmatch("%S+") do words[#words + 1] = w end
+  for i = #words - 1, 1, -1 do
+    local name = table.concat(words, " ", 1, i)
+    if self.state.players[self:Canonical(name)] then return name, table.concat(words, " ", i + 1) end
+  end
+  if #words >= 2 then return words[1], table.concat(words, " ", 2) end
+end
+
+function PEL:SetSpec(name, spec)
+  if not self:IsOfficer() then self:Print("Only officers can change specs.") return false end
+  local canon = self:Canonical(name)
+  local pl = self.state.players[canon]
+  if not pl then self:Print(name .. " is not on the roster.") return false end
+  local old = pl.spec
+  pl.spec = (spec and spec ~= "" and spec:lower() ~= "none") and spec or nil
+  self:Audit("spec", { player = canon, from = old, to = pl.spec })
+  self:Fire("DATA")
+  return true
+end
+function PEL:SetClass(name, class)
+  if not self:IsOfficer() then self:Print("Only officers can change classes.") return false end
+  local canon = self:Canonical(name)
+  local pl = self.state.players[canon]
+  if not pl then self:Print(name .. " is not on the roster.") return false end
+  local old = pl.class
+  pl.class = (class or ""):upper()
+  self:Audit("class", { player = canon, from = old, to = pl.class })
+  self:Fire("DATA")
+  return true
+end
+
+-- /pxl commands. Almost everything lives in the window; these are the few
+-- jobs it can't do. A removed command says where its job went.
+local SECTION_ALIASES = {
+  roll = "roll", reserves = "reserves", sr = "reserves", loot = "dist", dist = "dist", distribution = "dist",
+  trades = "trades", bags = "bags", autoloot = "auto", auto = "auto", settings = "prefs", prefs = "prefs",
+}
+local MOVED = {
+  award = "Distribution > All awards", void = "Distribution > All awards",
+  plus = "Distribution > Plus ones", reset = "Distribution > Plus ones",
+  live = "Distribution > Sync", sync = "Distribution > Sync", export = "Distribution > Sync",
+  import = "Reserves > Import", roster = "Reserves > Roster",
+  prio = "Settings > Roll > Use prio", bis = "the Prio section (shown while prio is on)",
+  scale = "the grip in the corner of each window",
+  who = "the role badge at the top of the window",
+}
+local REMOVED = {
+  rank = "Loot ranks were removed: everyone rolls the same.", ranks = "Loot ranks were removed: everyone rolls the same.",
+  spec = "Specs only mattered for BiS prio, which is off.", gear = "That debugging command was removed.",
+}
+local HELP = {
+  "/pxl   open or close the window (/pl works too)",
+  "/pxl roll || reserves || loot || trades || bags || autoloot || settings   open that section in its own window",
+  "/pxl class <player> <class>   officers: fix a player's class",
+  "/pxl missing   post in raid who hasn't reserved yet",
+  "/pxl trade [player]   open a trade with your target or a player",
+}
+PEL.SLASH_HELP = HELP
+
+SLASH_PINEAPPLELOOT1 = "/pxl"
+SLASH_PINEAPPLELOOT2 = "/pl"
+SlashCmdList["PINEAPPLELOOT"] = function(msg)
+  local cmd, rest = (msg or ""):match("^(%S*)%s*(.-)$")
+  cmd = cmd:lower()
+  if not PEL.db then PEL:Print("not ready yet") return end
+  if cmd == "" then
+    PEL.UI:Toggle()
+  elseif SECTION_ALIASES[cmd] then
+    PEL.UI:Detach(SECTION_ALIASES[cmd])
+  elseif cmd == "class" then
+    local who, cl = rest:match("^(.-)%s+(%S+)$")
+    if who then PEL:SetClass(who, cl) else PEL:Print("/pxl class <player> <class>   e.g. /pxl class Seebo shaman") end
+  elseif cmd == "missing" then
+    PEL.Announce.postMissing()
+  elseif cmd == "trade" then
+    -- /pxl trade                  trade with your target
+    -- /pxl trade <name> [itemId]  names may contain spaces; an item id is placed in the window
+    local who, id = rest:match("^(.-)%s+(%d+)$")
+    if not who then who, id = rest, "" end
+    who = who:gsub("^%s+", ""):gsub("%s+$", "")
+    if who == "" and UnitExists and UnitExists("target") and UnitIsPlayer("target") then who = UnitName("target") end
+    if who == "" then
+      PEL:Print("/pxl trade [player]   target a player or give a name")
+    else
+      if id ~= "" then PEL.Trade:Queue(PEL:Canonical(who), tonumber(id)) end
+      PEL.Trade:Start(PEL:Canonical(who))
+    end
+  elseif cmd == "test" then
+    -- for testing only, not in the help: /pxl test role officer|raider|auto, /pxl test toast [itemId]
+    local sub, val = rest:match("^(%S*)%s*(.-)$")
+    sub, val = sub:lower(), val:lower()
+    if sub == "role" then
+      PEL.db.roleOverride = (val == "officer" or val == "raider") and val or nil
+      PEL:Print("role is now", PEL:RoleText(), PEL.db.roleOverride and "(test override; /pxl test role auto to clear)" or "")
+      PEL:Fire("ROLE")
+    elseif sub == "toast" then
+      local ok = PEL.Roll.toast(tonumber(val) or 278936, nil, true)
+      PEL:Print("Loot toast " .. (ok and "sent" or "did not show") .. ": " .. tostring(PEL.Roll.toastResult))
+    else
+      PEL:Print("/pxl test role officer||raider||auto   /pxl test toast [itemId]")
+    end
+  elseif MOVED[cmd] then
+    PEL:Print("That's in the window now: " .. MOVED[cmd] .. ".")
+  elseif REMOVED[cmd] then
+    PEL:Print(REMOVED[cmd])
+  else
+    for _, line in ipairs(HELP) do PEL:Print(line) end
+  end
+end

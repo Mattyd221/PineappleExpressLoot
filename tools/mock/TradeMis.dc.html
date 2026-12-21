@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Trade mismatches</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.mut{color:#a0a6b2}
+.tab{padding:8px 16px;border-radius:999px;font-size:14px;font-weight:600;color:#a0a6b2}
+.tab.on{background:#d8b25a;color:#1a1406}
+.card{background:#14161c;border:1px solid #4a3030;border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:12px}
+.chain{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.node{padding:6px 12px;border-radius:8px;background:#1f232c;font-weight:600}
+.arr{color:#6f7684}
+.sub{font-size:13px;color:#a0a6b2;line-height:1.5}
+.b{height:40px;border:1px solid #343a46;border-radius:10px;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;padding:0 16px;cursor:pointer}
+</style>
+</helmet>
+<div style="width:900px;height:680px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="font-size:22px;font-weight:700">Where is the loot?</div>
+<div style="display:flex;gap:6px;background:#14161c;padding:4px;border-radius:999px;border:1px solid #2a2e38"><span class="tab">Tonight</span><span class="tab">Tradable now</span><span class="tab on">Mismatches</span></div>
+</div>
+<div class="card">
+<b style="color:#b76cf0;font-size:16px">Twin Fang Mantle</b>
+<div class="chain"><span class="node" style="color:#abd473">Awarded to Tempo · OS</span><span class="arr">→</span><span class="node" style="background:#221618;color:#f3a0a0">Tempo says traded to Kalaena</span></div>
+<div class="sub">Kalaena's addon didn't confirm it. Accept the trade to move the item and the record, or dismiss it.</div>
+<div style="display:flex;gap:10px"><button type="button" class="b">Accept trade</button><button type="button" class="b" style="background:transparent;color:#a0a6b2">Dismiss</button></div>
+</div>
+<div class="card">
+<b style="color:#b76cf0;font-size:16px">Amethrax's Coil</b>
+<div class="chain"><span class="node">Master looter had it</span><span class="arr">→</span><span class="node" style="background:#221618;color:#f3a0a0">Gone from bags, no award recorded</span></div>
+<div class="sub">Nobody was awarded this item and it left the master looter's bags. Record who got it, or mark it as disenchanted or vendored.</div>
+<div style="display:flex;gap:10px"><button type="button" class="b">Record winner</button><button type="button" class="b">Disenchanted</button><button type="button" class="b" style="background:transparent;color:#a0a6b2">Dismiss</button></div>
+</div>
+<div class="sub">Mismatches appear when only one side reports a trade, or an item disappears without an award. Nothing changes until an officer decides.</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":680}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

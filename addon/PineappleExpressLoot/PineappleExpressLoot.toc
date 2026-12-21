@@ -1,0 +1,28 @@
+## Interface: 16001
+## Title: Pineapple Express Loot
+## Notes: Loot system for Pineapple Express: soft reserves, weighted rolls, awards and history.
+## Author: Pineapple Express
+## Version: 0.1.0
+## SavedVariables: PineappleLootDB
+
+Libs\LibStub\LibStub.lua
+Libs\LibDeflate\LibDeflate.lua
+Rules.lua
+Util.lua
+Core.lua
+Trade.lua
+Awards.lua
+Gear.lua
+Prio.lua
+Bis.lua
+BisSims.lua
+Announce.lua
+Roll.lua
+Bags.lua
+Sync.lua
+Live.lua
+Softres.lua
+Keys.lua
+Profiles.lua
+UI\Window.lua
+UI\Popup.lua

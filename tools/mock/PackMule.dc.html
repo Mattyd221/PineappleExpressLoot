@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PackMule rules</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.mut{color:#a0a6b2}
+.rule{display:grid;grid-template-columns:44px 1.4fr 0.2fr 1fr 60px;gap:12px;align-items:center;padding:14px 16px;border-top:1px solid #20242d;font-size:14px}
+.tog{width:36px;height:20px;border-radius:999px;background:#d8b25a;position:relative}
+.tog i{position:absolute;right:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#1a1406}
+.tog.off{background:#343a46}.tog.off i{right:auto;left:2px;background:#a0a6b2}
+.q{font-weight:700}
+.op{display:inline-block;min-width:24px;text-align:center;padding:2px 8px;border-radius:6px;background:#1f232c;border:1px solid #343a46;font-weight:700;color:#d8b25a}
+.opt{padding:7px 12px;border-radius:8px;background:#1f232c;font-size:13px;font-weight:600;color:#a0a6b2}
+.opt.on{background:#d8b25a;color:#1a1406}
+</style>
+</helmet>
+<div style="width:800px;height:680px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div><div style="font-size:22px;font-weight:700">Auto-loot rules</div><div class="mut" style="font-size:13px">Runs when you are master looter. First matching rule wins.</div></div>
+<button type="button" style="height:44px;border:0;border-radius:10px;background:#d8b25a;color:#1a1406;font-size:14px;font-weight:700;padding:0 18px;cursor:pointer">Add rule</button>
+</div>
+
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;overflow:hidden">
+<div class="rule" style="border-top:0;font-size:12px;font-weight:600;color:#a0a6b2"><span>On</span><span>If the item is</span><span></span><span>Send to</span><span></span></div>
+<div class="rule"><span class="tog"><i></i></span><span>Quality <span class="op">= ▾</span> <span class="op" style="color:#1eff00">Uncommon ▾</span></span><span class="mut">→</span><b style="color:#9482c9">Siid · Enchanter</b><span class="mut">Edit</span></div>
+<div class="rule"><span class="tog"><i></i></span><span>Quality <span style="position:relative;display:inline-block"><span class="op" style="border-color:#d8b25a">≤ ▾</span><span style="position:absolute;left:0;top:32px;z-index:5;width:150px;background:#0f1116;border:1px solid #4b4f5c;border-radius:10px;padding:6px;box-shadow:0 8px 24px rgba(0,0,0,0.5);display:flex;flex-direction:column;gap:2px;font-size:13px;font-weight:600"><span style="padding:6px 10px;border-radius:6px">= is</span><span style="padding:6px 10px;border-radius:6px">≥ at least</span><span style="padding:6px 10px;border-radius:6px;background:#1d1a12;color:#d8b25a">≤ at most ✓</span><span style="padding:6px 10px;border-radius:6px">&gt; above</span><span style="padding:6px 10px;border-radius:6px">&lt; below</span></span></span> <span class="op">Common ▾</span></span><span class="mut">→</span><b>Master looter</b><span class="mut">Edit</span></div>
+<div class="rule"><span class="tog"><i></i></span><span>Tradable <b>mats</b> (cloth, herbs)</span><span class="mut">→</span><b style="color:#69ccf0">Kalaena · Banker</b><span class="mut">Edit</span></div>
+<div class="rule"><span class="tog off"><i></i></span><span>Item ID <b>278933</b></span><span class="mut">→</span><b>Ask me</b><span class="mut">Edit</span></div></div>
+
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px">
+<div class="mut" style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700">If the target can't take the item</div>
+<div style="display:flex;gap:10px;flex-wrap:wrap">
+<span style="padding:8px 14px;border-radius:10px;background:#1d1a12;border:1px solid #d8b25a;color:#d8b25a;font-weight:600;font-size:14px">Keep it for the master looter</span>
+<span style="padding:8px 14px;border-radius:10px;background:#1f232c;color:#a0a6b2;font-weight:600;font-size:14px">Ask me</span>
+<span style="padding:8px 14px;border-radius:10px;background:#1f232c;color:#a0a6b2;font-weight:600;font-size:14px">Leave on the corpse</span>
+</div>
+<div class="mut" style="font-size:13px">Targets must be in the raid and in loot range. A rule that would match rare or epic items asks you to confirm when you save it.</div>
+</div>
+
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:18px;display:flex;justify-content:space-between;align-items:center">
+<div><div class="mut" style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700">Last run</div><div style="font-size:14px;margin-top:4px">14 items sent · 9 to Siid, 3 to the master looter, 2 to Kalaena</div></div>
+<span class="mut" style="font-size:13px">Chillhowl · 9:31 PM</span>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":800,"height":680}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

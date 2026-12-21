@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Loot distribution</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.mut{color:#a0a6b2}
+.tab{padding:8px 16px;border-radius:999px;font-size:14px;font-weight:600;color:#a0a6b2}
+.tab.on{background:#d8b25a;color:#1a1406}
+.hrow{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 0.8fr 0.5fr;gap:8px;align-items:center;padding:11px 16px;border-top:1px solid #20242d;font-size:13px}
+.hh{font-size:12px;font-weight:600;color:#a0a6b2;border-top:0}
+.t{font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;margin-right:6px}
+.ms{background:#1f2a22;color:#7ddc9a}.os{background:#1f2430;color:#8fb4ff}.tm{background:#2a1f2e;color:#e0a0f0}
+.plus{font-weight:700;color:#d8b25a}
+</style>
+</helmet>
+<div style="width:800px;height:680px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="font-size:22px;font-weight:700">Loot distribution</div>
+<div style="display:flex;gap:6px;background:#14161c;padding:4px;border-radius:999px;border:1px solid #2a2e38"><span class="tab on">Last wins</span><span class="tab">All awards</span><span class="tab">Plus ones</span></div>
+</div>
+
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;overflow:hidden">
+<div class="hrow hh"><span>Player</span><span>Last MS</span><span>Last OS</span><span>Last TM</span><span>Plus ones</span><span></span></div>
+<div class="hrow"><b style="color:#ff7d0a">Form Issues</b><span><span class="t ms">MS</span>Dec 10</span><span class="mut">—</span><span class="mut">—</span><span class="plus">+1 / 0</span><span class="mut">Edit</span></div>
+<div class="hrow"><b style="color:#69ccf0">Kalaena</b><span class="mut">—</span><span><span class="t os">OS</span>Dec 10</span><span class="mut">—</span><span class="plus">0 / 0</span><span class="mut">Edit</span></div>
+<div class="hrow"><b style="color:#c79c6e">Zoid</b><span><span class="t ms">MS</span>Dec 12</span><span class="mut">—</span><span><span class="t tm">TM</span>Dec 12</span><span class="plus">0 / +1</span><span class="mut">Edit</span></div>
+<div class="hrow"><b style="color:#abd473">Tempo</b><span class="mut">—</span><span class="mut">—</span><span class="mut">—</span><span class="plus">0 / 0</span><span class="mut">Edit</span></div>
+<div class="hrow"><b style="color:#fff">Seebo</b><span><span class="t ms">MS</span>Dec 12</span><span><span class="t os">OS</span>Dec 12</span><span class="mut">—</span><span class="plus">+1 / 0</span><span class="mut">Edit</span></div>
+</div>
+
+<div style="background:#14161c;border:1px solid #d8b25a;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;justify-content:space-between;align-items:center"><div class="mut" style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700">Editing award</div><span class="mut" style="font-size:12px">Changes are logged and sync on export</span></div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;font-size:13px">
+<div style="display:flex;flex-direction:column;gap:6px"><span class="mut">Player</span><div style="height:40px;border:1px solid #343a46;border-radius:8px;background:#0f1116;display:flex;align-items:center;padding:0 12px;font-weight:600">Zoid</div></div>
+<div style="display:flex;flex-direction:column;gap:6px"><span class="mut">Item</span><div style="height:40px;border:1px solid #343a46;border-radius:8px;background:#0f1116;display:flex;align-items:center;padding:0 12px;font-weight:600">Chillhowl's Dominion</div></div>
+<div style="display:flex;flex-direction:column;gap:6px"><span class="mut">Type</span><div style="height:40px;border:1px solid #343a46;border-radius:8px;background:#0f1116;display:flex;align-items:center;padding:0 12px;font-weight:600">MS</div></div>
+<div style="display:flex;flex-direction:column;gap:6px"><span class="mut">Date</span><div style="height:40px;border:1px solid #343a46;border-radius:8px;background:#0f1116;display:flex;align-items:center;padding:0 12px;font-weight:600">Dec 12</div></div>
+</div>
+<div style="display:flex;gap:10px"><button type="button" style="height:44px;border:0;border-radius:10px;background:#d8b25a;color:#1a1406;font-size:14px;font-weight:700;padding:0 20px;cursor:pointer">Save</button><button type="button" style="height:44px;border:1px solid #343a46;border-radius:10px;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;padding:0 20px;cursor:pointer">Cancel</button><button type="button" style="height:44px;border:1px solid #4a3030;border-radius:10px;background:transparent;color:#f3a0a0;font-size:14px;font-weight:600;padding:0 20px;cursor:pointer;margin-left:auto">Remove award</button></div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":800,"height":680}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

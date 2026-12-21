@@ -1,0 +1,45 @@
+Pineapple Express Loot - commands (Dec 19, 2026)
+================================================
+
+Everyday
+  /pxl  (or /pl)          Open or close the window.
+  /pxl roll               Roll window (pop-out).
+  /pxl reserves           Reserves (alias: sr).
+  /pxl loot               Distribution (aliases: dist, distribution).
+  /pxl trades             Trades.
+  /pxl bags               Bags pop-out: loot in your bags not rolled yet, trade time left,
+                          and "Announce to raid".
+  /pxl autoloot           Auto-loot rules (alias: auto).
+  /pxl settings           Settings (alias: prefs).
+
+Master looter / officers
+  /pxl class <player> <class>   Fix a player's class.
+  /pxl missing                  Post in raid who hasn't reserved yet.
+  /pxl trade [player] [itemId]  Open a trade with your target or a player.
+
+Testing
+  /pxl test role officer|raider|auto   Pretend to be another role.
+  /pxl test toast [itemId]             Show the "You won" toast.
+
+Whispers to the master looter
+  !sr                       Your reserves and weeks.
+  !plusone  (!po, !+1) [name]   Plus ones.
+
+Moved into the window (typing the old command tells you where)
+  award, void      -> Distribution > All awards
+  plus, reset      -> Distribution > Plus ones
+  live, sync, export -> Distribution > Sync
+  import, roster   -> Reserves > Import / Roster
+  prio             -> Settings > Roll > Use prio
+  bis              -> Prio section (shown while prio is on)
+  scale            -> the grip in the corner of each window
+  who              -> the role badge at the top of the window
+
+Removed
+  rank, ranks      Loot ranks are gone: everyone rolls the same.
+  spec, gear       No longer needed.
+
+Who can change guild rules
+  Only the master looter (the real one, in a group) can change the rules
+  under Settings > Roll, Reserves, Distribution and Prio. Officers see them
+  read only.

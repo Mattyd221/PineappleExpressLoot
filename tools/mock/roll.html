@@ -1,0 +1,90 @@
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:J;src:url(Jakarta-Medium.ttf);font-weight:500}
+@font-face{font-family:J;src:url(Jakarta-Bold.ttf);font-weight:700}
+:root{--bg:#0d0e0d;--btn:#191a19;--edge:#2e302e;--outer:#e0b43a;--card:#181918;--line:#202120;--text:#e4eee7;--muted:#8da096;--gold:#e0b43a;--green:#5fc46f;--red:#f3a0a0;--goldbg:#1c1a0c;--epic:#b76cf0;--rare:#0070dd;--unc:#1eff00}
+*{box-sizing:border-box}body{margin:0;background:#2a2a2a;font-family:J,sans-serif;font-weight:500;color:var(--text);padding:30px}
+.frame{width:870px;background:var(--bg);border:1px solid var(--outer);position:relative;margin-bottom:40px}
+.hd{display:flex;align-items:center;gap:8px;padding:11px 16px 0;font-size:12px;color:var(--muted)}
+.hd .leaf{color:var(--green)}.hd .prio b{color:var(--gold);font-weight:700}.hd .t{margin-left:auto;color:var(--gold);font-size:13px}
+.strip{display:flex;gap:14px;padding:12px 16px 14px}
+.item{width:290px;display:flex;gap:12px}.icon{width:56px;height:56px;border:2px solid var(--epic);background:#191a19;flex:none;display:flex;align-items:center;justify-content:center}
+.icon i{width:44px;height:44px;background:linear-gradient(135deg,#5a3d7a,#2a1d3a);display:block}
+.iname{color:var(--epic);font-size:15px;font-weight:700}.isub{color:var(--muted);font-size:12px;margin-top:3px}.iinfo{color:var(--muted);font-size:11px;margin-top:5px}
+.card{width:148px;height:56px;border:1px solid var(--gold);background:var(--goldbg);padding:8px 12px}.card .k{font-size:10px;color:var(--gold);letter-spacing:.04em}.card .v{font-size:20px;color:var(--gold);font-weight:700;margin-top:2px}
+.btn{width:88px;height:56px;border:1px solid var(--edge);background:var(--btn);display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700;font-size:13px}.btn small{font-weight:500;color:var(--muted);font-size:12px;margin-top:3px}
+.btn.ms{background:var(--gold);border-color:var(--gold);color:#19130a}.btn.ms small{color:#3a2e0c}.btn.chosen{border-color:var(--gold);color:var(--gold)}.btn.off{color:#5d6a63}
+.bar{height:4px;background:#17261d;margin:0 1px 1px}.bar i{display:block;height:4px;width:58%;background:var(--gold)}
+.sec{border-top:1px solid var(--line);padding:10px 16px 12px}
+.sech{display:flex;align-items:center;font-size:11px;color:var(--muted);letter-spacing:.06em;text-transform:uppercase;margin-bottom:6px}.sech .r{margin-left:auto;text-transform:none;letter-spacing:0;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{font-size:11px;color:var(--muted);font-weight:500;text-align:left;padding:5px 8px;border-bottom:1px solid var(--line)}
+td{padding:7px 8px;border-bottom:1px solid #161716;vertical-align:middle;white-space:nowrap}
+tr.lead td{background:#1c1a0c}tr.lead td:first-child{box-shadow:inset 3px 0 0 var(--gold)}
+tr.me td{background:#121a14}
+.num{text-align:right;font-variant-numeric:tabular-nums}.roll{font-size:15px;font-weight:700}.rng{color:var(--muted);font-size:11px;margin-left:4px;font-weight:500}
+.chip{display:inline-block;padding:2px 7px;font-size:11px;border:1px solid var(--edge);border-radius:2px}
+.c-ms{color:var(--green);border-color:#2a4a31;background:#102016}.c-res{color:var(--gold);border-color:#4a3c16;background:#1c1a0c}.c-os{color:#9cc3e6;border-color:#24384a}.c-tm{color:#c79be6;border-color:#3a2a4a}.c-po{color:var(--red);border-color:#4a2626}.c-tr{color:var(--muted)}
+.wear{display:flex;align-items:center;gap:6px}.wi{width:18px;height:18px;border:1px solid;display:inline-block;background:#222}
+.stage td{font-size:11px;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;padding:9px 8px 4px;border-bottom:none}
+.foot{font-size:12px;color:var(--muted);padding-top:8px}.foot b{color:var(--text);font-weight:500}
+.dru{color:#ff7c0a}.mag{color:#3fc7eb}.war{color:#c69b6d}.sha{color:#0070dd}.pal{color:#f48cba}.pri{color:#fff}.hun{color:#aad372}.roguec{color:#fff468}
+/* variant B */
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pc{background:var(--card);border:1px solid #232423;padding:8px 10px;position:relative}.pc.lead{border-color:var(--gold);background:#1c1a0c}
+.pc .top{display:flex;align-items:center;gap:6px}.pc .nm{font-weight:700;font-size:13px}.pc .rv{margin-left:auto;font-size:18px;font-weight:700}
+.pc .w{font-size:11px;color:var(--muted);margin-top:6px;display:flex;align-items:center;gap:5px;overflow:hidden;text-overflow:ellipsis}
+.pc .pos{position:absolute;left:-1px;top:-1px;font-size:10px;background:var(--gold);color:#19130a;padding:0 5px;font-weight:700}
+.lbl{font-size:12px;color:#7d8a83;margin:2px 0 10px}
+</style></head><body>
+
+<div class="lbl">A · Strip with a live roll table underneath, grouped by roll order</div>
+<div class="frame" id="A">
+ <div class="hd"><span class="leaf">✦</span>Loot roll<span class="prio" style="margin-left:14px"><b>Prio</b>&nbsp; Druid MS, Mage MS, then all OS</span><span class="t">0:17 left</span></div>
+ <div class="strip">
+  <div class="item"><div class="icon"><i></i></div><div><div class="iname">Riptide Pendant</div><div class="isub">Neck · Item level 66</div><div class="iinfo">Wearing: Amulet of Quiet Tides · Last won: nobody</div></div></div>
+  <div class="card"><div class="k">RESERVED · 3 WEEKS</div><div class="v">50–150</div></div>
+  <div class="btn ms">MS<small>50–150</small></div><div class="btn off">OS<small>1–100</small></div><div class="btn off">Transmog<small>1–100</small></div><div class="btn off">Pass<small>Chose MS</small></div>
+ </div>
+ <div class="sec">
+  <div class="sech">Rolls <span class="r">7 rolled · 2 passed · 3 haven't answered</span></div>
+  <table>
+   <tr><th style="width:26px">#</th><th>Player</th><th>Choice</th><th class="num">Roll</th><th>Wearing in this slot</th></tr>
+   <tr class="stage"><td colspan="5">Reserved, in prio</td></tr>
+   <tr class="lead me"><td>1</td><td class="dru">Form Issues <span class="chip c-tr" style="margin-left:4px">you</span></td><td><span class="chip c-res">Reserve · 3 wks</span></td><td class="num"><span class="roll" style="color:var(--gold)">131</span><span class="rng">50–150</span></td><td><span class="wear"><i class="wi" style="border-color:var(--rare)"></i><span style="color:#5aa7ff">Amulet of Quiet Tides</span></span></td></tr>
+   <tr><td>2</td><td class="mag">Kalaena</td><td><span class="chip c-res">Reserve · 2 wks</span></td><td class="num"><span class="roll">98</span><span class="rng">20–120</span></td><td><span class="wear"><i class="wi" style="border-color:var(--epic)"></i><span style="color:var(--epic)">Choker of Embers</span></span></td></tr>
+   <tr class="stage"><td colspan="5">Main spec</td></tr>
+   <tr><td>3</td><td class="war">Seebo</td><td><span class="chip c-ms">MS</span></td><td class="num"><span class="roll">77</span><span class="rng">1–100</span></td><td><span class="wear"><i class="wi" style="border-color:var(--unc)"></i><span style="color:#5cd65c">Pendant of the Fallen</span></span></td></tr>
+   <tr><td>4</td><td class="hun">Tempo</td><td><span class="chip c-ms">MS</span></td><td class="num" style="color:var(--muted)">rolling…</td><td><span style="color:var(--muted)">Nothing in this slot</span></td></tr>
+   <tr><td>5</td><td class="sha">Gorn</td><td><span class="chip c-ms">MS</span> <span class="chip c-po">+1 armor</span></td><td class="num"><span class="roll">92</span><span class="rng">1–100</span></td><td><span class="wear"><i class="wi" style="border-color:var(--rare)"></i><span style="color:#5aa7ff">Beads of Ogre Might</span></span></td></tr>
+   <tr class="stage"><td colspan="5">Off spec and transmog</td></tr>
+   <tr><td>6</td><td class="pal">Rhea</td><td><span class="chip c-os">OS</span></td><td class="num"><span class="roll">64</span><span class="rng">1–100</span></td><td><span class="wear"><i class="wi" style="border-color:var(--rare)"></i><span style="color:#5aa7ff">Talisman of Light</span></span></td></tr>
+   <tr><td>7</td><td class="pri">Siid <span class="chip c-tr" style="margin-left:4px">Trial</span></td><td><span class="chip c-tm">TM</span></td><td class="num"><span class="roll">41</span><span class="rng">1–100</span></td><td><span style="color:var(--muted)">No addon, gear unknown</span></td></tr>
+  </table>
+  <div class="foot">Passed: <b>Moonie, Zoid</b> &nbsp;·&nbsp; Not answered: <b>Rhea Alt, Pip Pineapple, Mochi Pup</b></div>
+ </div>
+ <div class="bar"><i></i></div>
+</div>
+
+<div class="lbl">B · Strip with compact roll cards underneath, three across (shorter, fits 9 before scrolling)</div>
+<div class="frame" id="B">
+ <div class="hd"><span class="leaf">✦</span>Loot roll<span class="prio" style="margin-left:14px"><b>Prio</b>&nbsp; Druid MS, Mage MS, then all OS</span><span class="t">0:17 left</span></div>
+ <div class="strip">
+  <div class="item"><div class="icon"><i></i></div><div><div class="iname">Riptide Pendant</div><div class="isub">Neck · Item level 66</div><div class="iinfo">Wearing: Amulet of Quiet Tides · Last won: nobody</div></div></div>
+  <div class="card"><div class="k">RESERVED · 3 WEEKS</div><div class="v">50–150</div></div>
+  <div class="btn ms">MS<small>50–150</small></div><div class="btn off">OS<small>1–100</small></div><div class="btn off">Transmog<small>1–100</small></div><div class="btn off">Pass<small>Chose MS</small></div>
+ </div>
+ <div class="sec">
+  <div class="sech">Rolls, best first <span class="r">7 rolled · 2 passed · 3 haven't answered</span></div>
+  <div class="grid">
+   <div class="pc lead"><span class="pos">1</span><div class="top" style="margin-left:14px"><span class="nm dru">Form Issues</span><span class="chip c-res">Res 3w</span><span class="rv" style="color:var(--gold)">131</span></div><div class="w"><i class="wi" style="border-color:var(--rare)"></i>Amulet of Quiet Tides</div></div>
+   <div class="pc"><div class="top"><span class="nm mag">Kalaena</span><span class="chip c-res">Res 2w</span><span class="rv">98</span></div><div class="w"><i class="wi" style="border-color:var(--epic)"></i>Choker of Embers</div></div>
+   <div class="pc"><div class="top"><span class="nm war">Seebo</span><span class="chip c-ms">MS</span><span class="rv">77</span></div><div class="w"><i class="wi" style="border-color:var(--unc)"></i>Pendant of the Fallen</div></div>
+   <div class="pc"><div class="top"><span class="nm hun">Tempo</span><span class="chip c-ms">MS</span><span class="rv" style="font-size:12px;color:var(--muted)">rolling…</span></div><div class="w">Nothing in this slot</div></div>
+   <div class="pc"><div class="top"><span class="nm sha">Gorn</span><span class="chip c-ms">MS</span><span class="chip c-po">+1</span><span class="rv">92</span></div><div class="w"><i class="wi" style="border-color:var(--rare)"></i>Beads of Ogre Might</div></div>
+   <div class="pc"><div class="top"><span class="nm pal">Rhea</span><span class="chip c-os">OS</span><span class="rv">64</span></div><div class="w"><i class="wi" style="border-color:var(--rare)"></i>Talisman of Light</div></div>
+   <div class="pc"><div class="top"><span class="nm pri">Siid</span><span class="chip c-tm">TM</span><span class="chip c-tr">Trial</span><span class="rv">41</span></div><div class="w">Gear unknown (no addon)</div></div>
+  </div>
+  <div class="foot">Passed: <b>Moonie, Zoid</b> &nbsp;·&nbsp; Not answered: <b>Rhea Alt, Pip Pineapple, Mochi Pup</b></div>
+ </div>
+ <div class="bar"><i></i></div>
+</div>
+</body></html>

@@ -1,0 +1,17 @@
+# private working notes
+CLAUDE.md
+
+# website runtime data and secrets
+web/node_modules/
+web/data/
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.*
+!.env.example
+
+# OS / editor noise
+Thumbs.db
+.DS_Store
+*.log

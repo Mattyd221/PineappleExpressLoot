@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Raider roll popup</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="width:1260px;height:860px;box-sizing:border-box;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;gap:40px;align-items:flex-start">
+
+<div style="width:380px;display:flex;flex-direction:column;gap:12px">
+<div style="font-size:13px;color:#a0a6b2;font-weight:500">Raider with a reserve (Form Issues, Druid)</div>
+<div style="box-sizing:border-box;background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:16px">
+
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<span style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#a0a6b2;font-weight:600">Loot roll</span>
+<span style="font-size:13px;font-weight:600;color:#d8b25a">0:28 left</span>
+</div>
+<div style="height:6px;border-radius:3px;background:#252932"><div style="width:70%;height:6px;border-radius:3px;background:#d8b25a"></div></div>
+</div>
+
+<div style="display:flex;gap:14px;align-items:center">
+<div style="width:56px;height:56px;box-sizing:border-box;border:2px solid #b76cf0;border-radius:10px;background:#1c1626;display:flex;align-items:center;justify-content:center">
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M7 4 Q15 22 23 4" fill="none" stroke="#b76cf0" stroke-width="2" stroke-linecap="round"/><circle cx="15" cy="22" r="4.5" fill="#b76cf0"/></svg>
+</div>
+<div style="display:flex;flex-direction:column;gap:2px">
+<div style="font-size:20px;font-weight:700;color:#b76cf0">Riptide Pendant</div>
+<div style="font-size:13px;color:#a0a6b2">Neck · Armor · Well of Sorrow</div>
+</div>
+</div>
+
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<span style="font-size:12px;color:#a0a6b2;font-weight:600">Prio</span>
+<span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#1f2a22;color:#7ddc9a">Druid MS</span>
+<span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#1f2a22;color:#7ddc9a">Monk MS</span>
+<span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#23262e;color:#a0a6b2">then All OS</span>
+</div>
+
+<div style="box-sizing:border-box;border:1px solid #d8b25a;background:#1d1a12;border-radius:10px;padding:14px 16px;display:flex;justify-content:space-between;align-items:center">
+<div style="display:flex;flex-direction:column;gap:4px">
+<span style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#d8b25a;font-weight:700">You reserved this</span>
+<span style="font-size:14px;font-weight:600">3 weeks · you are in prio</span>
+</div>
+<span style="font-size:32px;font-weight:700;color:#d8b25a;letter-spacing:-0.02em">50–150</span>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;font-size:12px;color:#a0a6b2;font-weight:600"><span>Weighted roll by weeks reserved</span><span>Yours: 3 weeks</span></div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">1 week</span><span style="font-size:14px;font-weight:700">1–100</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">2 weeks</span><span style="font-size:14px;font-weight:700">20–120</span></button>
+<button type="button" style="box-sizing:border-box;height:48px;border:0;border-radius:10px;background:#d8b25a;color:#1a1406;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:pointer"><span style="font-size:11px;font-weight:700">3 weeks · yours</span><span style="font-size:15px;font-weight:700">50–150</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">4 weeks</span><span style="font-size:14px;font-weight:700">90–190</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">5 weeks</span><span style="font-size:14px;font-weight:700">140–240</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">6+ weeks</span><span style="font-size:14px;font-weight:700">200–300</span></button>
+</div>
+<div style="font-size:12px;color:#a0a6b2">Only your own week count is unlocked, so a wrong range can't be rolled by mistake.</div>
+</div>
+<div style="display:flex;gap:10px">
+<button type="button" style="flex:1;box-sizing:border-box;height:44px;border:1px solid #343a46;border-radius:10px;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;cursor:pointer">MS · <span style="color:#d8b25a">50–150</span></button>
+<button type="button" style="flex:1;box-sizing:border-box;height:44px;border:1px solid #343a46;border-radius:10px;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;cursor:pointer">OS · 1–100</button>
+</div>
+<div style="display:flex;gap:10px">
+<button type="button" style="flex:1;box-sizing:border-box;height:44px;border:1px solid #343a46;border-radius:10px;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;cursor:pointer">Transmog · 1–100</button>
+<button type="button" style="flex:1;box-sizing:border-box;height:44px;border:1px solid #343a46;border-radius:10px;background:transparent;color:#a0a6b2;font-size:14px;font-weight:600;cursor:pointer">Pass</button>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:6px;font-size:13px">
+<div style="display:flex;justify-content:space-between"><span style="color:#a0a6b2">You wear</span><span style="font-weight:600">Beads of Ogre Might</span></div>
+<div style="display:flex;justify-content:space-between"><span style="color:#a0a6b2">Raiders wearing this</span><span style="font-weight:600">Nobody yet</span></div>
+<div style="display:flex;justify-content:space-between"><span style="color:#a0a6b2">Already won</span><span style="font-weight:600">Charlie · Dec 10 · MS</span></div>
+</div>
+
+</div>
+</div>
+
+<div style="width:300px;display:flex;flex-direction:column;gap:12px">
+<div style="font-size:13px;color:#a0a6b2;font-weight:500">Hover the icon or name: the game's own item tooltip</div>
+<div style="box-sizing:border-box;background:#0f1116;border:1px solid #6b5a8a;border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:5px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.5)">
+<b style="font-size:15px;color:#b76cf0">Riptide Pendant</b>
+<span style="color:#ece8df">Binds when picked up</span>
+<div style="display:flex;justify-content:space-between"><span>Neck</span></div>
+<span style="color:#7ddc9a">Stats and effects as the game shows them</span>
+<span style="color:#a0a6b2;margin-top:4px">Item level and "Classes" lines come straight from the client.</span>
+<span style="color:#d8b25a;margin-top:6px;font-weight:600">Shift-hover compares with what you wear</span>
+</div>
+<div style="font-size:12px;color:#a0a6b2;line-height:1.5">The icon is the item's real game icon. The tooltip is the standard item tooltip, so it shows exactly what players already trust. Click the name to link it in chat.</div>
+</div>
+
+<div style="width:380px;display:flex;flex-direction:column;gap:12px">
+<div style="font-size:13px;color:#a0a6b2;font-weight:500">Class can't use the item (Kalaena, Mage)</div>
+<div style="box-sizing:border-box;background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:16px">
+
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;align-items:center">
+<span style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;color:#a0a6b2;font-weight:600">Loot roll</span>
+<span style="font-size:13px;font-weight:600;color:#d8b25a">0:28 left</span>
+</div>
+<div style="height:6px;border-radius:3px;background:#252932"><div style="width:70%;height:6px;border-radius:3px;background:#d8b25a"></div></div>
+</div>
+
+<div style="display:flex;gap:14px;align-items:center">
+<div style="width:56px;height:56px;box-sizing:border-box;border:2px solid #b76cf0;border-radius:10px;background:#1c1626;display:flex;align-items:center;justify-content:center">
+<svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><rect x="6" y="9" width="18" height="14" rx="3" fill="none" stroke="#b76cf0" stroke-width="2"/><path d="M10 9 V5 M15 9 V4 M20 9 V5" stroke="#b76cf0" stroke-width="2" stroke-linecap="round"/></svg>
+</div>
+<div style="display:flex;flex-direction:column;gap:2px">
+<div style="font-size:20px;font-weight:700;color:#b76cf0">Chillhowl's Dominion</div>
+<div style="font-size:13px;color:#a0a6b2">Hands · Plate · Chillhowl</div>
+</div>
+</div>
+
+<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+<span style="font-size:12px;color:#a0a6b2;font-weight:600">Prio</span>
+<span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#1f2a22;color:#7ddc9a">Warrior MS</span>
+<span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#1f2a22;color:#7ddc9a">Paladin MS</span>
+<span style="font-size:12px;font-weight:600;padding:4px 10px;border-radius:999px;background:#23262e;color:#a0a6b2">then All OS</span>
+</div>
+
+<div style="box-sizing:border-box;border:1px solid #4a3030;background:#221618;border-radius:10px;padding:14px 16px;display:flex;gap:12px;align-items:center">
+<svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x="4" y="10" width="14" height="9" rx="2" fill="none" stroke="#f0a0a0" stroke-width="2"/><path d="M7 10 V7 a4 4 0 0 1 8 0 V10" fill="none" stroke="#f0a0a0" stroke-width="2"/></svg>
+<div style="display:flex;flex-direction:column;gap:2px">
+<span style="font-size:14px;font-weight:600;color:#f3c1c1">Mages can't equip plate</span>
+<span style="font-size:13px;color:#c9a4a4">Roll buttons are off for this item.</span>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:10px">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;font-size:12px;color:#a0a6b2;font-weight:600"><span>Weighted roll by weeks reserved</span><span>No reserve</span></div>
+<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">1 week</span><span style="font-size:14px;font-weight:700">1–100</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">2 weeks</span><span style="font-size:14px;font-weight:700">20–120</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">3 weeks</span><span style="font-size:14px;font-weight:700">50–150</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">4 weeks</span><span style="font-size:14px;font-weight:700">90–190</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">5 weeks</span><span style="font-size:14px;font-weight:700">140–240</span></button>
+<button type="button" disabled style="box-sizing:border-box;height:48px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;cursor:not-allowed"><span style="font-size:11px;font-weight:600">6+ weeks</span><span style="font-size:14px;font-weight:700">200–300</span></button>
+</div>
+</div>
+<div style="display:flex;gap:10px">
+<button type="button" disabled style="flex:1;box-sizing:border-box;height:44px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;font-size:14px;font-weight:600;cursor:not-allowed">MS · 1–100</button>
+<button type="button" disabled style="flex:1;box-sizing:border-box;height:44px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;font-size:14px;font-weight:600;cursor:not-allowed">OS · 1–100</button>
+</div>
+<div style="display:flex;gap:10px">
+<button type="button" disabled style="flex:1;box-sizing:border-box;height:44px;border:1px solid #23262e;border-radius:10px;background:#15171d;color:#6f7684;font-size:14px;font-weight:600;cursor:not-allowed">Transmog · 1–100</button>
+<button type="button" style="flex:1;box-sizing:border-box;height:44px;border:1px solid #d8b25a;border-radius:10px;background:transparent;color:#d8b25a;font-size:14px;font-weight:700;cursor:pointer">Pass</button>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:6px;font-size:13px">
+<div style="display:flex;justify-content:space-between"><span style="color:#a0a6b2">You wear</span><span style="font-weight:600">Nothing in this slot</span></div>
+<div style="display:flex;justify-content:space-between"><span style="color:#a0a6b2">Raiders wearing this</span><span style="font-weight:600">Nobody yet</span></div>
+<div style="display:flex;justify-content:space-between"><span style="color:#a0a6b2">Already won</span><span style="font-weight:600">Zoid · Dec 10 · Reserve</span></div>
+</div>
+
+</div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1260,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

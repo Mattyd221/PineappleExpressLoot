@@ -1,0 +1,172 @@
+-- Awards.lua: record, edit and void awards, adjust plus ones, and reset wins.
+-- Nothing is ever deleted. A voided award stays in the log, marked void, and its
+-- effect on plus ones and weeks is reversed. Resets archive first (see Rules.reset).
+local _, PEL = ...
+PEL = PEL or (_G.PEL_TEST or {})
+local R, U = PEL.Rules, PEL.Util
+
+local A = {}
+PEL.Awards = A
+
+A.KINDS = { "RESERVE", "MS", "OS", "TM" }
+
+local function winField(kind, category)
+  if kind == "RESERVE" then return "reserve"
+  elseif kind == "OS" then return "os"
+  elseif kind == "TM" then return "tm"
+  else return (category == "weapon") and "msWeapon" or "msArmor" end
+end
+
+-- Category from the client when the caller doesn't know it.
+function A.categoryFor(itemId)
+  if GetItemInfo then
+    local _, _, _, _, _, _, _, _, equipLoc = GetItemInfo(itemId)
+    if equipLoc then return R.categoryOf(equipLoc) or "armor" end
+  end
+  return "armor"
+end
+
+-- Awards and plus ones are edited by the master looter only; everyone else reads
+-- them (the master looter's copy reaches the group through live sharing).
+-- Outside any group nobody is master looter, so an officer may fix things solo.
+function A.canEdit()
+  if PEL:IsMasterLooter() then return true end
+  local grouped = IsInGroup and IsInGroup()
+  return (not grouped and PEL:IsOfficer()) and true or false
+end
+local function needOfficer()
+  if A.canEdit() then return true end
+  PEL:Print("Only the master looter can change awards and plus ones.")
+  return false
+end
+
+-- Record an award. Used by the award flow and by manual entry.
+-- Someone who never reserved isn't on the roster yet: add them the way a Softres
+-- import does (Dabber, class from the group when the game knows it).
+function A.ensurePlayer(name)
+  local state = PEL.state
+  local canon = PEL:Canonical(name)
+  if not canon or canon == "" then return nil end
+  if state.players[canon] then return canon end
+  canon = canon:gsub("%-.*$", "")
+  local class
+  if PEL.Trade and PEL.Trade.UnitFor and UnitClass then
+    local unit = PEL.Trade:UnitFor(canon)
+    if unit then class = select(2, UnitClass(unit)) end
+  end
+  R.addPlayer(state, canon, { class = class })
+  PEL:BuildNameIndex()
+  PEL:Audit("roster_add", { player = canon, why = "award" })
+  return canon
+end
+
+function A:Add(name, itemId, kind, category, note)
+  local state = PEL.state
+  local canon = PEL:Canonical(name)
+  if not state.players[canon] then canon = A.ensurePlayer(name) end
+  if not canon or not state.players[canon] then return nil, "unknown player" end
+  kind = (kind or "MS"):upper()
+  category = category or A.categoryFor(itemId)
+  R.recordWin(state, canon, { id = tonumber(itemId), category = category }, kind, note)
+  local e = state.log[#state.log]
+  state.nextId = (state.nextId or 0) + 1
+  e.id, e.t, e.by = state.nextId, time(), PEL:Me()
+  e.category, e.field = category, winField(kind, category)
+  PEL:Audit("award", { id = e.id, player = canon, item = itemId, kind = kind })
+  PEL:Fire("DATA")
+  return e
+end
+
+function A:ById(id)
+  for _, e in ipairs(PEL.state.log) do
+    if e.type == "win" and e.id == tonumber(id) then return e end
+  end
+end
+
+-- Reverse an award's effect and mark it void.
+function A:Void(e)
+  if not needOfficer() then return false end
+  if not e or e.void then return false end
+  local state = PEL.state
+  local w = state.wins[e.name]
+  if w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
+  if (e.weeks or 0) > 0 and e.kind ~= "TM" and state.spent[e.name] then
+    state.spent[e.name][e.item] = math.max((state.spent[e.name][e.item] or 0) - e.weeks, 0)
+  end
+  e.void = true
+  PEL:Audit("void", { id = e.id, player = e.name })
+  PEL:Fire("DATA")
+  return true
+end
+
+-- Change who won it, or the type. Done as void + new award so both are in history.
+function A:Change(e, newName, newKind)
+  if not needOfficer() then return nil end
+  if not e or e.void then return nil, "already void" end
+  local canon = PEL:Canonical(newName or e.name)
+  if not PEL.state.players[canon] then return nil, "unknown player" end
+  self:Void(e)
+  local n = self:Add(canon, e.item, newKind or e.kind, e.category, "edited from #" .. tostring(e.id))
+  if n then n.editedFrom = e.id end
+  return n
+end
+
+-- Non-void wins, newest first.
+function A:Entries()
+  local out = {}
+  for _, e in ipairs(PEL.state.log) do
+    if e.type == "win" and not e.void then out[#out + 1] = e end
+  end
+  table.sort(out, function(a, b)
+    if (a.t or 0) ~= (b.t or 0) then return (a.t or 0) > (b.t or 0) end
+    return (a.id or 0) > (b.id or 0)
+  end)
+  return out
+end
+
+-- Most recent non-void win of a kind for a player ("MS", "OS", "TM"); MS includes reserve wins.
+function A:Last(name, kind)
+  local best
+  for _, e in ipairs(PEL.state.log) do
+    if e.type == "win" and not e.void and e.name == name then
+      local k = (e.kind == "RESERVE") and "MS" or e.kind
+      if k == kind and (not best or (e.t or 0) >= (best.t or 0)) then best = e end
+    end
+  end
+  return best
+end
+
+-- Plus ones: direct edit of a player's counters. which = "armor" or "weapon".
+function A:AdjustPlusOne(name, which, delta)
+  if not needOfficer() then return false end
+  local canon = PEL:Canonical(name)
+  local w = PEL.state.wins[canon]
+  if not w then PEL:Print(name .. " is not on the roster.") return false end
+  local field = (which == "weapon") and "msWeapon" or "msArmor"
+  local old = w[field] or 0
+  w[field] = math.max(old + delta, 0)
+  PEL.state.log[#PEL.state.log + 1] = { type = "adjust", name = canon, field = field, from = old, to = w[field], t = time(), by = PEL:Me() }
+  PEL:Audit("plusone", { player = canon, field = field, from = old, to = w[field] })
+  PEL:Fire("DATA")
+  return true
+end
+
+-- Reset one player's plus ones (wins), optionally their weeks too. History is archived.
+function A:ResetPlayer(name, withWeeks)
+  if not needOfficer() then return false end
+  local canon = PEL:Canonical(name)
+  if not PEL.state.players[canon] then PEL:Print(name .. " is not on the roster.") return false end
+  R.reset(PEL.state, { canon }, { wins = true, weeks = withWeeks and true or false, label = "Reset by " .. PEL:Me() })
+  PEL:Audit("reset_player", { player = canon, weeks = withWeeks and true or false })
+  PEL:Fire("DATA")
+  return true
+end
+
+-- New tier: archives everyone, zeroes wins, uses up all weeks, clears this week's locks.
+function A:NewTier(label)
+  if not needOfficer() then return false end
+  R.newTier(PEL.state, { wins = true, weeks = true, label = label or ("New tier by " .. PEL:Me()) })
+  PEL:Audit("new_tier", { label = label })
+  PEL:Fire("DATA")
+  return true
+end

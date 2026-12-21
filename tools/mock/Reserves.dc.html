@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Soft reserves</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+.mut{color:#a0a6b2}
+.tab{padding:8px 16px;border-radius:999px;font-size:14px;font-weight:600;color:#a0a6b2}
+.tab.on{background:#d8b25a;color:#1a1406}
+.prow{display:grid;grid-template-columns:1.1fr 0.7fr 1.6fr 1.6fr;gap:10px;align-items:center;padding:11px 16px;border-top:1px solid #20242d;font-size:14px}
+.chip{display:inline-flex;gap:8px;align-items:center;padding:4px 10px;border-radius:8px;background:#1f232c;font-size:13px;font-weight:600}
+.wk{font-size:12px;font-weight:700;color:#d8b25a}
+.badge{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:#23262e;color:#a0a6b2}
+</style>
+</helmet>
+<div style="width:1000px;height:680px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="font-size:22px;font-weight:700">Soft reserves</div>
+<div style="display:flex;gap:6px;background:#14161c;padding:4px;border-radius:999px;border:1px solid #2a2e38"><span class="tab on">By player</span><span class="tab">By item (stacks)</span><span class="tab">Import</span></div>
+</div>
+
+<div style="display:flex;gap:16px;flex:1;min-height:0">
+
+<div style="flex:1.6;background:#14161c;border:1px solid #2a2e38;border-radius:14px;overflow:hidden">
+<div class="prow" style="border-top:0;font-size:12px;font-weight:600;color:#a0a6b2"><span>Player</span><span>Rank</span><span>Reserve 1</span><span>Reserve 2</span></div>
+<div class="prow"><b style="color:#ff7d0a">Form Issues</b><span class="badge">Tsunami</span><span class="chip" style="color:#b76cf0">Riptide Pendant <span class="wk">3 wks</span></span><span class="chip" style="color:#b76cf0">Twin Fang Mantle <span class="wk">1 wk</span></span></div>
+<div class="prow"><b style="color:#69ccf0">Kalaena</b><span class="badge">Hawaiian</span><span class="chip" style="color:#b76cf0">Riptide Pendant <span class="wk">2 wks</span></span><span class="chip" style="color:#b76cf0">Amethrax's Coil <span class="wk">6 wks</span></span></div>
+<div class="prow"><b style="color:#c79c6e">Zoid</b><span class="badge">Tsunami</span><span class="chip" style="color:#b76cf0">Chillhowl's Dominion <span class="wk">4 wks</span></span><span class="chip" style="color:#b76cf0">Tangleclaw Fang <span class="wk">1 wk</span></span></div>
+<div class="prow"><b style="color:#abd473">Tempo</b><span class="badge">Dabber</span><span class="chip" style="color:#b76cf0">Riptide Pendant <span class="wk">1 wk</span></span><span class="mut">—</span></div>
+<div class="prow"><b style="color:#9482c9">Siid</b><span class="badge" style="background:#2a2417;color:#d8b25a">Stoner · trial</span><span class="chip" style="color:#b76cf0">Well of Sorrow Band <span class="wk">2 wks</span></span><span class="mut">—</span></div>
+<div class="prow"><b style="color:#fff">Seebo</b><span class="badge">Hawaiian</span><span class="chip" style="color:#b76cf0">Amethrax's Coil <span class="wk">1 wk</span></span><span class="chip" style="color:#b76cf0">Twin Fang Mantle <span class="wk">3 wks</span></span></div>
+</div>
+
+<div style="flex:1;display:flex;flex-direction:column;gap:12px">
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:12px">
+<div class="mut" style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700">Stacks</div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><b style="color:#b76cf0">Riptide Pendant</b><span style="font-weight:700">3 reserves</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><b style="color:#b76cf0">Amethrax's Coil</b><span style="font-weight:700">2 reserves</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><b style="color:#b76cf0">Twin Fang Mantle</b><span style="font-weight:700">2 reserves</span></div>
+<div style="display:flex;justify-content:space-between;font-size:14px"><b style="color:#b76cf0">Chillhowl's Dominion</b><span style="font-weight:700">1 reserve</span></div>
+</div>
+
+<div style="background:#0f1116;border:1px solid #4b4f5c;border-radius:10px;padding:14px;display:flex;flex-direction:column;gap:6px;font-size:13px">
+<div class="mut" style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700">Tooltip on hover</div>
+<b style="font-size:15px;color:#b76cf0">Riptide Pendant</b>
+<span class="mut">Reserved by 3 · most weeks first</span>
+<div style="display:flex;justify-content:space-between"><span style="color:#ff7d0a;font-weight:600">Form Issues</span><span class="wk">3 wks · 50–150</span></div>
+<div style="display:flex;justify-content:space-between"><span style="color:#69ccf0;font-weight:600">Kalaena</span><span class="wk">2 wks · 20–120</span></div>
+<div style="display:flex;justify-content:space-between"><span style="color:#abd473;font-weight:600">Tempo</span><span class="wk">1 wk · 1–100</span></div>
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1000,"height":680}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Officer panel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+*{box-sizing:border-box}
+button{font-family:inherit}
+.row{cursor:pointer;display:grid;grid-template-columns:1.6fr 0.9fr 0.9fr 0.8fr;gap:8px;align-items:center;padding:10px 14px;border-top:1px solid #20242d;font-size:14px}
+.stage{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:#191c24;font-size:12px;letter-spacing:0.06em;text-transform:uppercase;font-weight:700;color:#a0a6b2}
+.mut{color:#a0a6b2}
+.btn{height:44px;border-radius:10px;border:1px solid #343a46;background:#1f232c;color:#ece8df;font-size:14px;font-weight:600;padding:0 16px;cursor:pointer}
+</style>
+</helmet>
+<div style="width:900px;height:860px;padding:40px;background:#0b0c10;color:#ece8df;font-family:Inter,system-ui,sans-serif;display:flex;flex-direction:column;gap:16px">
+
+<div style="display:flex;justify-content:space-between;align-items:center">
+<div style="display:flex;gap:14px;align-items:center">
+<div style="width:48px;height:48px;border:2px solid #b76cf0;border-radius:10px;background:#1c1626"></div>
+<div>
+<div style="font-size:20px;font-weight:700;color:#b76cf0">Riptide Pendant</div>
+<div class="mut" style="font-size:13px">Neck · Armor · Prio: Druid MS</div>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:12px">
+<span style="font-size:13px" class="mut">7 of 9 responded</span>
+<span style="font-size:13px;font-weight:700;padding:6px 12px;border-radius:999px;background:#1d1a12;color:#d8b25a;border:1px solid #d8b25a">Rolling · 0:12</span>
+</div>
+</div>
+
+<div style="display:flex;gap:16px;flex:1;min-height:0">
+
+<div style="flex:1.7;background:#14161c;border:1px solid #2a2e38;border-radius:14px;overflow:hidden">
+<div style="display:grid;grid-template-columns:1.6fr 0.9fr 0.9fr 0.8fr;gap:8px;padding:10px 14px;font-size:12px;font-weight:600" class="mut"><span>Player · click to select a winner</span><span>Range</span><span>Rolled</span><span>Check</span></div>
+
+<div class="stage"><span>1 · Reserve in prio</span><span style="color:#d8b25a">Winner so far</span></div>
+<div class="row"><span><b style="color:#ff7d0a">Form Issues</b> <span class="mut" style="font-size:12px">3 wks</span> <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#1f2a22;color:#7ddc9a">Suggested</span></span><span style="color:#d8b25a;font-weight:600">50–150</span><span style="font-size:18px;font-weight:700">112</span><span style="color:#7ddc9a;font-weight:600">OK</span></div>
+
+<div class="stage"><span>2 · Prio MS</span><span></span></div>
+<div class="row"><span><b style="color:#ff7d0a">Moonie</b></span><span>1–100</span><span style="font-size:18px;font-weight:700">64</span><span style="color:#7ddc9a;font-weight:600">OK</span></div>
+
+<div class="stage"><span>3 · MS</span><span></span></div>
+<div class="row" style="background:#1d1a12;border-left:3px solid #d8b25a"><span><b style="color:#69ccf0">Kalaena</b> <span class="mut" style="font-size:12px">2 wks</span></span><span style="color:#d8b25a;font-weight:600">20–120</span><span style="font-size:18px;font-weight:700">95</span><span style="color:#7ddc9a;font-weight:600">OK</span></div>
+
+<div class="stage"><span>4 · OS</span><span></span></div>
+<div class="row"><span><b style="color:#abd473">Tempo</b></span><span>1–100</span><span style="font-size:18px;font-weight:700">88</span><span style="color:#f3a0a0;font-weight:600">Wrong range</span></div>
+
+<div class="stage"><span>5 · +1 players</span><span></span></div>
+<div class="row"><span><b style="color:#c79c6e">Zoid</b> <span class="mut" style="font-size:12px">+1 armor</span></span><span>1–100</span><span class="mut">waiting</span><span class="mut">—</span></div>
+
+<div class="stage"><span>6 · Transmog</span><span></span></div>
+<div class="row"><span><b style="color:#9482c9">Siid</b></span><span>1–100</span><span class="mut">waiting</span><span class="mut">—</span></div>
+</div>
+
+<div style="flex:1;display:flex;flex-direction:column;gap:12px">
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:14px">
+<div class="mut" style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;font-weight:700">Selected</div>
+<div style="font-size:20px;font-weight:700;color:#69ccf0">Kalaena</div>
+<div style="font-size:13px;padding:8px 10px;border-radius:8px;background:#221d10;border:1px solid #4a3a1a;color:#d8b25a;line-height:1.5">Not the top of the roll order. Form Issues ranks first, and you are overriding that.</div>
+<button type="button" style="height:56px;border:0;border-radius:10px;background:#d8b25a;color:#1a1406;font-size:16px;font-weight:700;cursor:pointer">Award to Kalaena as MS</button>
+<div style="display:flex;gap:8px"><button type="button" class="btn" style="flex:1;border-color:#d8b25a;color:#d8b25a">MS</button><button type="button" class="btn" style="flex:1">OS</button><button type="button" class="btn" style="flex:1">TM</button></div>
+<div style="font-size:13px;line-height:1.5" class="mut">Counts as an MS win. Uses no weeks. The override and your name are logged.</div>
+<div style="height:40px;border:1px solid #343a46;border-radius:8px;background:#0f1116;display:flex;align-items:center;padding:0 12px;font-size:13px;color:#6f7684">Reason (optional)</div>
+<div style="font-size:13px;color:#d8b25a;font-weight:600;cursor:pointer">Back to suggested winner (Form Issues)</div>
+</div>
+<div style="background:#14161c;border:1px solid #2a2e38;border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:10px">
+<button type="button" class="btn">Re-roll this stage</button>
+<button type="button" class="btn">Open next stage</button>
+<button type="button" class="btn" style="color:#f3a0a0;border-color:#4a3030">Cancel roll</button>
+</div>
+</div>
+
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":900,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
