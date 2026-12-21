@@ -15,3 +15,6 @@ web/data/
 Thumbs.db
 .DS_Store
 *.log
+# kept locally, not published
+docs/screens/
+docs/CURSEFORGE.md

@@ -8,8 +8,6 @@ companion website where raiders can look up their reserves and wins.
 
 Hobby project, built for one guild's rules. It works with master loot only.
 
-![Roll popup](docs/screens/readme_popup.png)
-
 ## What's in this repo
 
 | Folder | What it is |
@@ -17,7 +15,7 @@ Hobby project, built for one guild's rules. It works with master loot only.
 | `addon/PineappleExpressLoot/` | The WoW addon. This is what you install. |
 | `web/` | The website (Node 22 + SQLite, runs in Docker). See [web/README.md](web/README.md). |
 | `tools/` | Offline test suite and a headless UI renderer, used to develop the addon without the game. |
-| `docs/` | Command list and screenshots. |
+| `docs/` | Command list and logo. |
 
 ## Installing the addon
 
@@ -46,8 +44,6 @@ sharing all talk to each other over addon messages.
 - The master looter's **Roll window** suggests the winner, lets them pick someone else (logged as an
   override), and awards by master loot or by trade. The winner gets the game's "You won" toast.
 
-![Master looter roll window](docs/screens/readme_roll.png) ![Roll button settings](docs/screens/readme_settings.png)
-
 ### Reserves and weeks
 - Imports soft reserves from **Softres.it**. Re-importing the same week replaces that week's
   reserves, and importing the same list twice changes nothing.
@@ -72,8 +68,6 @@ sharing all talk to each other over addon messages.
   are detected, including manual ones and items passed on by the winner.
 - **Loot timers**: a compact window listing tradable loot with its 2-hour trade timer,
   items still to roll first, then items awarded but not traded yet.
-
-![Loot timers](docs/screens/readme_bags.png)
 
 ### Sharing data
 - **Live sharing**: the master looter's data streams to everyone in the group (compressed, paced to
