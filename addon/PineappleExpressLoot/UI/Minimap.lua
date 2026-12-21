@@ -20,8 +20,17 @@ local function opts()
 end
 
 -- Place the button on the minimap's edge at the saved angle (degrees, 0 = right).
+-- A button bag that took the button (reparented it) places it itself.
+local function inBag()
+  if not (button and button.GetParent) then return false end
+  local p = button:GetParent()
+  return type(p) == "table" and p ~= Minimap and type(p.GetObjectType) == "function"
+         and p:GetObjectType() == "Frame" and p ~= button
+end
+MM.inBag = inBag
+
 local function place()
-  if not button or not Minimap then return end
+  if not button or not Minimap or inBag() then return end
   local a = math.rad(opts().angle or 215)
   local r = (Minimap:GetWidth() or 140) / 2 + 10
   button:ClearAllPoints()
@@ -175,7 +184,9 @@ end
 
 function MM.build()
   if button or not Minimap then return button end
-  local b = CreateFrame("Button", "PineappleLootMinimapButton", Minimap)
+  -- LibDBIcon-style name: minimap button bags (EllesmereUI, MBB, ...) collect
+  -- buttons by name, and EllesmereUI skips names starting with "Pin" as map pins.
+  local b = CreateFrame("Button", "LibDBIcon10_PineappleExpressLoot", Minimap)
   b:SetSize(32, 32)
   b:SetFrameStrata("MEDIUM")
   b:SetFrameLevel(8)
@@ -195,6 +206,7 @@ function MM.build()
     if which == "RightButton" then MM.closeMenu() PEL.UI:Toggle() else MM.toggleMenu() end
   end)
   b:SetScript("OnDragStart", function(self)
+    if inBag() then return end
     MM.closeMenu()
     self:LockHighlight()
     self:SetScript("OnUpdate", follow)

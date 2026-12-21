@@ -1587,10 +1587,16 @@ end
 do
   local okM, errM = pcall(function()
     local at
+    local names = {}
     _G.Minimap = { GetWidth = function() return 140 end }
     local savedCF = CreateFrame
     CreateFrame = function(...)
       local f = savedCF(...)
+      local _, fname, fparent = ...
+      if fname then names[#names + 1] = fname end
+      local parent = fparent
+      f.GetParent = function() return parent end
+      f.SetParent = function(_, p) parent = p end
       local shown = true
       f.SetPoint = function(_, p, rel, rp, x, y) if p == "CENTER" and rel == _G.Minimap then at = { x, y } end end
       f.SetShown = function(_, v) shown = v and true or false end
@@ -1605,6 +1611,18 @@ do
     PEL.db.settings.minimap.angle = 90
     PEL.MinimapButton.place()
     check("minimap: angle 90 is the top", at and math.abs(at[1]) < 0.01 and math.abs(at[2] - 80) < 0.01)
+    -- button bags collect by name; EllesmereUI skips names starting with "Pin" (map pins)
+    local bname
+    for _, n in ipairs(names) do if n:match("PineappleExpressLoot$") then bname = n end end
+    check("minimap: LibDBIcon-style name a button bag collects", bname == "LibDBIcon10_PineappleExpressLoot" and not bname:match("^Pin"))
+    -- a bag that reparents it places it; we stop moving it
+    local bag = { GetObjectType = function() return "Frame" end }
+    b:SetParent(bag)
+    at = nil
+    PEL.MinimapButton.place()
+    check("minimap: in a button bag it isn't moved back to the edge", PEL.MinimapButton.inBag() and at == nil)
+    b:SetParent(_G.Minimap)
+    check("minimap: back on the minimap it is placed again", not PEL.MinimapButton.inBag())
     local shown = PEL.MinimapButton.toggle()
     check("minimap: /pxl minimap hides it and saves that", shown == false and PEL.db.settings.minimap.hide == true and not b:IsShown())
     PEL.MinimapButton.toggle()
