@@ -4401,6 +4401,13 @@ function UI:BuildRollStrip()
   bar:SetPoint("TOPLEFT", 1, -57) bar:SetHeight(3)
   -- green, so the countdown never reads as part of the gold border
   setColor(bar, C.green)
+  -- The bar follows the exact time left every frame (smooth, like the raider
+  -- popup); the clock text and the roll list redraw twice a second.
+  local function moveBar(s)
+    if not s or s.closed or s.awarded then return end
+    local exact = s.seconds - ((s.startedAtT and GetTime and GetTime() or time()) - (s.startedAtT or s.startedAt))
+    bar:SetWidth(math.max(1, (RS_W - 2) * math.max(0, math.min(1, exact / math.max(1, s.seconds)))))
+  end
 
   -- column heads
   local heads = {}
@@ -4539,7 +4546,7 @@ function UI:BuildRollStrip()
     else
       status:SetText(string.format("%d:%02d", math.floor(left / 60), left % 60))
       bar:Show() barBg:Show()
-      bar:SetWidth(math.max(1, (RS_W - 2) * math.max(0, math.min(1, left / math.max(1, s.seconds)))))
+      moveBar(s)
     end
 
     -- the roll order
@@ -4632,6 +4639,7 @@ function UI:BuildRollStrip()
 
   local acc = 0
   f:SetScript("OnUpdate", function(self, el)
+    moveBar(Roll.session)
     acc = acc + (el or 0)
     if acc >= 0.5 then acc = 0 self:Refresh() end
   end)

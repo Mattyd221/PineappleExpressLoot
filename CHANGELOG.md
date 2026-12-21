@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4 (December 2026)
+
+- The master looter's Roll window countdown bar now moves smoothly, like the raider roll popup, instead of in one-second steps.
+
 ## 1.0.3 (December 2026)
 
 - Roll countdown bars (roll popup and Roll window) are green, so they no longer blend into the gold border.
