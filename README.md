@@ -1,2 +1,139 @@
-# PineappleExpressLoot
-Hobby addon project for my guild
+# Pineapple Express Loot
+
+A loot system for the guild **Pineapple Express** on **WoW Forever** (client 1.60, `## Interface: 16001`).
+It runs soft reserves, weighted rolls, awards, plus ones and trades in game, and comes with a
+companion website where raiders can look up their reserves and wins.
+
+Hobby project, built for one guild's rules. It works with master loot only.
+
+![Roll popup](docs/screens/readme_popup.png)
+
+## What's in this repo
+
+| Folder | What it is |
+|---|---|
+| `addon/PineappleExpressLoot/` | The WoW addon. This is what you install. |
+| `web/` | The website (Node 22 + SQLite, runs in Docker). See [web/README.md](web/README.md). |
+| `tools/` | Offline test suite and a headless UI renderer, used to develop the addon without the game. |
+| `docs/` | Command list and screenshots. |
+
+## Installing the addon
+
+1. Copy the `addon/PineappleExpressLoot` folder into
+   `World of Warcraft\_forever_\Interface\AddOns\`.
+2. Restart the game client fully (a `/reload` is not enough the first time).
+3. Type `/pxl` in game.
+
+Everyone in the raid should run the same version: the roll popup, the roll buttons and live
+sharing all talk to each other over addon messages.
+
+## Features
+
+### Rolls
+- The master looter starts a roll (Alt+Click an item in bags or the loot window, or from the Bags
+  window). Every raider with the addon gets a **popup** with the item, what they wear in that
+  slot, and one button per choice.
+- **Roll buttons are configurable** (Settings > Roll): name, `/roll` number, and whether a win
+  counts as MS, OS or Transmog. The list order is the rank order. Defaults are MS (`/roll 100`),
+  OS (`/roll 99`) and TMog (`/roll 98`); an optional **BiS** button ranks above MS and counts as an
+  MS win. Up to 6 buttons, plus Reserve and Pass.
+- **Raiders without the addon** can still roll: the number they type tells the addon what they
+  chose.
+- A **live roll list** shows everyone's choice and roll, grouped and ordered the way the loot is
+  decided, so raiders can see where they stand.
+- The master looter's **Roll window** suggests the winner, lets them pick someone else (logged as an
+  override), and awards by master loot or by trade. The winner gets the game's "You won" toast.
+
+![Master looter roll window](docs/screens/readme_roll.png) ![Roll button settings](docs/screens/readme_settings.png)
+
+### Reserves and weeks
+- Imports soft reserves from **Softres.it**. Re-importing the same week replaces that week's
+  reserves, and importing the same list twice changes nothing.
+- **Weeks** are counted per player, per item, per raid week. They carry over through skipped weeks
+  and swaps. A win spends that item's weeks, but the history is kept.
+- **Weighted reserve roll**: n weeks (capped at 6) gives a bonus of 5n(n+1) − 10, so the ranges are
+  1–100, 20–120, 50–150, 90–190, 140–240 and 200–300. The **Reserve** button appears only for
+  players who reserved that item.
+
+### Loot rules ("Pineapple Style")
+- Roll order: Reserve > (BiS) > MS > OS > TMog. Prio stages exist but are switched off by default
+  (Settings > Roll > Use prio).
+- Caps: 1 main spec armor win and 1 main spec weapon or trinket win, then the player has a **+1**
+  and waits behind everyone else, OS included. 2 reserve wins. OS and transmog are unlimited.
+- Only the master looter (the real one, in a group) can change guild rules. Every change is
+  logged and shared with the group.
+
+### Distribution and trades
+- Award log with roll history for every item (every roll, not just the winner's), last wins and
+  plus ones.
+- **Trades**: awarded items queue for trade, the trade window fills itself, and completed trades
+  are detected, including manual ones and items passed on by the winner.
+- **Bags / trade timers**: a compact window listing tradable loot with its 2-hour trade timer,
+  items still to roll first, then items awarded but not traded yet.
+
+![Trade timers](docs/screens/readme_bags.png)
+
+### Sharing data
+- **Live sharing**: the master looter's data streams to everyone in the group (compressed, paced to
+  stay under the client's addon message limits). Officers merge it; raiders mirror it.
+- **Export string** (`PXL1:`) for the website and for officers, with a diff and conflict review on
+  import.
+
+### Other
+- Boss loot announcements to raid chat, `!sr` and `!plusone` whispers to the master looter.
+- Auto-loot rules, keybindings, settings profiles, and a scale grip on every window.
+- BiS lists from WoWSims data (bundled) and OneForAll (read at runtime if you have it installed).
+
+## Commands
+
+`/pxl` (or `/pl`) opens the window. See [docs/PXL-commands.txt](docs/PXL-commands.txt) for the full
+list.
+
+| Command | What it does |
+|---|---|
+| `/pxl` | Open or close the window |
+| `/pxl roll` | Roll window |
+| `/pxl reserves` | Reserves |
+| `/pxl loot` | Distribution (awards, roll history, plus ones, sync) |
+| `/pxl trades` | Trades |
+| `/pxl bags` | Trade timers for loot in your bags |
+| `/pxl settings` | Settings |
+| `/pxl missing` | Post in raid who hasn't reserved yet |
+
+Raiders can whisper the master looter `!sr` (their reserves and weeks) or `!plusone`.
+
+## Website
+
+Raiders look up their reserves, weeks and wins with no sign-in. Officers sign in with Discord to
+import Softres.it reserves, sync with the addon's export string, and see the change history.
+There is also an Armory page that reads WoW Forever characters from the Battle.net API.
+
+Setup, configuration and Docker instructions are in [web/README.md](web/README.md).
+Copy `web/.env.example` to `web/.env` and fill it in; never commit `.env`.
+
+## Development
+
+The addon is Lua 5.1 (no `goto`, no `//`). Everything under `tools/` runs outside the game.
+
+```sh
+cd tools
+lua -e "unpack=table.unpack" pel_test.lua      # full test suite (Lua 5.4); last line: "N passed, 0 failed"
+luajit -bl ../addon/PineappleExpressLoot/Roll.lua > /dev/null   # Lua 5.1 syntax check
+lua -e "unpack=table.unpack" scen.lua "prefs/Roll"             # build a screen in the simulator...
+python render.py /tmp/scr.json out.png 220,80,1160,740         # ...and render it (Playwright + Chromium)
+```
+
+`sim.lua` stubs the WoW API so the real addon code runs headless. `scen.lua` sets up sample data
+for a screen, and `render.py` draws it to a PNG. Special scenes include `popup`, `popup/bis`,
+`rollpop/x`, `rollbtn/x` and `bagpop/x`.
+
+Website tests: `cd web && npm test`.
+
+## Credits
+
+- [LibDeflate](https://github.com/SafeteeWoW/LibDeflate) by Haoqian He, zlib licence
+  (`Libs/LibDeflate/LICENSE.txt`).
+- LibStub, public domain.
+- BiS data from [WoWSims](https://github.com/wowsims), MIT licence (`LICENSE-WoWSims.txt`).
+- Fonts: Inter and Plus Jakarta Sans, SIL Open Font License 1.1.
+- OneForAll BiS data belongs to its author: the addon reads it at runtime and does not include it.
