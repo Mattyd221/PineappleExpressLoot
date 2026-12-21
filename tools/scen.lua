@@ -101,10 +101,17 @@ if sec == "minimenu" then
   sec = nil
 end
 -- rollbtn/x: Settings > Roll with BiS and one custom button added
-if sec == "rollbtn" then
+if sec == "rollbtn" or sec == "rollbtnoff" then
   PEL.Rules.addButton(PEL.state.cfg, "BIS")
-  PEL.Rules.addButton(PEL.state.cfg)
+  -- my own set has one more button than the master looter's set in use
+  local mine = PEL.Rules.mine(PEL.db.settings, PEL.state.cfg)
+  PEL.Rules.addButton(mine)
   sec, tab = "prefs", "Roll"
+end
+-- rosteredit/x: Reserves > Roster with the edit card open on one player
+if sec == "rosteredit" then
+  PEL.UI.pendingRosterEdit = "Kalaena"
+  sec, tab = "reserves", "Roster"
 end
 if sec == "profimport" then PEL.UI.startProfileMode = "import" sec, tab = "prefs", "Profiles" end
 if screen:match("^popup") then
@@ -229,6 +236,8 @@ if screen:match("^syncoff") or screen:match("^mloff") then
   if screen:match("^syncoff") then PEL.UI:Select("dist") PEL.UI.views.dist.tab = "Sync"
   else PEL.UI:Select("prefs") PEL.UI.views.prefs.tab = "Master looter" end
 end
+-- rollbtnoff/x: Settings > Roll as an officer who isn't master looter
+if screen:match("^rollbtnoff") then PEL.IsMasterLooter = function() return false end PEL.RealMasterLooter = function() return false end end
 PEL:Fire("DATA")
 pcall(function() PEL.UI:RefreshAll() end)
 sim.dump("/tmp/scr.json")

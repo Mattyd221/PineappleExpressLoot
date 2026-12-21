@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 (December 2026)
+
+- Roll buttons are now your own: change them in Settings > Roll any time. The master looter's set is the one the raid rolls with, and a tag shows which set is in use.
+- Roster editing (Reserves > Roster): add players, rename them, change their class, remove someone who left the guild, or clear the roster. Awards stay in the log.
+- Bags is now called Loot timers (`/pxl timers`; `/pxl bags` still works).
+- Minimap button is collected by minimap button bags such as EllesmereUI's.
+
 ## 1.0.0 (December 2026)
 
 The first public release of Pineapple Express Loot: the Pineapple Express loot system for master-loot raids on WoW Forever (client 1.60).
@@ -36,7 +43,7 @@ The first public release of Pineapple Express Loot: the Pineapple Express loot s
 - Master looter edits awards and +1s during the raid; officers can fix them afterwards, outside a group.
 
 ### Trades
-- Trade timers pop-out: tradable loot in your bags with its 2-hour timer, what's still to roll, and what's awarded but not handed over. One click posts what's left to roll in raid chat.
+- Loot timers pop-out: tradable loot in your bags with its 2-hour timer, what's still to roll, and what's awarded but not handed over. One click posts what's left to roll in raid chat.
 - Trades window: tonight's hand-overs as a timeline, from drop to award to trade, including items the winner passes on.
 - Trade window fills itself with the right item; completed trades are detected, manual ones included.
 - Mismatches: trades nobody was awarded, and awards never handed over, for officers to accept or dismiss.

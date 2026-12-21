@@ -48,11 +48,11 @@ The order, the buttons, their `/roll` numbers and what each one counts as are al
 - Whisper the master looter **`!sr`** for your reserves and weeks, or **`!plusone`** for +1s.
 
 ### For the master looter
-- **Start a roll** with Alt+Click on an item in your bags or the loot window, or from the trade timers window.
+- **Start a roll** with Alt+Click on an item in your bags or the loot window, or from the Loot timers window.
 - **Roll window:** the suggested winner, every roll checked against the right range, groups clearly marked, and anyone who can't use the item set aside. Pick someone else with one click: overrides are logged.
 - **Award in one click:** hands the item over by master loot or queues it for trade, records the win and shows the winner the "You won" toast.
 - **Configurable roll buttons:** rename them, change their `/roll` numbers, reorder them, add a **BiS** button above main spec, or add your own (up to 6).
-- **Trade timers:** every tradable item in your bags with its 2-hour timer, what's still to roll first, and what's awarded but not handed over yet. One button posts what's left to roll in raid chat.
+- **Loot timers:** every tradable item in your bags with its 2-hour timer, what's still to roll first, and what's awarded but not handed over yet. One button posts what's left to roll in raid chat.
 - **Trades handle themselves:** the trade window fills itself with the right item, and completed trades are detected, including manual ones and items the winner passes on.
 - **Trades window, the hand-over log:** every award from tonight as a short timeline: dropped, awarded to who, traded (and passed on, if the winner gave it away). Anything not handed over after a few minutes turns red, with **Mark handed over** for items given some other way.
 - **Mismatches:** flags a trade of an item nobody was awarded, and an award that was never handed over, so nothing quietly goes missing. Officers accept or dismiss each one.
@@ -94,7 +94,7 @@ Everyone in the raid should run the **same version**: the popup, the roll button
 | `/pxl reserves` | Reserves |
 | `/pxl loot` | Awards, roll history, +1s and sync |
 | `/pxl trades` | Tonight's hand-overs: who won what, whether it reached them, and anything that needs a look |
-| `/pxl bags` | Trade timers: a small pop-out of loot in your bags, its 2-hour timer and what's still to roll |
+| `/pxl timers` | Loot timers: a small pop-out of loot in your bags, its 2-hour timer and what's still to roll |
 | `/pxl settings` | Settings |
 | `/pxl missing` | Post in raid who hasn't reserved yet |
 | `/pxl minimap` | Hide or show the minimap button |

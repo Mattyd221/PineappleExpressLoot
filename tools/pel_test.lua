@@ -1579,8 +1579,66 @@ do
     check("buttons: popup range for BiS", r.by.BIS and r.by.BIS[2] == 97 and r.ms[2] == 100 and r.os == nil)
     check("buttons: choice label", PEL.Roll.choiceLabel("BIS") == "BiS" and PEL.Roll.stageName("+1 capped BiS") == "BiS with a +1")
     PEL.state.cfg.buttons = saved
+
+    -- personal sets: anyone edits theirs any time; the master looter's is in use
+    local st = {}
+    local shared = { buttons = { { id = "MS", label = "MS", roll = 100, counts = "MS" } } }
+    local mine = R.mine(st, shared)
+    check("buttons: my set starts as a copy of the rules", mine ~= shared and mine.buttons ~= shared.buttons and R.signature(mine) == R.signature(shared))
+    R.addButton(mine, "BIS")
+    check("buttons: editing mine leaves the rules alone", #shared.buttons == 1 and #mine.buttons == 2)
+    check("buttons: adopt copies mine into the rules", R.adoptButtons(shared, mine) and shared.buttons[1].id == "BIS" and shared.buttons ~= mine.buttons)
+    check("buttons: adopt again changes nothing", not R.adoptButtons(shared, mine))
+    local ml = PEL.IsMasterLooter
+    PEL.IsMasterLooter = function() return false end
+    local before = R.signature(PEL.state.cfg)
+    PEL.db.settings.rollButtons = { buttons = { { id = "MS", label = "Main", roll = 100, counts = "MS" } } }
+    check("buttons: not master looter, mine aren't used", not PEL:ApplyMyRollButtons() and R.signature(PEL.state.cfg) == before)
+    PEL.IsMasterLooter = function() return true end
+    check("buttons: master looter, mine are used", PEL:ApplyMyRollButtons() and R.buttons(PEL.state.cfg)[1].label == "Main")
+    PEL.IsMasterLooter = ml
+    PEL.state.cfg.buttons = saved
+    PEL.db.settings.rollButtons = nil
   end)
   if not okB then realprint("roll buttons: " .. tostring(errB)) fail = fail + 1 end
+end
+
+-- Roster editing: add, rename, change class, remove, clear
+do
+  local okR, errR = pcall(function()
+    local R, A = PEL.Rules, PEL.Awards
+    local savedState = PEL.state
+    PEL.state = R.newState()
+    PEL:BuildNameIndex()
+    local ml = PEL.IsMasterLooter
+    PEL.IsMasterLooter = function() return true end
+    check("roster: add cleans the name", A:AddPlayer("  form   issues ", "warrior") and PEL.state.players["Form Issues"] and PEL.state.players["Form Issues"].class == "WARRIOR")
+    check("roster: same first word is the same player", not A:AddPlayer("Form Other", "MAGE"))
+    check("roster: unknown class refused", not A:AddPlayer("Guy Diamondz", "DEATHKNIGHT"))
+    A:AddPlayer("Guy Diamondz", "")
+    R.lockWeek(PEL.state, 1, { ["Form Issues"] = { 111, 222 } })
+    PEL.state.wins["Form Issues"].msArmor = 1
+    PEL.state.log = { { id = 1, name = "Form Issues", item = 111, kind = "MS" } }
+    check("roster: rename moves weeks, wins, reserves and awards",
+      A:EditPlayer("Form Issues", "Forms Issues", "PALADIN") and not PEL.state.players["Form Issues"]
+      and PEL.state.players["Forms Issues"].class == "PALADIN" and R.weeksFor(PEL.state, "Forms Issues", 111) == 1
+      and PEL.state.wins["Forms Issues"].msArmor == 1 and PEL.state.active["Forms Issues"][222] and PEL.state.log[1].name == "Forms Issues")
+    check("roster: rename onto someone else refused", not A:EditPlayer("Forms Issues", "Guy Diamondz", "PALADIN"))
+    local arch = #PEL.state.archive
+    check("roster: remove takes them off, keeps awards, archives",
+      A:RemovePlayer("Forms Issues") and not PEL.state.players["Forms Issues"] and not PEL.state.weeks["Forms Issues"]
+      and not PEL.state.active["Forms Issues"] and #PEL.state.log == 1 and #PEL.state.archive == arch + 1 and PEL.state.archive[arch + 1].removed)
+    check("roster: clear empties it", A:ClearRoster() and next(PEL.state.players) == nil and #PEL.state.log == 1)
+    PEL.IsMasterLooter = function() return false end
+    local officer = PEL.IsOfficer
+    PEL.IsOfficer = function() return false end
+    check("roster: raiders can't edit", not A:AddPlayer("Someone", "MAGE"))
+    PEL.IsOfficer = officer
+    PEL.IsMasterLooter = ml
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+  end)
+  if not okR then realprint("roster edit: " .. tostring(errR)) fail = fail + 1 end
 end
 
 -- Minimap button: placed on the edge at the saved angle, /pxl minimap hides it
@@ -1637,7 +1695,7 @@ do
     PEL.Bags.split = function() return { {}, {}, {} }, { {} } end
     MMB.updateCount()
     check("minimap: count is loot still to roll", MMB.count == 3)
-    check("minimap: staff menu", texts() == "Open window,Roll window,Trade timers,Settings,-,Hide minimap button")
+    check("minimap: staff menu", texts() == "Open window,Roll window,Loot timers,Settings,-,Hide minimap button")
     check("minimap: trade timers shows the count", MMB.items()[3].hint == "3 to roll")
     PEL.CanManage = function() return false end
     MMB.updateCount()

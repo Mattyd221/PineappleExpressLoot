@@ -257,6 +257,8 @@ function Roll:Start(itemOrLink, seconds)
   local item = Roll.info(itemOrLink)
   if not item.id then PEL:Print("Could not read that item.") return false end
   if self.session and not self.session.closed then self:Stop() end
+  -- the master looter's own roll buttons are the ones this roll uses
+  if PEL.ApplyMyRollButtons then pcall(PEL.ApplyMyRollButtons, PEL) end
   Roll.links = Roll.links or {}
   if item.link then Roll.links[item.id] = item.link end
   nextId = nextId + 1

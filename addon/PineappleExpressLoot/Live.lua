@@ -370,7 +370,11 @@ if f then
       if C_Timer and C_Timer.After then
         C_Timer.After(2, function()
           local ok, err
-          if PEL:RealMasterLooter() then ok, err = pcall(L.send, fresh) else ok, err = pcall(L.ask) end
+          if PEL:RealMasterLooter() then
+            -- my roll buttons go out with the first copy
+            pcall(PEL.ApplyMyRollButtons, PEL)
+            ok, err = pcall(L.send, fresh)
+          else ok, err = pcall(L.ask) end
           if not ok then PEL:Print("Live update error: " .. tostring(err)) end
         end)
       end

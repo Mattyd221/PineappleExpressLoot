@@ -150,6 +150,21 @@ function PEL:CanEditRules()
   return self:IsMasterLooter() and true or false
 end
 
+-- Roll buttons are personal (Settings > Roll, editable any time); the master
+-- looter's set is the one in use. Copies mine into the shared rules when I'm
+-- master looter. Returns true if the rules changed.
+function PEL:ApplyMyRollButtons()
+  if not (self.db and self.db.settings and self.state and self.state.cfg) then return false end
+  if not self:IsMasterLooter() then return false end
+  local R = self.Rules
+  if R.adoptButtons(self.state.cfg, R.mine(self.db.settings, self.state.cfg)) then
+    self:Audit("setting", { key = "buttons", value = R.signature(self.state.cfg) })
+    self:Fire("DATA")
+    return true
+  end
+  return false
+end
+
 function PEL:RoleText()
   local o, m = self:IsOfficer(), self:IsMasterLooter()
   if o and m then return "Officer · Master looter" end
@@ -225,7 +240,7 @@ end
 -- jobs it can't do. A removed command says where its job went.
 local SECTION_ALIASES = {
   roll = "roll", reserves = "reserves", sr = "reserves", loot = "dist", dist = "dist", distribution = "dist",
-  trades = "trades", bags = "bags", autoloot = "auto", auto = "auto", settings = "prefs", prefs = "prefs",
+  trades = "trades", bags = "bags", timers = "bags", autoloot = "auto", auto = "auto", settings = "prefs", prefs = "prefs",
 }
 local MOVED = {
   award = "Distribution > All awards", void = "Distribution > All awards",
@@ -242,7 +257,7 @@ local REMOVED = {
 }
 local HELP = {
   "/pxl   open or close the window (/pl works too)",
-  "/pxl roll || reserves || loot || trades || bags || autoloot || settings   open that section in its own window",
+  "/pxl roll || reserves || loot || trades || timers || autoloot || settings   open that section in its own window",
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
   "/pxl minimap   hide or show the minimap button",

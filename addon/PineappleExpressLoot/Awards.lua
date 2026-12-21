@@ -162,6 +162,75 @@ function A:ResetPlayer(name, withWeeks)
   return true
 end
 
+----------------------------------------------------------------------
+-- Roster (Reserves > Roster): add, rename, change class, remove, clear.
+-- Same rule as awards: the master looter, or an officer outside a group.
+----------------------------------------------------------------------
+A.CLASSES = { "DRUID", "HUNTER", "MAGE", "PALADIN", "PRIEST", "ROGUE", "SHAMAN", "WARLOCK", "WARRIOR" }
+local CLASS_OK = {}
+for _, c in ipairs(A.CLASSES) do CLASS_OK[c] = true end
+
+-- "  form issues " -> "Form Issues"
+local function cleanName(name)
+  name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+  name = name:gsub("(%a)([%w']*)", function(a, b) return a:upper() .. b:lower() end)
+  return name
+end
+A.cleanName = cleanName
+
+local function rosterDone(action, detail)
+  PEL:Audit(action, detail)
+  PEL:BuildNameIndex()
+  PEL:Fire("DATA")
+  return true
+end
+
+function A:AddPlayer(name, class)
+  if not needOfficer() then return false end
+  name, class = cleanName(name), tostring(class or ""):upper()
+  if name == "" then return false, "Enter a name." end
+  if class ~= "" and not CLASS_OK[class] then return false, "Unknown class." end
+  local existing = PEL.nameIndex and PEL.nameIndex[U.key(name)]
+  if existing then return false, existing .. " is already on the roster." end
+  R.addPlayer(PEL.state, name, { class = class ~= "" and class or nil })
+  return rosterDone("roster_add", { player = name, class = class })
+end
+
+-- Save the edit card: a new name and/or class for a player on the roster.
+function A:EditPlayer(name, newName, class)
+  if not needOfficer() then return false end
+  local pl = PEL.state.players[name]
+  if not pl then return false, name .. " is not on the roster." end
+  newName, class = cleanName(newName), tostring(class or ""):upper()
+  if newName == "" then return false, "Enter a name." end
+  if class ~= "" and not CLASS_OK[class] then return false, "Unknown class." end
+  if newName ~= name then
+    -- another spelling of someone else (same first word) would merge two people
+    local other = PEL.nameIndex and PEL.nameIndex[U.key(newName)]
+    if other and other ~= name then return false, other .. " is already on the roster." end
+    local ok, why = R.renamePlayer(PEL.state, name, newName)
+    if not ok then return false, why end
+  end
+  PEL.state.players[newName].class = class ~= "" and class or nil
+  return rosterDone("roster_edit", { player = name, name = newName, class = class })
+end
+
+function A:RemovePlayer(name)
+  if not needOfficer() then return false end
+  if not R.removePlayer(PEL.state, name, "Removed by " .. PEL:Me()) then return false, name .. " is not on the roster." end
+  return rosterDone("roster_remove", { player = name })
+end
+
+-- Everyone off the roster (a fresh start). Awards stay in the log.
+function A:ClearRoster()
+  if not needOfficer() then return false end
+  local names = {}
+  for n in pairs(PEL.state.players) do names[#names + 1] = n end
+  for _, n in ipairs(names) do R.removePlayer(PEL.state, n, "Roster cleared by " .. PEL:Me()) end
+  PEL.state.active, PEL.state.counted = {}, {}
+  return rosterDone("roster_clear", { count = #names })
+end
+
 -- New tier: archives everyone, zeroes wins, uses up all weeks, clears this week's locks.
 function A:NewTier(label)
   if not needOfficer() then return false end

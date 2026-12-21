@@ -7,7 +7,7 @@ Everyday
   /pxl reserves           Reserves (alias: sr).
   /pxl loot               Distribution (aliases: dist, distribution).
   /pxl trades             Trades.
-  /pxl bags               Bags pop-out: loot in your bags not rolled yet, trade time left,
+  /pxl timers             Loot timers pop-out: loot in your bags not rolled yet, trade time left,
                           and "Announce to raid".
   /pxl autoloot           Auto-loot rules (alias: auto).
   /pxl settings           Settings (alias: prefs).

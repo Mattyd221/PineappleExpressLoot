@@ -13,7 +13,7 @@ K.ACTIONS = {
   { id = "prio",     group = "Windows", label = "Prio",          run = function() PEL.UI:Open("prio") end },
   { id = "dist",     group = "Windows", label = "Distribution",  run = function() PEL.UI:Open("dist") end },
   { id = "trades",   group = "Windows", label = "Trades",        run = function() PEL.UI:Open("trades") end },
-  { id = "bags",     group = "Windows", label = "Bags",          run = function() PEL.UI:Detach("bags") end },
+  { id = "bags",     group = "Windows", label = "Loot timers",   run = function() PEL.UI:Detach("bags") end },
   { id = "auto",     group = "Windows", label = "Auto-loot",     run = function() PEL.UI:Open("auto") end },
   { id = "closeRoll", group = "Roll", label = "Close the current roll", run = function() if PEL.Roll.session then PEL.Roll:Stop() end end },
   { id = "reroll",    group = "Roll", label = "Re-roll the current item", run = function() if PEL.Roll.session then PEL.Roll:Reroll() end end },

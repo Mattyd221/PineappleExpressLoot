@@ -32,7 +32,7 @@ sharing all talk to each other over addon messages.
 ## Features
 
 ### Rolls
-- The master looter starts a roll (Alt+Click an item in bags or the loot window, or from the Bags
+- The master looter starts a roll (Alt+Click an item in bags or the loot window, or from the Loot timers
   window). Every raider with the addon gets a **popup** with the item, what they wear in that
   slot, and one button per choice.
 - **Roll buttons are configurable** (Settings > Roll): name, `/roll` number, and whether a win
@@ -70,10 +70,10 @@ sharing all talk to each other over addon messages.
   plus ones.
 - **Trades**: awarded items queue for trade, the trade window fills itself, and completed trades
   are detected, including manual ones and items passed on by the winner.
-- **Bags / trade timers**: a compact window listing tradable loot with its 2-hour trade timer,
+- **Loot timers**: a compact window listing tradable loot with its 2-hour trade timer,
   items still to roll first, then items awarded but not traded yet.
 
-![Trade timers](docs/screens/readme_bags.png)
+![Loot timers](docs/screens/readme_bags.png)
 
 ### Sharing data
 - **Live sharing**: the master looter's data streams to everyone in the group (compressed, paced to
@@ -98,7 +98,7 @@ list.
 | `/pxl reserves` | Reserves |
 | `/pxl loot` | Distribution (awards, roll history, plus ones, sync) |
 | `/pxl trades` | Trades |
-| `/pxl bags` | Trade timers for loot in your bags |
+| `/pxl timers` | Loot timers: loot in your bags with its trade time left |
 | `/pxl settings` | Settings |
 | `/pxl missing` | Post in raid who hasn't reserved yet |
 

@@ -1029,32 +1029,28 @@ local function buildSettings(parent, defs)
   end
 
   -- Roll buttons (Dec 21): what raiders choose from, top to bottom in rank
-  -- order. Master looter only, like every guild rule. Last on the page because
-  -- the card grows with the list.
+  -- order. Everyone keeps their own set and changes it any time; the master
+  -- looter's set is the one in use (PEL:ApplyMyRollButtons). Last on the page
+  -- because the card grows with the list.
   local btn
   if defs.buttons then
     btn = { rows = {} }
     heading("Roll buttons")
     local note = label(parent, 11, C.muted)
     note:SetPoint("TOPLEFT", 2, -y)
-    note:SetText("Top to bottom is rank order. Reserve always ranks first and Pass is always offered. Raiders without the addon type the /roll.")
+    note:SetText("Your own set: change it any time. When you're master looter, yours are used; otherwise the master looter's are. Top to bottom is rank order.")
     y = y + 18
     local BROW = 32
     local card = box(parent, C.card, C.cardEdge)
     card:SetPoint("TOPLEFT", 0, -y)
     card:SetPoint("TOPRIGHT", 0, -y)
     btn.card, btn.BROW = card, BROW
-    local function summary(cfg)
-      local parts = {}
-      for _, b in ipairs(R.buttons(cfg)) do parts[#parts + 1] = b.label .. " " .. tostring(b.roll) .. " " .. (b.counts or "MS") end
-      return table.concat(parts, ", ")
-    end
+    local function mine() return R.mine(PEL.db.settings, PEL.state.cfg) end
     local function edit(fn, ...)
-      if not PEL:CanEditRules() then return end
-      local ok, why = fn(PEL.state.cfg, ...)
+      local ok, why = fn(mine(), ...)
       if ok then
-        PEL:Audit("setting", { key = "buttons", value = summary(PEL.state.cfg) })
-        PEL:Fire("DATA")
+        -- in use straight away while I'm master looter
+        if not PEL:ApplyMyRollButtons() then PEL:Fire("DATA") end
       elseif why then
         PEL:Print(why)
       end
@@ -1110,9 +1106,9 @@ local function buildSettings(parent, defs)
     btn.hint:SetPoint("LEFT", btn.addNew, "RIGHT", 12, 0)
 
     btn.refresh = function()
-      local cfg = PEL.state.cfg
+      local cfg = mine()
       local list = R.buttons(cfg)
-      local canEdit = PEL:CanEditRules()
+      local canEdit = true
       local function on(w, yes) if yes then w:Enable() else w:Disable() end end
       for i, r in ipairs(btn.rows) do
         local b = list[i]
@@ -1147,7 +1143,10 @@ local function buildSettings(parent, defs)
       on(btn.addBis, canEdit and not full)
       on(btn.addNew, canEdit and not full)
       btn.hint:SetText(full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name or number, then press Enter.")
-      btn.tag:Set("Master looter", canEdit and "green" or "red")
+      -- which set the raid rolls with right now
+      if PEL:IsMasterLooter() then btn.tag:Set("In use", "green")
+      elseif R.signature(cfg) == R.signature(PEL.state.cfg) then btn.tag:Set("Same as in use", "gray")
+      else btn.tag:Set("ML's in use", "gold") end
     end
   end
 
@@ -2090,19 +2089,116 @@ B["prio/Manual"] = function(p)
   end
 end
 
+-- Roster (Dec 21): add, rename, change class and remove players (someone who
+-- left the guild), or clear everyone. Master looter, or an officer outside a
+-- group (Awards.canEdit); everyone else reads it.
 B["reserves/Roster"] = function(p)
-  local list = newList(p, { { "Player", 0, 220 }, { "Class", 220, 140 }, { "Reserves", 360, 90 } })
+  local Aw = PEL.Awards
+  local editing, adding   -- the player's name being edited, or true when adding
+  local holder = CreateFrame("Frame", nil, p)
+  local list = newList(holder, { { "Player", 0, 220 }, { "Class", 220, 140 }, { "Reserves", 360, 90 } }, 0,
+    { buttons = { { key = "edit", x = -16, w = 56, right = true } } })
+  local count = label(p, 12, C.muted)
+  count:SetPoint("TOPLEFT", 0, -10)
+  local addBtn = button(p, "Add player", 100, 26, function() adding = true editing = nil PEL:Fire("DATA") end)
+  addBtn:SetPoint("TOPRIGHT", 0, -2)
+  local clear = confirmButton(p, "Clear roster...", 130, 26, function()
+    Aw:ClearRoster()
+    editing, adding = nil, nil
+  end)
+  clear:SetPoint("RIGHT", addBtn, "LEFT", -8, 0)
+  clear.text:SetTextColor(C.red[1], C.red[2], C.red[3])
+
+  -- the edit card
+  local card = box(p, C.bg, C.outer)
+  card:SetPoint("BOTTOMLEFT", 0, 0)
+  card:SetPoint("BOTTOMRIGHT", 0, 0)
+  card:SetHeight(128)
+  local ct = label(card, 12, C.muted)
+  ct:SetPoint("TOPLEFT", 18, -14)
+  local cn = label(card, 12, C.muted, "RIGHT")
+  cn:SetPoint("TOPRIGHT", -18, -14)
+  local nl = label(card, 12, C.muted)
+  nl:SetPoint("TOPLEFT", 18, -38)
+  nl:SetText("Name")
+  local fName = inputBox(card, 180)
+  fName:SetPoint("TOPLEFT", 18, -56)
+  local cl = label(card, 12, C.muted)
+  cl:SetPoint("TOPLEFT", 214, -38)
+  cl:SetText("Class")
+  local fClass = dropdown(card, 120, 24, function()
+    local o = { { value = "", text = "Unknown" } }
+    for _, c in ipairs(Aw.CLASSES) do o[#o + 1] = { value = c, text = c:sub(1, 1) .. c:sub(2):lower() } end
+    return o
+  end)
+  fClass:SetPoint("TOPLEFT", 214, -56)
+  local function done(ok, why)
+    if ok then editing, adding = nil, nil PEL:Fire("DATA")
+    elseif why then PEL:Print(why) end
+  end
+  local save = button(card, "Save", 90, 30, function()
+    if adding then done(Aw:AddPlayer(fName:GetText(), fClass:GetValue()))
+    elseif editing then done(Aw:EditPlayer(editing, fName:GetText(), fClass:GetValue())) end
+  end, true)
+  save:SetPoint("BOTTOMLEFT", 18, 14)
+  local cancel = button(card, "Cancel", 90, 30, function() editing, adding = nil, nil PEL:Fire("DATA") end)
+  cancel:SetPoint("LEFT", save, "RIGHT", 8, 0)
+  local remove = confirmButton(card, "Remove player", 140, 30, function()
+    if editing then done(Aw:RemovePlayer(editing)) end
+  end)
+  remove:SetPoint("BOTTOMRIGHT", -18, 14)
+  remove.text:SetTextColor(C.red[1], C.red[2], C.red[3])
+  fName:SetScript("OnEnterPressed", function(self) self:ClearFocus() save:Click() end)
+  fName:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  local shownFor
+
   return function()
-    local rows = {}
+    if PEL.UI.pendingRosterEdit then editing = PEL.UI.pendingRosterEdit adding = nil PEL.UI.pendingRosterEdit = nil end
+    local can = Aw.canEdit()
+    if not can then editing, adding = nil, nil end
+    if editing and not PEL.state.players[editing] then editing = nil end
+    local open = can and (editing or adding)
+    holder:ClearAllPoints()
+    holder:SetPoint("TOPLEFT", 0, -36)
+    holder:SetPoint("BOTTOMRIGHT", 0, open and 140 or 0)
+    card:SetShown(open and true or false)
+    addBtn:SetShown(can)
+    clear:SetShown(can)
+    -- fill the card only when it opens, so an update arriving mid-edit keeps your typing
+    local target = open and (adding and "+add" or editing) or nil
+    if open and target ~= shownFor then
+      if adding then
+        ct:SetText("ADD PLAYER")
+        cn:SetText("Softres imports add players too")
+        fName:SetText("")
+        fClass:SetValue("")
+        remove:Hide()
+      else
+        local pl = PEL.state.players[editing]
+        ct:SetText("EDITING " .. editing:upper())
+        cn:SetText("Removing keeps their awards; weeks and +1s go to the reset history")
+        fName:SetText(editing)
+        fClass:SetValue(pl and pl.class or "")
+        remove:Show()
+      end
+    end
+    shownFor = target
+    if not open then closeMenu() end
+    local rows, n = {}, 0
     for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
       local pl = PEL.state.players[name]
-      rows[#rows + 1] = {
+      n = n + 1
+      local row = {
         classColor(pl.class) .. name .. "|r",
         (pl.class and pl.class ~= "") and (pl.class:sub(1, 1) .. pl.class:sub(2):lower()) or hex(C.red) .. "Unknown|r",
         tostring(#activeItems(name)),
+        selected = (editing == name) or nil,
       }
+      if can then row.btn = { edit = { text = "Edit", fn = function() editing = name adding = nil PEL:Fire("DATA") end } } end
+      rows[#rows + 1] = row
     end
-    if #rows == 0 then rows[1] = { hex(C.muted) .. "No players yet. Import a Softres.it string first.|r" } end
+    count:SetText(n .. (n == 1 and " player" or " players"))
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "No players yet. Import a Softres.it string, or add one.|r" } end
     list:Set(rows)
   end
 end
@@ -3344,7 +3440,7 @@ local SECTIONS = {
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
   { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
-  { key = "bags", label = "Bags", ml = true, popout = true, tabs = { "Bags" } },
+  { key = "bags", label = "Loot timers", ml = true, popout = true, tabs = { "Bags" } },
   { key = "auto", label = "Auto-loot", ml = true, tabs = { "Rules" } },
   { key = "prefs", label = "Settings", tabs = { "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } },
 }
@@ -4026,7 +4122,7 @@ function UI:BuildBags()
   mark:SetPoint("TOPLEFT", 6, -5)
   local title = label(f, 12, C.text)
   title:SetPoint("LEFT", mark, "RIGHT", 5, 0)
-  title:SetText("Trade timers")
+  title:SetText("Loot timers")
   local close = CreateFrame("Button", nil, f)
   close:SetSize(18, 18)
   close:SetPoint("TOPRIGHT", -3, -2)

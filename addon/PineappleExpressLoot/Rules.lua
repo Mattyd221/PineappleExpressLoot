@@ -62,6 +62,46 @@ local function own(cfg)
   return cfg.buttons
 end
 
+-- Everyone keeps their own roll buttons (PineappleLootDB.settings.rollButtons,
+-- a small cfg-shaped table) and can change them any time. The shared rules
+-- (state.cfg) always carry the master looter's: theirs are copied in when they
+-- are master looter, and everyone else follows that copy.
+local ROLL_KEYS = { "msRoll", "osRoll", "tmRoll" }
+local function copyButtons(list)
+  local out = {}
+  for i, b in ipairs(list or {}) do
+    out[i] = { id = b.id, label = b.label, roll = b.roll, counts = b.counts }
+  end
+  return out
+end
+
+function M.signature(cfg)
+  local parts = {}
+  for _, b in ipairs(M.buttons(cfg)) do
+    parts[#parts + 1] = tostring(b.id) .. ":" .. tostring(b.label) .. ":" .. tostring(b.roll) .. ":" .. tostring(b.counts or "MS")
+  end
+  return table.concat(parts, ",")
+end
+
+-- The player's own set; made from the shared rules the first time.
+function M.mine(settings, shared)
+  if type(settings.rollButtons) ~= "table" then
+    local src = shared or M.defaults
+    local t = { buttons = copyButtons(M.buttons(src)) }
+    for _, k in ipairs(ROLL_KEYS) do t[k] = src[k] end
+    settings.rollButtons = t
+  end
+  return settings.rollButtons
+end
+
+-- Copy a set of buttons into the shared rules. True if anything changed.
+function M.adoptButtons(dst, src)
+  if M.signature(dst) == M.signature(src) then return false end
+  dst.buttons = copyButtons(M.buttons(src))
+  for _, k in ipairs(ROLL_KEYS) do if src[k] ~= nil then dst[k] = src[k] end end
+  return true
+end
+
 function M.button(cfg, id)
   for i, b in ipairs(M.buttons(cfg)) do if b.id == id then return b, i end end
 end
@@ -357,6 +397,35 @@ function M.reset(state, names, opts)
       end
     end
   end
+end
+
+-- Roster editing (Dec 21). Removing a player (left the guild) takes them off
+-- the roster with their weeks, wins and this week's reserves; a snapshot goes
+-- to the archive first and their awards stay in the log.
+local PER_PLAYER = { "players", "wins", "weeks", "spent", "active", "counted" }
+
+function M.removePlayer(state, name, label)
+  if not state.players[name] then return false end
+  local snap = { name = name, label = label or "Removed", removed = true,
+                 class = state.players[name].class, wins = {}, weeks = {} }
+  for k, v in pairs(state.wins[name] or {}) do snap.wins[k] = v end
+  for id in pairs(state.weeks[name] or {}) do snap.weeks[id] = M.weeksFor(state, name, id) end
+  state.archive[#state.archive + 1] = snap
+  for _, k in ipairs(PER_PLAYER) do if state[k] then state[k][name] = nil end end
+  return true
+end
+
+-- Rename a player (a character rename, a typo from an import): everything
+-- they have moves with them, awards included. Refused if the new name is taken.
+function M.renamePlayer(state, old, new)
+  if not state.players[old] then return false, "not on the roster" end
+  if old == new then return true end
+  if state.players[new] then return false, new .. " is already on the roster" end
+  for _, k in ipairs(PER_PLAYER) do
+    if state[k] then state[k][new], state[k][old] = state[k][old], nil end
+  end
+  for _, e in ipairs(state.log or {}) do if e.name == old then e.name = new end end
+  return true
 end
 
 -- Convenience: reset everyone and clear the current week's locks.
