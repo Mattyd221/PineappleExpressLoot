@@ -1,0 +1,66 @@
+# Changelog
+
+## 1.0.0 (December 2026)
+
+The first public release of Pineapple Express Loot: the Pineapple Express loot system for master-loot raids on WoW Forever (client 1.60).
+
+### Reserves and weeks
+- Import soft reserves from Softres.it (paste the export, or fetch by raid id on the website).
+- 2 reserves per raider by default (configurable).
+- Weeks are counted per raider, per item, per raid week, and carry over through skipped weeks and swaps.
+- Weighted Reserve roll by weeks: 1–100, 20–120, 50–150, 90–190, 140–240, 200–300 (6 weeks cap).
+- Re-importing the same week replaces that week's reserves; importing the same list twice changes nothing.
+- A win spends that item's weeks. History is never deleted.
+
+### Rolls
+- Roll popup for every raider: the item, what you wear in that slot, your choices, and a live roll list grouped in the order the loot will go.
+- Reserve button only on items you reserved, showing your weighted range.
+- Configurable roll buttons: name, `/roll` number, what a win counts as (MS, OS or Transmog) and rank order. Up to 6, plus Reserve and Pass.
+- Optional BiS button that ranks above main spec and counts as a main spec win.
+- Raiders without the addon can roll with the `/roll` number from the raid message.
+- Change your choice to Pass any time, or to another choice before you roll.
+- Players whose class can't use the item are set aside, not ranked.
+- Master looter Roll window: suggested winner, range check on every roll, one-click overrides (logged), Award, re-roll, close and cancel.
+- Award by master loot or by trade, with the "You won" toast for the winner.
+- Start a roll with Alt+Click in your bags or the loot window.
+
+### Win caps
+- 1 main spec armor win and 1 main spec weapon or trinket win before a +1. A +1 raider rolls behind everyone, off spec included.
+- 2 reserve wins. Off spec and transmog are unlimited.
+- Officers reset +1s and weeks when they choose, for one raider or everyone.
+- Prio stages are available but off by default.
+
+### Distribution
+- Award log, last wins and +1s for everyone to read.
+- Roll history: every roll made on an awarded item, not just the winner's.
+- Master looter edits awards and +1s during the raid; officers can fix them afterwards, outside a group.
+
+### Trades
+- Trade timers pop-out: tradable loot in your bags with its 2-hour timer, what's still to roll, and what's awarded but not handed over. One click posts what's left to roll in raid chat.
+- Trades window: tonight's hand-overs as a timeline, from drop to award to trade, including items the winner passes on.
+- Trade window fills itself with the right item; completed trades are detected, manual ones included.
+- Mismatches: trades nobody was awarded, and awards never handed over, for officers to accept or dismiss.
+
+### Sharing and sync
+- Live sharing: the master looter's data reaches everyone in the group automatically.
+- Officers merge it part by part; anything they changed themselves is kept, with undo.
+- Export string (`PXL1:`) for the companion website and for officers, with a review of every difference before importing.
+
+### Raid chat and whispers
+- Roll start, countdown and award announcements, listing every `/roll` number.
+- Boss loot announcements with who reserved each item.
+- `!sr` and `!plusone` whispers to the master looter.
+- `/pxl missing` posts who hasn't reserved yet.
+
+### Interface
+- Compact dark-and-gold window with a section menu; roles decide what each raider sees.
+- Only the master looter changes guild rules; every change is logged and shared.
+- Minimap button: round pixel badge with a count of loot still to roll, a quick menu on click, the main window on right-click, and drag to move. `/pxl minimap` hides it.
+- Addon list icon.
+- Keybindings for every window and roll action, settings profiles, a scale grip and Escape-to-close on every window.
+- Correct item quality colours, even for items the game hasn't loaded yet.
+
+### Also included
+- Auto-loot rules for the loot window.
+- BiS lists from WoWSims data (bundled), and OneForAll lists if you have that addon.
+- Optional self-hosted companion website for raiders and officers (see `web/`).
