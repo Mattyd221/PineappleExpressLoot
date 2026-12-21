@@ -3680,7 +3680,15 @@ local function newSectionView(parent, sec, opts)
   return view
 end
 
-local function titleBar(frame, text)
+-- The addon's version from the TOC, e.g. "v1.0.7" (nil if the game won't say).
+local function addonVersion()
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local ok, v = pcall(function() return get and get("PineappleExpressLoot", "Version") end)
+  if ok and type(v) == "string" and v ~= "" then return "v" .. v end
+end
+UI.addonVersion = addonVersion
+
+local function titleBar(frame, text, withVersion)
   local title = CreateFrame("Frame", nil, frame)
   title:SetPoint("TOPLEFT")
   title:SetPoint("TOPRIGHT")
@@ -3692,8 +3700,17 @@ local function titleBar(frame, text)
   local tt = label(title, 13, C.text)
   tt:SetPoint("LEFT", mark, "RIGHT", 6, 0)
   tt:SetText(text)
+  local after = tt
+  -- the version, small and muted right after the title (main window only)
+  local ver = withVersion and addonVersion()
+  if ver then
+    local vt = label(title, 10, C.muted)
+    vt:SetPoint("BOTTOMLEFT", tt, "BOTTOMRIGHT", 6, 0)
+    vt:SetText(ver)
+    after = vt
+  end
   local rolePill = chip(title, "", "gold")
-  rolePill:SetPoint("LEFT", tt, "RIGHT", 10, 0)
+  rolePill:SetPoint("LEFT", after, "RIGHT", 10, 0)
   local close = CreateFrame("Button", nil, title)
   close:SetSize(20, 20)
   close:SetPoint("RIGHT", -4, 0)
@@ -3905,7 +3922,7 @@ function UI:Build()
     f:HookScript("OnShow", function(self) pcall(self.SetPropagateKeyboardInput, self, true) UI.resetQualityRetry() end)
   end
 
-  self.role = titleBar(f, "Pineapple Express Loot")
+  self.role = titleBar(f, "Pineapple Express Loot", true)
 
   local side = CreateFrame("Frame", nil, f)
   side:SetPoint("TOPLEFT", 0, -28)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.8 (December 2026)
+
+- The main window's title bar shows the addon version (for example v1.0.8), small and grey after the name.
+
 ## 1.0.7 (December 2026)
 
 - Game panels (character window, spellbook, talents and others) now open over the Pineapple Express Loot windows. The PXL windows come back on top when you click inside one, close the panel, or open a PXL window again. The raider roll popup still stays on top.

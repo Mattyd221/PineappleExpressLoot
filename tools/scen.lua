@@ -4,6 +4,7 @@ sim.install()
 local base = os.getenv("PEL_ADDON") or "../addon/PineappleExpressLoot/"
 _G.PEL_TEST = {}
 function UnitName() return "Form" end
+function GetAddOnMetadata(_, k) if k == "Version" then return "1.0.8" end end
 function UnitClass() return "Druid", "DRUID" end
 function IsInGuild() return false end
 function IsInRaid() return false end
