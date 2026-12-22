@@ -84,7 +84,7 @@ elseif sec == "raider" then
 elseif sec == "raiderdist" then
   sec, tab = "dist", "All awards"
 elseif sec == "raiderset" then
-  sec, tab = "prefs", "Keybindings"
+  sec, tab = "prefs", (tab ~= "x" and tab) or "Keybindings"
 end
 -- minimenu/x: the minimap button's menu (master looter, 3 items still to roll).
 -- The badge itself is a texture the sim can't draw; the mockup pastes it on.

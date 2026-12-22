@@ -115,8 +115,17 @@ do
   check("list sorted default first", P.list()[1] == "Default")
   PEL.db.settings.officers = PEL.db.settings.officers or {}
   P.New("Tmp")
-  check("officers untouched by profiles", PEL.db.settings.officers ~= nil and PEL.db.settings.officerRankIndex == 1)
+  check("officers untouched by profiles", PEL.db.settings.officers ~= nil)
   P.Switch("Default")
+  do -- officer = guild master, Officer, and the rank below Officer (rank index 0-2)
+    local oIG, oGGI, oRole = IsInGuild, GetGuildInfo, PEL.db.roleOverride
+    PEL.db.roleOverride = nil
+    IsInGuild = function() return true end
+    local function asRank(r) GetGuildInfo = function() return "Pineapple Express", "x", r end return PEL:IsOfficer() end
+    check("guild ranks 0-2 are officers", asRank(0) and asRank(1) and asRank(2))
+    check("guild rank 3 is a raider", not asRank(3))
+    IsInGuild, GetGuildInfo, PEL.db.roleOverride = oIG, oGGI, oRole
+  end
 end
 realprint(pass .. " passed, " .. fail .. " failed (keys/profiles)")
 
@@ -179,6 +188,19 @@ do -- game panels (character window) open over our windows, and a click brings o
   IsMouseButtonDown = nil
 end
 hooksecurefunc = nil
+do -- raiders see every settings tab except the master looter's own two (Dec 22)
+  local sec = { key = "prefs", tabs = { "General", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } }
+  local oldRole, oldPrio = PEL.db.roleOverride, PEL.state.cfg.prioEnabled
+  PEL.db.roleOverride = "raider"
+  PEL.state.cfg.prioEnabled = false
+  local t = table.concat(PEL.UI.visibleTabs(sec), ",")
+  check("raider settings tabs", t == "General,Roll,Reserves,Distribution,Keybindings,Profiles")
+  PEL.state.cfg.prioEnabled = true
+  check("raider sees Prio settings when prio is on", table.concat(PEL.UI.visibleTabs(sec), ","):find("Prio") ~= nil)
+  PEL.db.roleOverride = "officer"
+  check("officer still sees all settings tabs", #PEL.UI.visibleTabs(sec) == 9)
+  PEL.db.roleOverride, PEL.state.cfg.prioEnabled = oldRole, oldPrio
+end
 PEL.state.cfg.weekCap = PEL.state.cfg.weekCap
 for _, sec in ipairs({"roll","reserves","dist","trades"}) do
   for _, tab in ipairs({"By player","By item","Import","Settings","Roll order","Last wins","Tonight"}) do

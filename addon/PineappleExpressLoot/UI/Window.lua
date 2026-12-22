@@ -1135,7 +1135,7 @@ local function buildSettings(parent, defs)
     heading("Roll buttons")
     local note = label(parent, 11, C.muted)
     note:SetPoint("TOPLEFT", 2, -y)
-    note:SetText("Your own set: change it any time. When you're master looter, yours are used; otherwise the master looter's are. Top to bottom is rank order.")
+    note:SetText("What raiders choose from. Only the master looter changes them. Top to bottom is rank order.")
     y = y + 18
     local BROW = 32
     local card = box(parent, C.card, C.cardEdge)
@@ -1144,6 +1144,8 @@ local function buildSettings(parent, defs)
     btn.card, btn.BROW = card, BROW
     local function mine() return R.mine(PEL.db.settings, PEL.state.cfg) end
     local function edit(fn, ...)
+      -- master looter only (Brenden, Dec 22), like the other guild rules
+      if not PEL:CanEditRules() then if btn.refresh then btn.refresh() end return end
       local ok, why = fn(mine(), ...)
       if ok then
         -- in use straight away while I'm master looter
@@ -1203,9 +1205,11 @@ local function buildSettings(parent, defs)
     btn.hint:SetPoint("LEFT", btn.addNew, "RIGHT", 12, 0)
 
     btn.refresh = function()
-      local cfg = mine()
+      -- the master looter edits their own set (which is the one in use);
+      -- everyone else sees the set in use, locked
+      local canEdit = PEL:CanEditRules()
+      local cfg = canEdit and mine() or PEL.state.cfg
       local list = R.buttons(cfg)
-      local canEdit = true
       local function on(w, yes) if yes then w:Enable() else w:Disable() end end
       for i, r in ipairs(btn.rows) do
         local b = list[i]
@@ -1216,6 +1220,8 @@ local function buildSettings(parent, defs)
           r.counts:SetValue(b.counts or "MS")
           if r.name.EnableMouse then r.name:EnableMouse(canEdit) r.roll:EnableMouse(canEdit) end
           if not canEdit then r.name:ClearFocus() r.roll:ClearFocus() end
+          local tc = canEdit and C.text or C.muted
+          if r.name.SetTextColor then r.name:SetTextColor(tc[1], tc[2], tc[3]) r.roll:SetTextColor(tc[1], tc[2], tc[3]) end
           -- the built-in MS button always counts as MS and can't be removed
           on(r.counts, canEdit and b.id ~= "MS")
           on(r.up, canEdit and i > 1)
@@ -1239,11 +1245,10 @@ local function buildSettings(parent, defs)
       if hasBis then btn.addNew:SetPoint("LEFT", 32, 0) else btn.addNew:SetPoint("LEFT", btn.addBis, "RIGHT", 6, 0) end
       on(btn.addBis, canEdit and not full)
       on(btn.addNew, canEdit and not full)
-      btn.hint:SetText(full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name or number, then press Enter.")
-      -- which set the raid rolls with right now
-      if PEL:IsMasterLooter() then btn.tag:Set("In use", "green")
-      elseif R.signature(cfg) == R.signature(PEL.state.cfg) then btn.tag:Set("Same as in use", "gray")
-      else btn.tag:Set("ML's in use", "gold") end
+      btn.addBis:SetShown(canEdit and not hasBis)
+      btn.addNew:SetShown(canEdit)
+      btn.hint:SetText(not canEdit and "" or full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name or number, then press Enter.")
+      btn.tag:Set("Master looter", canEdit and "green" or "red")
     end
   end
 
@@ -1645,18 +1650,24 @@ B["dist/Roll history"] = function(p)
 end
 
 B["dist/All awards"] = function(p)
-  local filter = "Everyone"
+  local filter = "All"
   local editing, adding   -- the award being edited, or true when adding
   local holder = CreateFrame("Frame", nil, p)
   local list = newList(holder, { { "Item", 62, 250 }, { "Player", 320, 130 }, { "Type", 450, 90 }, { "Weeks used", 540, 90 }, { "Date", 640, 80 } }, 0,
     { rowH = 52, icon = true, buttons = { { key = "edit", x = -16, w = 56, right = true } } })
+  -- All: one row per player, a column per win type (the full list is under each type)
+  local SUM_KINDS = { { "RESERVE", "Reserve" }, { "MS", "MS" }, { "OS", "OS" }, { "TM", "TM" }, { "DE", "DE" } }
+  local sumCols = { { "Player", 0, 200 } }
+  for i, k in ipairs(SUM_KINDS) do sumCols[#sumCols + 1] = { k[2], 220 + (i - 1) * 90, 70, "CENTER" } end
+  sumCols[#sumCols + 1] = { "Total", 220 + #SUM_KINDS * 90, 70, "CENTER" }
+  local sumList = newList(holder, sumCols, 0, { rowH = 40 })
 
   -- filter chips
   local fl = label(p, 13, C.muted)
   fl:SetPoint("TOPLEFT", 0, -8)
   fl:SetText("Filter")
   local chips, prev = {}, nil
-  for _, name in ipairs({ "Everyone", "Reserve", "MS", "OS", "TM" }) do
+  for _, name in ipairs({ "All", "Reserve", "MS", "OS", "TM", "DE" }) do
     local b = button(p, name, 70, 26, function() filter = name PEL:Fire("AWARDS") end)
     if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("LEFT", fl, "RIGHT", 12, 0) end
     chips[name] = b
@@ -1770,9 +1781,38 @@ B["dist/All awards"] = function(p)
     end
     shownFor = target
     if not open then closeMenu() end
+    if filter == "All" then
+      list.card:Hide() sumList.card:Show()
+      local by, names = {}, {}
+      for _, e in ipairs(PEL.Awards:Entries()) do
+        local t = by[e.name]
+        if not t then t = { total = 0 } by[e.name] = t names[#names + 1] = e.name end
+        t[e.kind] = (t[e.kind] or 0) + 1
+        t.total = t.total + 1
+      end
+      table.sort(names, function(a, b)
+        if by[a].total ~= by[b].total then return by[a].total > by[b].total end
+        return a < b
+      end)
+      local srows = {}
+      for _, n in ipairs(names) do
+        local pl = PEL.state.players[n]
+        local row = { classColor(pl and pl.class) .. n .. "|r" }
+        for _, k in ipairs(SUM_KINDS) do
+          local c = by[n][k[1]] or 0
+          row[#row + 1] = c > 0 and tostring(c) or (hex(C.muted) .. "\226\128\148|r")
+        end
+        row[#row + 1] = hex(C.gold) .. by[n].total .. "|r"
+        srows[#srows + 1] = row
+      end
+      if #srows == 0 then srows[1] = { hex(C.muted) .. "No awards yet.|r" } end
+      sumList:Set(srows)
+      return
+    end
+    list.card:Show() sumList.card:Hide()
     local rows = {}
     for _, e in ipairs(PEL.Awards:Entries()) do
-      local kindOk = (filter == "Everyone") or (filter == "Reserve" and e.kind == "RESERVE") or (filter == e.kind)
+      local kindOk = (filter == "Reserve" and e.kind == "RESERVE") or (filter == e.kind)
       if kindOk then
         local pl = PEL.state.players[e.name]
         local ck = ({ RESERVE = "reserve", MS = "ms", OS = "os", TM = "tm" })[e.kind] or "gray"
@@ -3312,7 +3352,10 @@ B["prefs/Keybindings"] = function(p)
     groups[a.group] = groups[a.group] or {}
     table.insert(groups[a.group], a)
   end
+  local rollParts = {}   -- the Roll tools heading and card: master looter only (Dec 22)
   local function refresh()
+    local ml = PEL:IsMasterLooter()
+    for _, w in ipairs(rollParts) do w:SetShown(ml and true or false) end
     for _, r in ipairs(rows) do
       local key = K.map()[r.a.id]
       if listening == r.a.id then r.key:SetText("Press a key...") r.key.tone = "active"
@@ -3332,6 +3375,7 @@ B["prefs/Keybindings"] = function(p)
     card:SetPoint("TOPLEFT", 0, -y)
     card:SetPoint("TOPRIGHT", 0, -y)
     card:SetHeight(#list * ROW + 2)
+    if g == "Roll" then rollParts[1], rollParts[2] = h, card end
     for i, a in ipairs(list) do
       local top = -(1 + (i - 1) * ROW)
       if i > 1 then hline(card, C.rowLine, top) end
@@ -3364,6 +3408,8 @@ B["prefs/Keybindings"] = function(p)
     y = y + #list * ROW + 2 + 10
   end
   PEL:On("PROFILE", function() if p:IsShown() then refresh() end end)
+  PEL:On("ROLE", function() if p:IsShown() then refresh() end end)
+  UI.keyRollParts = rollParts
   return refresh
 end
 
@@ -4012,14 +4058,17 @@ end
 local TAB_ACCESS = {
   ["reserves/Roster"] = "staff", ["reserves/Import"] = "staff",
   ["dist/Sync"] = "staff",
-  -- officers and the master looter see the rule tabs; only the master looter changes them
-  ["prefs/Roll"] = "staff", ["prefs/Reserves"] = "staff", ["prefs/Distribution"] = "staff", ["prefs/Prio"] = "staffPrio",
-  ["prefs/Announcements"] = "staff", ["prefs/Master looter"] = "staff", ["prefs/Profiles"] = "staff",
+  -- everyone sees the guild rule tabs (read only unless master looter) and
+  -- their own profiles; Announcements and Master looter only do anything
+  -- while you're master looter, and becoming master looter shows them
+  ["prefs/Prio"] = "prio",
+  ["prefs/Announcements"] = "staff", ["prefs/Master looter"] = "staff",
 }
 local function prioOn() return PEL.Prio and PEL.Prio.enabled() end
 local function can(need)
   if need == "officer" then return PEL:IsOfficer() end
   if need == "staffPrio" then return PEL:CanManage() and prioOn() end
+  if need == "prio" then return prioOn() and true or false end
   if need == "staff" then return PEL:CanManage() end
   return true
 end

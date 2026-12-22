@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.10 (December 2026)
+
+- Raiders now see the Roll, Reserves, Distribution and Profiles settings tabs, plus Prio while prio is on. Guild rules stay locked for anyone but the master looter. Announcements and Master looter stay hidden, since they only matter while you're master looter.
+- Distribution > All awards: "Everyone" is now "All". It shows one row per player with a column for each win type (Reserve, MS, OS, TM, DE) and a total. Reserve, MS, OS, TM and the new DE filter still list every award.
+- Officers are now the top three guild ranks: guild master, Officer and the rank below Officer.
+- Roll buttons can only be changed by the master looter, like the other guild rules. Everyone else sees the buttons in use, locked.
+- Settings > Keybindings: Roll tools (close roll, re-roll, announce) only show for the master looter.
+
 ## 1.0.9 (December 2026)
 
 - Fixed: "Bags.lua:85: attempt to call a nil value" errors and an empty Loot timers window. This client only offers the newer item-info call, so the addon now falls back to it everywhere. Items the game hasn't loaded yet still count as blue or purple from their link colour.

@@ -37,7 +37,6 @@ local function newDB()
     schema = 1,
     state = R.newState(),
     settings = {
-      officerRankIndex = 1,        -- guild rank index at or below this counts as officer (0 = guild master)
       officers = {},               -- extra officers by name key
       prefs = { highlightMine = true, showWeeks = true },
     },
@@ -52,6 +51,7 @@ function PEL:Init()
   db.state = db.state or R.newState()
   db.settings = db.settings or newDB().settings
   db.settings.officers = db.settings.officers or {}
+  db.settings.officerRankIndex = nil   -- old saved cutoff (was 1); the guild's rule is fixed in code now
   db.settings.prefs = db.settings.prefs or {}
   db.audit = db.audit or {}
   db.ui = db.ui or {}
@@ -96,6 +96,9 @@ end
 -- Master looter = you are the master looter of the group.
 -- /pl role officer|raider|auto overrides both for testing the raider view.
 ----------------------------------------------------------------------
+-- Guild ranks that count as officer: guild master (0), Officer (1) and the
+-- rank below Officer (2). Brenden, Dec 22.
+PEL.OFFICER_MAX_RANK = 2
 function PEL:IsOfficer()
   local o = self.db and self.db.roleOverride
   if o == "officer" then return true end
@@ -103,7 +106,7 @@ function PEL:IsOfficer()
   if self.db.settings.officers[U.key(UnitName("player"))] then return true end
   if IsInGuild and IsInGuild() and GetGuildInfo then
     local _, _, rankIndex = GetGuildInfo("player")
-    if rankIndex and rankIndex <= (self.db.settings.officerRankIndex or 1) then return true end
+    if rankIndex and rankIndex <= PEL.OFFICER_MAX_RANK then return true end
   end
   return false
 end
