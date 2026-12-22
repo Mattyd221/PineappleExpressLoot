@@ -73,7 +73,7 @@ jobs:
           META=$(jq -n --rawfile log notes.md --arg name "Pineapple Express Loot v$VERSION" --argjson ids "$IDS" \
             '{changelog: $log, changelogType: "markdown", displayName: $name, gameVersions: $ids, releaseType: "release"}')
           curl -sS --fail-with-body -H "X-Api-Token: $CF_API_KEY" \
-            -F "metadata=$META" \
+            --form-string "metadata=$META" \
             -F "file=@PineappleExpressLoot-v$VERSION.zip" \
             "$CF_API/projects/$CF_PROJECT_ID/upload-file"
           echo
