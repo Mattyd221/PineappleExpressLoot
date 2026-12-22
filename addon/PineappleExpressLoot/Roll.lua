@@ -660,6 +660,11 @@ function Roll.myRanges(itemId)
   local me = PEL:Canonical(UnitName and UnitName("player") or "")
   local st = PEL.state
   local reserved = st.active[me] and st.active[me][itemId]
+  -- 2 reserve wins (the cap) and Reserve is done for the tier: no Reserve button,
+  -- you roll MS like everyone else (Brenden, Dec 22)
+  local w = st.wins and st.wins[me]
+  local capped = reserved and w and (tonumber(w.reserve) or 0) >= (tonumber(st.cfg.maxReserveWins) or 2)
+  if capped then reserved = nil end
   local weeks = reserved and math.max(R.weeksFor(st, me, itemId), 1) or 0
   local base = st.cfg.baseRoll
   local res = reserved and { R.rollRange(weeks, st.cfg) } or nil

@@ -225,6 +225,31 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
     local o = table.concat(order, ",")
     check("OS +1: plain OS, then MS +1, then OS +1", o == "OS:Bb,+1 capped MS:Cc,+1 capped OS:Aa", o)
     check("OS +1 stage name", PEL.Roll.stageName("+1 capped OS") == "Off spec with a +1")
+    -- 2 reserve wins: a Reserve click is a plain MS roll (Dec 22, guild loot rules)
+    st.active.Bb = { [1] = true }
+    st.weeks.Bb = { [1] = 5 }
+    st.wins.Bb.reserve = 2
+    local ev2 = R.evaluate(st, { id = 1, category = "armor" }, { "Bb" }, { Bb = "RES" })
+    local s2 = ev2.stages[1]
+    check("capped reserve rolls plain MS 1-100", s2 and s2.label == "MS" and s2.players[1].min == 1 and s2.players[1].max == 100)
+    -- weeks are per item and kept: a reserve win spends only that item's weeks
+    st.cfg.consumeWeeksOnWin = true
+    st.weeks.Bb = { [1] = 4, [2] = 3 }
+    st.spent.Bb = nil
+    R.recordWin(st, "Bb", { id = 1, category = "armor" }, "RESERVE")
+    check("a reserve win spends only that item's weeks", R.weeksFor(st, "Bb", 1) == 0 and R.weeksFor(st, "Bb", 2) == 3)
+  end
+  do -- and the Reserve button is gone for them
+    local st, me = PEL.state, PEL:Canonical(UnitName and UnitName("player") or "")
+    if me and me ~= "" and st.players[me] then
+      local oA, oW = st.active[me], st.wins[me] and st.wins[me].reserve
+      st.active[me] = { [424242] = true }
+      st.wins[me].reserve = 2
+      check("no Reserve button after 2 reserve wins", PEL.Roll.myRanges(424242).reserved == false)
+      st.wins[me].reserve = 0
+      check("Reserve button before the cap", PEL.Roll.myRanges(424242).reserved == true)
+      st.active[me], st.wins[me].reserve = oA, oW
+    end
   end
   check("faq: a click locks you in, Pass only", ft:find("locks you in. The only change you can make is to Pass.", 1, true) ~= nil)
   check("faq: 4-hour trade limit and Discord signups", ft:find("4 hours", 1, true) and ft:find("Discord", 1, true) and not ft:find("2-hour", 1, true))
@@ -983,7 +1008,11 @@ do
     check("reserver choosing MS: 1-100, not the reserve stage", e and e.min == 1 and e.max == 100 and not res.stages[1].label:find("^Reserve"))
     local res2 = R.evaluate(st, item, { "Bb" }, { Bb = "RES" })
     local e2 = res2.stages[1].players[1]
-    check("reserver choosing Reserve: weighted range", e2.min == 50 and e2.max == 150)
+    -- weighted only while the reserve counts; a reserve that doesn't (not in prio,
+    -- or 2 reserve wins) is plain MS (Dec 22, guild loot rules)
+    local inRes = res2.stages[1].label:find("^Reserve") ~= nil
+    check("reserver choosing Reserve: weighted range in the reserve stage, else plain MS",
+          (inRes and e2.min == 50 and e2.max == 150) or (not inRes and e2.min == 1 and e2.max == 100))
     local res3 = R.evaluate(st, item, { "Aa" }, { Aa = "RES" })
     check("Reserve from someone who didn't reserve rolls 1-100", res3.stages[1].players[1].max == 100)
   end

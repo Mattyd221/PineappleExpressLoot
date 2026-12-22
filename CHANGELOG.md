@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.16 (December 2026)
+
+- Reserve wins cap at 2 for the tier: after a raider's 2nd reserve win the Reserve button no longer shows, and they roll MS like everyone else until officers reset. A Reserve that doesn't count (cap reached, or not in prio) now rolls plain MS 1-100 instead of the weighted range.
+- Loot Rules and FAQ follow the guild's loot rules: only reserve from bosses your team has killed, weeks only count on this week's reserves, weeks are kept on every item you've reserved, after a win you can swap to any reserve the following week, alternates reserve in 1 signup a week, shields and off-hands count as armor. New FAQ entries: why a weighted roll, missing the deadline, off spec reserves, the 2-win limit, alternates, suggesting improvements.
+
 ## 1.0.15 (December 2026)
 
 - Roll numbers: OS is now /roll 69 and transmog is /roll 320-420. Roll buttons can roll a range (type 320-420 in Settings > Roll); a plain /roll 320-420 counts as transmog. Saved buttons still on the old 99 / 98 move to the new numbers once.

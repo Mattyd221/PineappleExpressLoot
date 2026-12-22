@@ -650,10 +650,10 @@ function M.evaluate(state, item, present, interest)
           add(key + 1, b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
         end
       else
-        -- MS buttons roll 1-N. A Reserve roll that can't use the reserve stage (not in prio,
-        -- or reserve cap reached) still rolls its weighted range here.
+        -- MS buttons roll 1-N. A Reserve that can't use the reserve stage (2 reserve
+        -- wins already, or not in prio) is a plain MS roll: the weighted range only
+        -- counts while the reserve does (Brenden, Dec 22, guild loot rules).
         local mlo, mhi = blo, bhi
-        if useReserve then mlo, mhi = M.rollRange(weeks, cfg) end
         if capped then
           notes[#notes + 1] = "+1 " .. item.category
           add(capBase + (tier or 9) * 0.1 + bi * 0.001, "+1 capped " .. b.label,
