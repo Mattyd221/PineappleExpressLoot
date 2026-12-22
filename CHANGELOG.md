@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.12 (December 2026)
+
+- Fixed: after rolling Reserve on a 1-week reserve (1-100), you could switch to MS, which also rolls 1-100. Once you've rolled with a choice you're now locked to it. You can still Pass, and go back to that same choice.
+
 ## 1.0.11 (December 2026)
 
 - Reserves > Roster: the master looter can change how many weeks a player has on each reserved item. Use - and + on the player's Edit card. This week's reserves are listed first, then older items that still have weeks, with the roll range each gives. Changes save straight away and are logged. Weeks already used by a win stay in history.

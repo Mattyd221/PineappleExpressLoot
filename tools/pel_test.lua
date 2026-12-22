@@ -1270,6 +1270,23 @@ do
   check("different range after a roll: blocked", not Roll.canSwitch("MS"))
   Roll:Choose("MS")
   check("blocked choice changes nothing", Roll.incoming.chosen == "MS" and #rolled == 1)
+  do -- a 1-week Reserve rolls 1-100 like MS, but once rolled you can't switch to MS (Dec 22)
+    local savedMR = Roll.myRanges
+    Roll.myRanges = function() return { res = { 1, 100 }, ms = { 1, 100 }, by = { MS = { 1, 100 }, OS = { 1, 99 }, TM = { 1, 98 } }, weeks = 1, reserved = true } end
+    Roll.incoming = { id = "78", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {} }
+    rolled = {}
+    Roll:Choose("RES")
+    check("1-week reserve rolls 1-100", #rolled == 1 and rolled[1] == "1-100" and Roll.incoming.chosen == "RES")
+    check("1-week reserve: MS blocked after the roll", not Roll.canSwitch("MS"))
+    Roll:Choose("MS")
+    check("1-week reserve stays Reserve", Roll.incoming.chosen == "RES" and #rolled == 1)
+    Roll:Choose("PASS")
+    check("pass, then back to Reserve is allowed", Roll.incoming.chosen == "PASS" and Roll.canSwitch("RES") and not Roll.canSwitch("MS"))
+    -- a plain /roll 100 before picking still matches MS
+    Roll.incoming = { id = "79", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, rolled = { 1, 100 } }
+    check("a /roll before picking matches a same-range choice", Roll.canSwitch("MS") and not Roll.canSwitch("OS"))
+    Roll.myRanges = savedMR
+  end
   Roll.incoming = nil
   RandomRoll, UnitName = savedRR, savedUN
 

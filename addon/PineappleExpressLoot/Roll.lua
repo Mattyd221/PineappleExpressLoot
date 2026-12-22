@@ -684,8 +684,10 @@ function Roll.myRoll(inc)
   if mine then return { mine.min, mine.max } end
 end
 
--- Can I switch to this choice? Pass always; anything else only before I roll,
--- or when it rolls the same range (the first roll is the one that counts).
+-- Can I switch to this choice? Pass always; anything else only before I roll.
+-- Once I've rolled with a choice I'm locked to it (Pass, then back to it, is
+-- fine): a 1-week Reserve rolls 1-100 like MS, but they count differently
+-- (Dec 22). A plain /roll made before picking matches a choice with that range.
 function Roll.canSwitch(kind, inc)
   inc = inc or Roll.incoming
   if not inc or inc.chosen == kind then return false end
@@ -693,7 +695,9 @@ function Roll.canSwitch(kind, inc)
   local range = rangeFor(kind, Roll.myRanges(inc.itemId))
   if not range then return false end
   local done = Roll.myRoll(inc)
-  return not done or (done[1] == range[1] and done[2] == range[2])
+  if not done then return true end
+  if inc.rolledKind then return kind == inc.rolledKind end
+  return done[1] == range[1] and done[2] == range[2]
 end
 
 function Roll:Choose(kind)
@@ -701,13 +705,14 @@ function Roll:Choose(kind)
   if not inc or inc.chosen == kind then return end
   if not Roll.canSwitch(kind, inc) then
     local done = Roll.myRoll(inc)
-    if done then PEL:Print("You already rolled " .. done[1] .. "-" .. done[2] .. ". Your first roll counts, so you can only switch to Pass or a choice with the same range.") end
+    if done then PEL:Print("You already rolled " .. done[1] .. "-" .. done[2] .. ". Your first roll counts, so you can only switch to Pass.") end
     return
   end
   inc.chosen = kind
   local range = rangeFor(kind, Roll.myRanges(inc.itemId))
   if range and not Roll.myRoll(inc) then
     inc.rolled = { range[1], range[2] }
+    inc.rolledKind = kind
     if RandomRoll then RandomRoll(range[1], range[2]) end
   end
   local msg = table.concat({ "I", inc.id, kind }, ";")
