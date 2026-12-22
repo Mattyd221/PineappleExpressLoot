@@ -23,7 +23,7 @@ local DEBOUNCE = 3         -- seconds to wait after a change before sending
 -- BiS lists are left out: they can be thousands of rows, each officer pulls them
 -- in game, and raiders never use them. They still move with the Sync export string.
 -- held: the master looter's tradable loot (Trades > Tradable now); dismissed: mismatches set aside.
-local KEYS = { "cfg", "currentWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
+local KEYS = { "cfg", "currentWeek", "winsWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
                "nextId", "log", "archive", "trades", "prio", "bisCfg", "held", "dismissed" }
 L.KEYS = KEYS
 local LABELS = { players = "roster", wins = "wins and plus ones", weeks = "reserve weeks", spent = "reserve weeks",

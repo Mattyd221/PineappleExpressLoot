@@ -191,6 +191,11 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     PEL:Init()
   elseif event == "PLAYER_LOGIN" then
     PEL:Print("loaded. Type /pxl to open.")
+    -- wins and plus ones start over each raid week (checked now and every minute)
+    if PEL.Awards and PEL.Awards.RollWeek then
+      PEL.Awards.RollWeek()
+      if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(60, function() PEL.Awards.RollWeek() end) end
+    end
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     PEL:Fire("ITEMINFO")
   end

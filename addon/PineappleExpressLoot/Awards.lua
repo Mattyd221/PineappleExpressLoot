@@ -247,11 +247,55 @@ function A:ClearRoster()
   return rosterDone("roster_clear", { count = #names })
 end
 
--- New tier: archives everyone, zeroes wins, uses up all weeks, clears this week's locks.
+-- Reset everyone's wins and plus ones now. Reserve weeks and this week's
+-- reserves are never touched (Brenden, Dec 22: "reserves are key week to week").
 function A:NewTier(label)
   if not needOfficer() then return false end
-  R.newTier(PEL.state, { wins = true, weeks = true, label = label or ("New tier by " .. PEL:Me()) })
-  PEL:Audit("new_tier", { label = label })
+  R.reset(PEL.state, nil, { wins = true, weeks = false, label = label or ("Wins reset by " .. PEL:Me()) })
+  PEL:Audit("reset_all_wins", { label = label })
+  PEL:Fire("DATA")
+  return true
+end
+
+----------------------------------------------------------------------
+-- Wins and plus ones count for one raid week (Brenden, Dec 22): when a new
+-- week starts (U.weekId, the same Monday-based week as Softres weeks) every
+-- player's wins go back to 0. Reserve weeks carry over. state.winsWeek says
+-- which week the counters belong to.
+-- The first time (no winsWeek yet) the counters are rebuilt from this week's
+-- awards. Never mid-raid: while in a raid with an award in the last 8 hours,
+-- the old week's counters stay until the raid is over.
+----------------------------------------------------------------------
+function A.RollWeek(now)
+  local st = PEL.state
+  if not st or not st.wins then return false end
+  now = now or time()
+  local week = U.weekId(now)
+  if st.winsWeek == week then return false end
+  if st.winsWeek and IsInRaid and IsInRaid() then
+    for i = #st.log, 1, -1 do
+      local e = st.log[i]
+      if e.type == "win" and not e.void and e.t then
+        if now - e.t < 8 * 3600 then return false end
+        break
+      end
+    end
+  end
+  local first = st.winsWeek == nil
+  for name, w in pairs(st.wins) do
+    for k in pairs(w) do w[k] = 0 end
+    w.msArmor, w.msWeapon, w.reserve, w.os, w.tm = 0, 0, 0, 0, 0
+  end
+  if first then
+    -- this week's awards so far still count
+    for _, e in ipairs(st.log) do
+      if e.type == "win" and not e.void and e.t and e.field and U.weekId(e.t) == week then
+        local w = st.wins[e.name]
+        if w then w[e.field] = (w[e.field] or 0) + 1 end
+      end
+    end
+  end
+  st.winsWeek = week
   PEL:Fire("DATA")
   return true
 end

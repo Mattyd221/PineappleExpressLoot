@@ -1853,13 +1853,13 @@ B["dist/Plus ones"] = function(p)
   reset:SetHeight(80)
   local rt = label(reset, 14, C.text)
   rt:SetPoint("TOPLEFT", 18, -14)
-  rt:SetText("Reset everyone")
+  rt:SetText("Reset Everyone's Wins")
   local rd = label(reset, 12, C.muted)
   rd:SetPoint("TOPLEFT", 18, -36)
   rd:SetWidth(470)
   rd:SetWordWrap(true)
   rd:SetJustifyV("TOP")
-  rd:SetText("Starts a new tier. Wins are archived first and weeks are kept in history. Only the master looter can do this.")
+  rd:SetText("Wins and plus ones also reset by themselves when a new raid week starts. This clears them now. Reserve weeks are never touched. Only the master looter can do this.")
   local nt = confirmButton(reset, "Reset all...", 150, 40, function() PEL.Awards:NewTier() end)
   nt:SetPoint("RIGHT", -18, 0)
   nt.text:SetTextColor(C.red[1], C.red[2], C.red[3])
@@ -1883,7 +1883,7 @@ B["dist/Plus ones"] = function(p)
           am = { text = "-", fn = adj("armor", -1) }, ap = { text = "+", fn = adj("armor", 1) },
           wm = { text = "-", fn = adj("weapon", -1) }, wp = { text = "+", fn = adj("weapon", 1) },
           om = { text = "-", fn = adj("os", -1) }, op = { text = "+", fn = adj("os", 1) },
-          rs = { text = "Reset", fn = function() PEL.Awards:ResetPlayer(name, true) end },
+          rs = { text = "Reset", fn = function() PEL.Awards:ResetPlayer(name, false) end },
         }
       end
       rows[#rows + 1] = row
@@ -2442,7 +2442,7 @@ local function rulesBlocks()
     add({ row = { w .. (w == 1 and " week" or " weeks") .. (w == (cfg.weekCap or 6) and " or more" or ""), lo .. " - " .. hi } })
   end
   add({ li = "Winning an item with Reserve uses up that item's weeks. They stay in the history." })
-  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve. After that, it's MS > OS > +1." })
+  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve each raid week. After that, it's MS > OS > +1." })
   add({ li = "Clicking MS on an item you reserved is a normal 1-" .. R.kindMax(cfg, "MS") .. " roll and counts as an MS win, not a reserve win." })
   if prioOn then add({ li = "Prio is on: a reserve only counts if your class has prio for the item." }) end
   add({ h = "Plus ones (+1)" })
@@ -2450,7 +2450,7 @@ local function rulesBlocks()
   add({ li = "With a main spec +1 you still roll, but you wait behind everyone, off spec included, for that kind of item." })
   add({ li = "After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1. You still roll off spec, but after everyone else who rolls off spec. Your main spec rolls aren't affected." })
   add({ li = "Transmog wins are unlimited and never give a +1." })
-  add({ li = "Plus ones are only reset when the officers decide, for example at the start of a new tier." })
+  add({ li = "Wins and plus ones count for the raid week you're in. They reset every week. Reserve weeks carry over." })
   add({ li = "Whisper the master looter !plusone to see yours." })
   add({ h = "Other rules" })
   add({ li = "If you can't use an item (wrong armor type or a weapon your class can't use), your roll isn't counted." })
@@ -2471,14 +2471,14 @@ local function faqBlocks()
   qa("Why a weighted roll?", "Each week you reserve an item raises your roll range, so loyalty pays off, but there is still some luck. Nobody is locked out just because someone else reserved first, and the " .. (cfg.weekCap or 6) .. "-week cap lets newer raiders catch up.")
   qa("I missed the 11:45 PM deadline. What now?", "Reserves lock at 11:45 PM on raid night so there are no last-minute surprises. Officers ping anyone without a reserve before they close. If you miss it, reserve next week.")
   qa("Can I reserve an off spec item?", "Yes, your reserve is yours to use. Main spec rolls go first; off spec reserves are rolled with off spec.")
-  qa("I've won 2 items with Reserve. What now?", "That's the limit. The Reserve button no longer shows for you, and you roll MS like everyone else until the officers reset. Keep reserving: your weeks still build and are kept for after the reset.")
+  qa("I've won 2 items with Reserve. What now?", "That's the limit. The Reserve button no longer shows for you, and you roll MS like everyone else for the rest of the week. It resets next raid week, and your reserve weeks are kept.")
   qa("I'm an alternate. Can I reserve?", "Yes, if an officer has marked you as a raid-ready alternate. Your weeks build for when you raid. You may only reserve in 1 raid signup per week.")
-  qa("I skipped a raid. Do I lose my weeks?", "No. Weeks stay until you win the item with Reserve or the officers reset them.")
+  qa("I skipped a raid. Do I lose my weeks?", "No. Weeks stay until you win the item with Reserve.")
   qa("I clicked the wrong button. What now?", "You can't switch. Clicking a button rolls for you and locks you in. The only change you can make is to Pass.")
   qa("I don't have the addon. Can I still roll?", "Yes. Type the /roll number for your choice in chat, for example /roll " .. R.kindMax(cfg, "MS") .. " for MS. For a reserve, roll your weighted range. Installing the addon is easier.")
   qa("What is a +1?", "After " .. (cfg.maxMsArmorWins or 1) .. " main spec armor win or " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket win, you get a +1 for that kind of item. With a +1 you roll after everyone else wants it, off spec included.")
   qa("Do off spec or transmog wins count?", "Off spec wins do. After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1 and roll off spec after everyone else. It doesn't affect your main spec rolls. Transmog wins never count.")
-  qa("When do plus ones reset?", "Only when the officers decide, usually at the start of a new tier.")
+  qa("When do plus ones reset?", "Every raid week. Wins and plus ones only count for the week you're in. Your reserve weeks carry over.")
   qa("Why does my roll say \"Can't use\"?", "The item is armor or a weapon your class can't use, so the roll isn't counted.")
   qa("What if two people roll the same number?", "The master looter settles it with a re-roll between the tied players.")
   qa("I won an item but didn't get it.", "If it wasn't handed to you from the loot window, the master looter trades it to you. Loot can only be traded for 4 hours after it drops, so stay nearby or whisper the master looter.")
@@ -3937,7 +3937,7 @@ for _, s in ipairs(SECTIONS) do byKey[s.key] = s end
 local COMING = {
     ["dist/Last wins"] = "Last MS, OS and TM win for each player.",
   ["dist/All awards"] = "Every award, editable, with filters.",
-  ["dist/Plus ones"] = "Plus ones per player, with per-player and whole-tier resets.",
+  ["dist/Plus ones"] = "Plus ones per player for this raid week, with per-player and everyone resets.",
 }
 
 ----------------------------------------------------------------------

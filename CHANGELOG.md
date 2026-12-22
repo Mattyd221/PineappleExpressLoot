@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.17 (December 2026)
+
+- Wins and plus ones now count per raid week and reset by themselves when a new week starts (Monday). Reserve weeks carry over and are never reset. The first time, this week's awards are counted again so older weeks stop counting. It never resets in the middle of a raid.
+- Reset all and the per-player Reset on Distribution > Plus Ones clear wins only. They no longer use up reserve weeks or clear this week's reserves.
+- Loot Rules and FAQ: plus ones and the 2 reserve wins are per raid week; reserve weeks carry over.
+
 ## 1.0.16 (December 2026)
 
 - Reserve wins cap at 2 for the tier: after a raider's 2nd reserve win the Reserve button no longer shows, and they roll MS like everyone else until officers reset. A Reserve that doesn't count (cap reached, or not in prio) now rolls plain MS 1-100 instead of the weighted range.

@@ -239,6 +239,30 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
     R.recordWin(st, "Bb", { id = 1, category = "armor" }, "RESERVE")
     check("a reserve win spends only that item's weeks", R.weeksFor(st, "Bb", 1) == 0 and R.weeksFor(st, "Bb", 2) == 3)
   end
+  do -- wins and plus ones reset each raid week; reserve weeks carry over (Dec 22)
+    local A, U = PEL.Awards, PEL.Util
+    local st = PEL.state
+    local saved = { winsWeek = st.winsWeek, wins = st.wins, log = st.log, weeks = st.weeks, spent = st.spent }
+    st.wins = { Zed = { msArmor = 1, msWeapon = 1, reserve = 2, os = 1, tm = 3 } }
+    st.weeks = { Zed = { [7] = 4 } } st.spent = {}
+    local monday = os.time({ year = 2026, month = 12, day = 21, hour = 20 })
+    st.log = { { type = "win", name = "Zed", item = 9, kind = "OS", field = "os", t = monday + 3600 },
+               { type = "win", name = "Zed", item = 8, kind = "MS", field = "msArmor", t = monday - 3 * 86400 } }
+    st.winsWeek = nil
+    local oldRaid = IsInRaid
+    IsInRaid = function() return false end
+    check("first run rebuilds this week's wins only", A.RollWeek(monday + 7200) and st.wins.Zed.os == 1 and st.wins.Zed.msArmor == 0 and st.wins.Zed.reserve == 0)
+    check("same week: nothing changes", not A.RollWeek(monday + 86400))
+    st.wins.Zed.reserve = 2
+    IsInRaid = function() return true end
+    st.log[#st.log + 1] = { type = "win", name = "Zed", item = 5, kind = "MS", field = "msWeapon", t = monday + 7 * 86400 - 3600 }
+    check("not mid-raid", not A.RollWeek(monday + 7 * 86400 + 60) and st.wins.Zed.reserve == 2)
+    IsInRaid = function() return false end
+    check("next week: wins back to 0", A.RollWeek(monday + 7 * 86400 + 60) and st.wins.Zed.reserve == 0 and st.wins.Zed.os == 0)
+    check("reserve weeks carry over", PEL.Rules.weeksFor(st, "Zed", 7) == 4)
+    IsInRaid = oldRaid
+    for k, v in pairs(saved) do st[k] = v end
+  end
   do -- and the Reserve button is gone for them
     local st, me = PEL.state, PEL:Canonical(UnitName and UnitName("player") or "")
     if me and me ~= "" and st.players[me] then
@@ -461,9 +485,11 @@ do
   A:Add(p1, item, "os")
   check("add os", A:Entries()[1].kind == "OS")
   check("week set before tier", PEL.state.currentWeek ~= nil)
+  local wkBefore = R.weeksFor(PEL.state, p1, item)
   A:NewTier()
-  check("new tier clears week", PEL.state.currentWeek == nil and PEL.state.wins[p1].os == 0)
-  check("weeks preserved after tier", (PEL.state.weeks[p1][item] or 0) > 0 and R.weeksFor(PEL.state, p1, item) == 0)
+  -- Reset all clears wins only: this week's reserves and every reserve week stay (Dec 22)
+  check("reset all clears wins, keeps this week's reserves", PEL.state.currentWeek ~= nil and PEL.state.wins[p1].os == 0)
+  check("reset all keeps reserve weeks", R.weeksFor(PEL.state, p1, item) == wkBefore)
   -- UI screens build and refresh
   SlashCmdList["PINEAPPLELOOT"]("dist")
   PEL:Fire("DATA")
