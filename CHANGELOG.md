@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.9 (December 2026)
+
+- Fixed: "Bags.lua:85: attempt to call a nil value" errors and an empty Loot timers window. This client only offers the newer item-info call, so the addon now falls back to it everywhere. Items the game hasn't loaded yet still count as blue or purple from their link colour.
+- Fixed: the Disenchanter setting only saved when you pressed Enter. It now saves when you click away too, an empty box clears it, and chat confirms the change.
+- The DE button refuses when your disenchanter isn't in the group, instead of logging the item to them.
+
 ## 1.0.8 (December 2026)
 
 - The main window's title bar shows the addon version (for example v1.0.8), small and grey after the name.

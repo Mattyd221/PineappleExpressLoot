@@ -2,6 +2,8 @@
 -- tabs along the top, and a Settings tab at the end of every section.
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
+-- This client may only have C_Item.GetItemInfo (the global was removed); look both up at call time.
+local function GetItemInfo(...) local f = _G.GetItemInfo or (C_Item and C_Item.GetItemInfo) if f then return f(...) end end
 local R, U = PEL.Rules, PEL.Util
 
 local UI = {}
@@ -3262,11 +3264,18 @@ local function masterLooterGroups()
       { label = "Disenchanter", desc = "Gets @DE auto-loot and the Roll window's DE button", make = function(h)
           local eb = inputBox(h, 190)
           eb:SetPoint("RIGHT", -16, 0)
-          eb:SetScript("OnEnterPressed", function(self)
-            Bags.settings().autoDisenchanter = PEL:Canonical(self:GetText())
-            self:ClearFocus()
+          -- saved on Enter and when the box loses focus, so clearing it and
+          -- clicking away really clears it (it used to need Enter)
+          local function save(self)
+            local txt = (self:GetText() or ""):gsub("^%s+", ""):gsub("%s+$", "")
+            local v = txt ~= "" and PEL:Canonical(txt) or ""
+            if v == (Bags.settings().autoDisenchanter or "") then return end
+            Bags.settings().autoDisenchanter = v
+            PEL:Print(v ~= "" and ("Disenchanter set to " .. v .. ".") or "Disenchanter cleared.")
             PEL:Fire("AUTO")
-          end)
+          end
+          eb:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+          eb:SetScript("OnEditFocusLost", save)
           return function()
             if not eb:HasFocus() then eb:SetText(Bags.settings().autoDisenchanter or "") end
           end

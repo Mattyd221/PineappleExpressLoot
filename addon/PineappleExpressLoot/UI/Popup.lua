@@ -2,6 +2,8 @@
 -- A wide, short strip: item, your reserve, then MS / OS / Transmog / Pass.
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
+-- This client may only have C_Item.GetItemInfo (the global was removed); look both up at call time.
+local function GetItemInfo(...) local f = _G.GetItemInfo or (C_Item and C_Item.GetItemInfo) if f then return f(...) end end
 local Roll = PEL.Roll
 local R = PEL.Rules
 local U = PEL.Util

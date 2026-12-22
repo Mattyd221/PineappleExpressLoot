@@ -6,6 +6,9 @@
 --   any player to pick them instead of the default, and awards.
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
+-- This client may only have C_Item.GetItemInfo (the global was removed); look both up at call time.
+local function GetItemInfo(...) local f = _G.GetItemInfo or (C_Item and C_Item.GetItemInfo) if f then return f(...) end end
+local function GetItemInfoInstant(...) local f = _G.GetItemInfoInstant or (C_Item and C_Item.GetItemInfoInstant) if f then return f(...) end end
 local R, U = PEL.Rules, PEL.Util
 
 local Roll = {}
@@ -556,6 +559,11 @@ end
 function Roll:Disenchant()
   local de = Roll.disenchanter()
   if not de then PEL:Print("Set a disenchanter first: Settings > Master looter > Disenchanter.") return false end
+  -- an old name left in the setting would get the item logged to someone who isn't here
+  if IsInGroup and IsInGroup() and PEL.Trade and PEL.Trade.UnitFor and not PEL.Trade:UnitFor(de) then
+    PEL:Print("Your disenchanter, " .. de .. ", isn't in the group. Change it in Settings > Master looter > Disenchanter.")
+    return false
+  end
   return self:Award(de, "DE")
 end
 

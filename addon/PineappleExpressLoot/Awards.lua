@@ -3,6 +3,8 @@
 -- effect on plus ones and weeks is reversed. Resets archive first (see Rules.reset).
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
+-- This client may only have C_Item.GetItemInfo (the global was removed); look both up at call time.
+local function GetItemInfo(...) local f = _G.GetItemInfo or (C_Item and C_Item.GetItemInfo) if f then return f(...) end end
 local R, U = PEL.Rules, PEL.Util
 
 local A = {}

@@ -870,6 +870,15 @@ do
     Rl:Clear() Rl:Start(5000)
     bs.autoDisenchanter = ""
     check("DE refused without a disenchanter", Rl:Disenchant() == false and not Rl.session.awarded)
+    do -- a disenchanter who isn't in the group is refused, nothing logged
+      local oldIG, oldUF = IsInGroup, PEL.Trade.UnitFor
+      IsInGroup = function() return true end
+      PEL.Trade.UnitFor = function(_, n) if n == "Cc" then return "raid3" end end
+      bs.autoDisenchanter = "Deckard Paine"
+      local n0 = #PEL.Awards:Entries()
+      check("DE refused when the disenchanter isn't in the group", Rl:Disenchant() == false and not Rl.session.awarded and #PEL.Awards:Entries() == n0)
+      IsInGroup, PEL.Trade.UnitFor = oldIG, oldUF
+    end
     bs.autoDisenchanter = "Cc"
     Rl:OnAddon("I;" .. Rl.session.id .. ";MS", "Aa")
     Rl:OnSystem("Aa rolls 90 (1-100)")
@@ -1089,6 +1098,23 @@ do
   local B, R = PEL.Bags, PEL.Rules
   check("trade time parse", B.parseTradeTime("You may trade this item with players that were also eligible to loot this item for the next 1 hour 59 min.") == 7140
         and B.parseTradeTime("You may trade this item for the next 12 min.") == 720 and B.parseTradeTime("Binds when picked up") == nil and B.parseTradeTime("You may trade this item for the next 45 sec.") == 45)
+  do -- the client may have only C_Item.GetItemInfo: the bag scan must still work (Dec 22 error at Bags.lua:85)
+    local oldGII, oldCI, oldCC, oldTipFrame = GetItemInfo, C_Item, C_Container, CreateFrame
+    local blue = "|cff0070dd|Hitem:4242::::::::|h[Blue Thing]|h|r"
+    GetItemInfo = nil
+    C_Item = { GetItemInfo = function(l) if tostring(l):find("4242") then return "Blue Thing", l, 3 end end }
+    C_Container = { GetContainerNumSlots = function(b) return b == 0 and 1 or 0 end, GetContainerItemLink = function(b, s) return blue end }
+    local ok, list = pcall(B.Scan, B)
+    if not (ok and list[1]) then realprint("scan debug", ok, list, type(list) == "table" and #list) end
+    check("bag scan without the GetItemInfo global", ok and type(list) == "table" and list[1] and list[1].quality == 3 and list[1].name == "Blue Thing")
+    C_Item = {}
+    check("quality from the link colour", B.linkQuality(blue) == 3 and B.linkQuality("|cffa335ee|Hitem:1::::::::|h[x]|h|r") == 4)
+    C_Item = { GetItemQualityByID = function(id) return id == 4242 and 3 or nil end }
+    check("quality by id", B.linkQuality("|Hitem:4242|h") == 3)
+    local ok2, list2 = pcall(B.Scan, B)
+    check("uncached blue still scanned", ok2 and list2[1] and list2[1].quality == 3)
+    GetItemInfo, C_Item, C_Container = oldGII, oldCI, oldCC
+  end
   check("time text", B.timeText(7140) == "1h 59m" and B.timeText(720) == "12m" and B.timeText(30) == "30s")
   check("compare ops", B.compare(">=", 3, 3) and not B.compare(">", 3, 3) and B.compare("<", 1, 2) and B.compare("=", 2, 2) and B.compare("<=", 2, 2) and not B.compare("=", 1, 2))
   local s = B.settings()

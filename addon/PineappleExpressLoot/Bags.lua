@@ -5,6 +5,8 @@
 --   Bags.rules         auto-loot rules, applied when the master looter opens loot
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
+-- This client may only have C_Item.GetItemInfo (the global was removed); look both up at call time.
+local function GetItemInfo(...) local f = _G.GetItemInfo or (C_Item and C_Item.GetItemInfo) if f then return f(...) end end
 local U = PEL.Util
 
 local Bags = {}
@@ -63,11 +65,24 @@ local function tipLines(bag, slot)
   scanTip:ClearLines()
   scanTip:SetBagItem(bag, slot)
   local out = {}
-  for i = 1, scanTip:NumLines() do
+  for i = 1, (tonumber(scanTip:NumLines()) or 0) do
     local fs = _G["PELScanTipTextLeft" .. i]
     out[#out + 1] = fs and fs:GetText() or ""
   end
   return out
+end
+
+-- Quality when the game hasn't loaded the item yet: by id, else the link's colour.
+function Bags.linkQuality(link)
+  local id = link and tonumber(tostring(link):match("item:(%d+)"))
+  if id and C_Item and C_Item.GetItemQualityByID then
+    local ok, q = pcall(C_Item.GetItemQualityByID, id)
+    if ok and type(q) == "number" then return q end
+  end
+  local r, g, b = tostring(link or ""):match("|c%x%x(%x%x)(%x%x)(%x%x)")
+  if r and PEL.Roll and PEL.Roll.qualityFromColor then
+    return PEL.Roll.qualityFromColor(tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255)
+  end
 end
 
 -- Returns a list of { bag, slot, link, itemId, name, quality, left } sorted: timed first.
@@ -83,6 +98,7 @@ function Bags:Scan()
       local link = getLink(bag, slot)
       if link then
         local name, _, quality = GetItemInfo(link)
+        quality = quality or Bags.linkQuality(link)
         if (quality or 0) >= minQ then
           local left
           for _, line in ipairs(tipLines(bag, slot)) do
@@ -191,8 +207,8 @@ function Bags.slotQuality(i, link)
     -- old order: a4 is quality, a5 is "locked"; new order with no currency: a4 nil
     return a4
   end
-  if link and GetItemInfo then
-    local q = select(3, GetItemInfo(link))
+  if link then
+    local q = select(3, GetItemInfo(link)) or Bags.linkQuality(link)
     if q then return q end
   end
   if link and PEL.Roll and PEL.Roll.info then
