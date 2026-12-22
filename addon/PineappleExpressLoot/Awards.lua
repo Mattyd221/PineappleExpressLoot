@@ -152,13 +152,13 @@ function A:Last(name, kind)
   return best
 end
 
--- Plus ones: direct edit of a player's counters. which = "armor" or "weapon".
+-- Plus ones: direct edit of a player's counters. which = "armor", "weapon" or "os".
 function A:AdjustPlusOne(name, which, delta)
   if not needOfficer() then return false end
   local canon = PEL:Canonical(name)
   local w = PEL.state.wins[canon]
   if not w then PEL:Print(name .. " is not on the roster.") return false end
-  local field = (which == "weapon") and "msWeapon" or "msArmor"
+  local field = (which == "weapon" and "msWeapon") or (which == "os" and "os") or "msArmor"
   local old = w[field] or 0
   w[field] = math.max(old + delta, 0)
   PEL.state.log[#PEL.state.log + 1] = { type = "adjust", name = canon, field = field, from = old, to = w[field], t = time(), by = PEL:Me() }

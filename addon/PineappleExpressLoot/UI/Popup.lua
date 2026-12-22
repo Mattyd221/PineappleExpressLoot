@@ -62,7 +62,7 @@ local function build()
   f.mark:SetPoint("TOPLEFT", PAD, -9)
   f.title = S.label(f, 11, C.muted)
   f.title:SetPoint("LEFT", f.mark, "RIGHT", 5, 0)
-  f.title:SetText("Loot roll")
+  f.title:SetText("Loot Roll")
   f.prio = S.label(f, 11, C.muted)
   f.prio:SetPoint("LEFT", f.title, "RIGHT", 12, 0)
   f.prio:SetWidth(440)
@@ -134,30 +134,78 @@ local function build()
   -- can't use (takes the reserve button's place)
   f.cant = S.box(f, { 0.12, 0.07, 0.075, 1 }, C.redEdge)
   f.cant:SetSize(CARD_W, STRIP_H)
-  f.cant.top = S.label(f.cant, 9, C.red)
-  f.cant.top:SetPoint("TOPLEFT", 9, -6)
-  f.cant.top:SetText("CAN'T USE")
-  f.cant.val = S.label(f.cant, 11, C.muted)
-  f.cant.val:SetPoint("BOTTOMLEFT", 9, 6)
-  f.cant.val:SetText("Pass only")
+  f.cant.top = S.label(f.cant, 12, C.red)
+  S.setFont(f.cant.top, 12, true)
+  f.cant.top:SetPoint("CENTER", 0, 7)
+  f.cant.top:SetText("Can't Use")
+  f.cant.val = S.label(f.cant, 10, C.muted)
+  f.cant.val:SetPoint("CENTER", 0, -8)
+  f.cant.val:SetText("Pass Only")
 
   -- Reserve (only for a player who reserved it), the buttons from Settings > Roll
   -- (made when first needed), Pass
-  f.act = function(kind, text, w)
+  -- Every choice is the same kind of button (Dec 22): same size, fonts, hover,
+  -- press and chosen look. States, painted in one place:
+  --   main     gold fill (Reserve if you have one, else MS) until you choose
+  --   chosen   gold edge, gold name and range on a dark gold fill: what you picked
+  --   off      can't pick it now: dim name and range, no hover
+  --   normal   dark, lighter on hover, darker while pressed
+  f.act = function(kind, text)
     if f.choiceBtns[kind] then return f.choiceBtns[kind] end
-    local b = S.button(f, text, w, STRIP_H, function() Roll:Choose(kind) end, false)
+    local b = CreateFrame("Button", nil, f)
+    b:SetSize(BTN_W, STRIP_H)
+    b.edge, b.fillTex = S.edged(b, C.btn, C.edge)
+    b.text = S.label(b, 12, C.text, "CENTER")
     S.setFont(b.text, 12, true)
-    b.text:ClearAllPoints()
-    b.text:SetPoint("CENTER", 0, 6)
+    b.text:SetPoint("CENTER", 0, 7)
     b.sub = S.label(b, 10, C.muted, "CENTER")
+    S.setFont(b.sub, 10, false)
     b.sub:SetPoint("CENTER", 0, -8)
+    b.kind = kind
+    function b:Paint()
+      local fill, edge, tc, sc = C.btn, C.edge, C.text, C.muted
+      if self.state == "main" then
+        fill, edge, tc, sc = C.gold, C.gold, C.onGold, C.onGold
+        if self.hover then fill = { 0.94, 0.80, 0.36 } end
+        if self.down then fill = { 0.72, 0.60, 0.24 } end
+      elseif self.state == "chosen" then
+        fill, edge, tc, sc = { 0.16, 0.14, 0.08, 1 }, C.gold, C.gold, C.gold
+      elseif self.state == "off" then
+        tc, sc = { 0.38, 0.45, 0.41 }, { 0.30, 0.35, 0.32 }
+      else
+        if self.hover then fill = C.btnHi end
+        if self.down then fill = { 0.07, 0.075, 0.07, 1 } end
+      end
+      S.setColor(self.fillTex, fill)
+      S.setColor(self.edge, edge)
+      self.text:SetTextColor(tc[1], tc[2], tc[3])
+      self.sub:SetTextColor(sc[1], sc[2], sc[3])
+      self.text:SetText(self.label or "")
+      -- a button with no range underneath (Pass) centres its name
+      local hasSub = (self.sub:GetText() or "") ~= ""
+      self.text:ClearAllPoints() self.text:SetPoint("CENTER", 0, hasSub and 7 or 0)
+    end
+    function b:SetState(st)
+      self.state = st
+      if st == "off" or st == "chosen" then self.hover, self.down = false, false end
+      self:Paint()
+    end
+    local function live(self) return self.state == "normal" or self.state == "main" end
+    b:SetScript("OnEnter", function(self) if live(self) then self.hover = true self:Paint() end end)
+    b:SetScript("OnLeave", function(self) self.hover, self.down = false, false self:Paint() end)
+    b:SetScript("OnMouseDown", function(self) if live(self) then self.down = true self:Paint() end end)
+    b:SetScript("OnMouseUp", function(self) self.down = false self:Paint() end)
+    b:SetScript("OnClick", function(self) if live(self) then Roll:Choose(kind) end end)
+    b.label = text
+    b.state = "normal"
+    b:Paint()
     f[kind] = b
     f.choiceBtns[kind] = b
     return b
   end
   f.choiceBtns = {}
-  f.act("RES", "Reserve", CARD_W)
-  f.act("PASS", "Pass", BTN_W)
+  f.act("RES", "Reserve")
+  f.act("PASS", "Pass")
 
   -- live roll list
   local ly = STRIP_Y + STRIP_H + 10
@@ -173,7 +221,7 @@ local function build()
   f.listCount:SetPoint("TOPRIGHT", -PAD, -(ly + 8))
   f.headY = ly + 24
   f.heads = {}
-  for _, h in ipairs({ { "#", COLS.num }, { "Player", COLS.player }, { "Choice", COLS.choice }, { "Roll", COLS.roll, "RIGHT", 70 }, { "Wearing in this slot", COLS.wear } }) do
+  for _, h in ipairs({ { "#", COLS.num }, { "Player", COLS.player }, { "Choice", COLS.choice }, { "Roll", COLS.roll, "RIGHT", 70 }, { "Wearing", COLS.wear } }) do
     local l = S.label(f, 10, C.muted, h[3])
     if h[3] then l:SetWidth(h[4]) end
     l:SetPoint("TOPLEFT", h[2], -f.headY)
@@ -333,6 +381,8 @@ local function lastWin(itemId)
   end
 end
 
+function Popup.getFrame() return frame end
+
 function Popup:Close()
   if Roll.incoming then Roll.incoming.hidden = true end
   if frame then frame:Hide() end
@@ -386,49 +436,55 @@ function Popup:Refresh()
   local usable = Roll.canUse(class, item.itemType, item.subType)
   local x = PAD + ITEM_W + 8
   f.cant:Hide() f.RES:Hide()
+  -- what to show, left to right: Reserve (if reserved), the buttons from
+  -- Settings > Roll in rank order, then Pass. Name on top, range underneath.
+  local order = {}
+  if usable and r.reserved then
+    f.RES.label = "Reserve"
+    f.RES.sub:SetText(range(r.res[1], r.res[2]) .. "  \194\183  " .. r.weeks .. " wk" .. (r.weeks == 1 and "" or "s"))
+    order[#order + 1] = f.RES
+  end
+  for _, def in ipairs(R.buttons(PEL.state.cfg)) do
+    local b = f.act(def.id, def.label)
+    b.label = def.label
+    b.sub:SetText(range(R.rangeOf(def)))
+    order[#order + 1] = b
+  end
+  f.PASS.label = "Pass"
+  f.PASS.sub:SetText("")
+  order[#order + 1] = f.PASS
+  -- one width for every button: the widest name or range, at least BTN_W
+  local bw = BTN_W
+  for _, b in ipairs(order) do
+    b.text:SetText(b.label)
+    local tw = math.max(tonumber(b.text:GetStringWidth()) or 0, tonumber(b.sub:GetStringWidth()) or 0)
+    bw = math.max(bw, math.floor(tw + 26))
+  end
   if not usable then
     f.cant:ClearAllPoints() f.cant:SetPoint("TOPLEFT", x, -STRIP_Y) f.cant:Show()
     x = x + CARD_W + 6
-  elseif r.reserved then
-    f.RES:ClearAllPoints() f.RES:SetPoint("TOPLEFT", x, -STRIP_Y) f.RES:Show()
-    f.RES.text:SetText("Reserve \194\183 " .. r.weeks .. " wk" .. (r.weeks == 1 and "" or "s"))
-    f.RES.sub:SetText(range(r.res[1], r.res[2]))
-    x = x + CARD_W + 6
   end
-  -- the buttons from Settings > Roll, in rank order, then Pass
-  local order = {}
-  for _, b in ipairs(R.buttons(PEL.state.cfg)) do order[#order + 1] = b end
-  local shown = { RES = true, PASS = true }
-  for _, def in ipairs(order) do
-    local b = f.act(def.id, def.label, BTN_W)
-    b.text:SetText(def.label)
-    b.sub:SetText(range(1, tonumber(def.roll) or 100))
+  local shown = {}
+  for _, b in ipairs(order) do
+    b:SetWidth(bw)
     b:ClearAllPoints() b:SetPoint("TOPLEFT", x, -STRIP_Y) b:Show()
-    shown[def.id] = true
-    x = x + BTN_W + 6
+    shown[b] = true
+    x = x + bw + 6
   end
-  f.PASS:ClearAllPoints() f.PASS:SetPoint("TOPLEFT", x, -STRIP_Y)
-  x = x + BTN_W + 6
-  for k, b in pairs(f.choiceBtns) do if not shown[k] then b:Hide() end end
+  for _, b in pairs(f.choiceBtns) do if not shown[b] then b:Hide() end end
   -- wider when the buttons need it
   Popup.setWidth(math.max(648, x - 6 + PAD))
-  f.PASS.sub:SetText(inc.chosen and ("You: " .. R.labelOf(PEL.state.cfg, inc.chosen)) or "")
-  local off = inc.chosen ~= nil
-  -- the main action is gold: Reserve when you have one, otherwise MS.
-  -- You can change your mind: to Pass any time, to anything else until you
-  -- have rolled (or to a choice with the same range as your roll).
+  -- The main action is gold until you choose: Reserve when you have one,
+  -- otherwise MS. Once you pick, that button shows a tick and the rest go
+  -- dim except Pass (and, after passing, the choice you rolled with).
   local main = (r.reserved and usable) and "RES" or "MS"
-  local keys = { "RES" }
-  for _, def in ipairs(order) do keys[#keys + 1] = def.id end
-  keys[#keys + 1] = "PASS"
-  for _, k in ipairs(keys) do
-    local b = f.choiceBtns[k]
-    b.primary = (k == main) and not off
+  for _, b in ipairs(order) do
+    local k = b.kind
     local ok = (usable or k == "PASS") and Roll.canSwitch(k, inc)
-    if ok then b:Enable() b:EnableMouse(true) else b:Disable() end
-    if inc.chosen == k then b.tone = "active" b:Enable() b:EnableMouse(false) else b.tone = nil end
-    local sc = (b.primary and b.isEnabled) and C.onGold or C.muted
-    b.sub:SetTextColor(sc[1], sc[2], sc[3])
+    if inc.chosen == k then b:SetState("chosen")
+    elseif not ok then b:SetState("off")
+    elseif k == main and not inc.chosen then b:SetState("main")
+    else b:SetState("normal") end
   end
 
   Popup:RefreshList()

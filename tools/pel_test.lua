@@ -204,10 +204,29 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
   check("rules page builds", okR and #rules > 20)
   check("faq page builds", okF and #faq >= 20)
   check("rules show the live reserve ranges", rt:find("1 week 1 %- 100") and rt:find("2 weeks 20 %- 120") and rt:find("6 weeks or more 200 %- 300"))
-  check("rules show the live /roll numbers", rt:find("/roll 100, counts as main spec") and rt:find("/roll 99, counts as off spec"))
-  local posOS, posCap, posTM = rt:find("OS (players", 1, true), rt:find("+1 for that kind", 1, true), rt:find("\n5 TMog", 1, true)
+  check("rules show the live /roll numbers", rt:find("/roll 100, counts as main spec") and rt:find("/roll 69, counts as off spec") and rt:find("/roll 320-420, counts as transmog", 1, true))
+  check("rules: after 2 reserve wins it's MS > OS > +1", rt:find("After that, it's MS > OS > +1.", 1, true) ~= nil)
+  local posOS, posCap, posTM = rt:find("OS (players", 1, true), rt:find("+1 for that kind", 1, true), rt:find("\n6 TMog", 1, true)
   check("rules: +1 players come after OS and before transmog", posOS and posCap and posTM and posOS < posCap and posCap < posTM)
   check("faq mentions !sr", ft:find("!sr", 1, true) ~= nil)
+  check("faq: off spec wins give an off spec +1, transmog never", ft:find("Off spec wins do.", 1, true) and ft:find("Transmog wins never count.", 1, true) and not ft:find("They're unlimited", 1, true))
+  local pMS, pOS1, pTM = rt:find("main spec +1 for that kind", 1, true), rt:find("off spec +1 (OS)", 1, true), rt:find("TMog\n", 1, true)
+  check("rules order: MS +1, then OS +1, then transmog", pMS and pOS1 and pMS < pOS1)
+  do -- the OS +1 ranking (Dec 22)
+    local R = PEL.Rules
+    local st = R.newState()
+    st.cfg.prioEnabled = false
+    for _, n in ipairs({ "Aa", "Bb", "Cc" }) do st.players[n] = { class = "MAGE" } st.wins[n] = { msArmor = 0, msWeapon = 0, reserve = 0, os = 0, tm = 0 } st.active[n] = {} end
+    st.wins.Aa.os = 1
+    st.wins.Cc.msArmor = 1
+    local ev = R.evaluate(st, { id = 1, category = "armor" }, { "Aa", "Bb", "Cc" }, { Aa = "OS", Bb = "OS", Cc = "MS" })
+    local order = {}
+    for _, s in ipairs(ev.stages) do order[#order + 1] = s.label .. ":" .. s.players[1].name end
+    local o = table.concat(order, ",")
+    check("OS +1: plain OS, then MS +1, then OS +1", o == "OS:Bb,+1 capped MS:Cc,+1 capped OS:Aa", o)
+    check("OS +1 stage name", PEL.Roll.stageName("+1 capped OS") == "Off spec with a +1")
+  end
+  check("faq: a click locks you in, Pass only", ft:find("locks you in. The only change you can make is to Pass.", 1, true) ~= nil)
   check("faq: 4-hour trade limit and Discord signups", ft:find("4 hours", 1, true) and ft:find("Discord", 1, true) and not ft:find("2-hour", 1, true))
   check("loot timer bars span 4 hours", PEL.UI.TRADE_WINDOW == 14400)
 end
@@ -948,7 +967,7 @@ do
   RandomRoll = function(a, b) rolled = { a, b } end
   UnitName = function(u) if u == "player" then return "Bb" end end
   local rng = Rl.myRanges(5000)
-  check("reserve range is weighted, MS stays 1-100", rng.res[1] == 50 and rng.res[2] == 150 and rng.ms[1] == 1 and rng.ms[2] == 100 and rng.os[2] == 99 and rng.tm[2] == 98 and rng.weeks == 3 and rng.reserved)
+  check("reserve range is weighted, MS stays 1-100", rng.res[1] == 50 and rng.res[2] == 150 and rng.ms[1] == 1 and rng.ms[2] == 100 and rng.os[1] == 1 and rng.os[2] == 69 and rng.tm[1] == 320 and rng.tm[2] == 420 and rng.weeks == 3 and rng.reserved)
   Rl:Choose("RES")
   check("Reserve rolls the weighted range", rolled[1] == 50 and rolled[2] == 150)
   check("interest sent to officer", sentAddon[#sentAddon] == "I;4242;RES")
@@ -1298,6 +1317,26 @@ do
   check("different range after a roll: blocked", not Roll.canSwitch("MS"))
   Roll:Choose("MS")
   check("blocked choice changes nothing", Roll.incoming.chosen == "MS" and #rolled == 1)
+  if PEL.Popup and PEL.Popup.Refresh then -- every roll button: one width and one set of states (Dec 22)
+    local okP, errP = pcall(function() PEL.Popup:Refresh() end)
+    local fr = PEL.Popup.getFrame and PEL.Popup.getFrame()
+    local btns = fr and fr.choiceBtns
+    if okP and btns then
+      local w, same, st = nil, true, {}
+      for k, b in pairs(btns) do
+        if b:IsShown() then
+          local bw = b:GetWidth()
+          if w and bw ~= w then same = false end
+          w = bw
+          st[k] = b.state
+        end
+      end
+      check("popup buttons share one width", same)
+      check("chosen MS shows chosen, Pass stays open, OS is off", st.MS == "chosen" and st.PASS == "normal" and st.OS == "off", (st.MS or "?") .. "/" .. (st.PASS or "?") .. "/" .. (st.OS or "?"))
+    else
+      check("popup refresh runs", okP, tostring(errP))
+    end
+  end
   do -- a 1-week Reserve rolls 1-100 like MS, but once rolled you can't switch to MS (Dec 22)
     local savedMR = Roll.myRanges
     Roll.myRanges = function() return { res = { 1, 100 }, ms = { 1, 100 }, by = { MS = { 1, 100 }, OS = { 1, 99 }, TM = { 1, 98 } }, weeks = 1, reserved = true } end
@@ -1669,7 +1708,29 @@ do
     check("roll: 1-50 is TM", R.kindForRange(cfg, 1, 50) == "TM")
     check("roll: 20-120 is a reserve roll", R.kindForRange(cfg, 20, 120) == "RES")
     check("roll: 1-77 means nothing", R.kindForRange(cfg, 1, 77) == nil)
-    check("roll: old save falls back to 100/99/98", R.kindMax({}, "MS") == 100 and R.kindMax({}, "OS") == 99 and R.kindMax({}, "TM") == 98)
+    do -- Dec 22: OS 1-69, transmog 320-420 (a range), and the one-time move from 99 / 98
+      local d = { weekCap = 6, baseRoll = 100 }
+      local b = R.buttons(d)
+      check("defaults: OS 1-69, TMog 320-420", R.rollText(b[2]) == "69" and R.rollText(b[3]) == "320-420")
+      check("plain /roll 320-420 is transmog, not a reserve", R.kindForRange(d, 320, 420) == "TM" and R.kindForRange(d, 1, 69) == "OS" and R.kindForRange(d, 50, 150) == "RES")
+      local c = { weekCap = 6, baseRoll = 100, buttons = { { id = "MS", label = "MS", roll = 100, counts = "MS" } } }
+      table.insert(c.buttons, { id = "OS", label = "OS", roll = 99, counts = "OS" })
+      table.insert(c.buttons, { id = "TM", label = "TMog", roll = 98, counts = "TM" })
+      c.osRoll, c.tmRoll = 99, 98
+      check("old 99 / 98 move to 69 / 320-420", R.migrateRolls(c) and R.rollText(c.buttons[2]) == "69" and R.rollText(c.buttons[3]) == "320-420" and c.tmRollMin == 320)
+      c.buttons[2].roll = 50 c.rollsDec22 = nil c.buttons[3].roll, c.buttons[3].min = 98, nil
+      R.migrateRolls(c)
+      check("a custom OS number is left alone", c.buttons[2].roll == 50 and R.rollText(c.buttons[3]) == "320-420")
+      check("the move runs once", not R.migrateRolls(c))
+      local e = { weekCap = 6, baseRoll = 100 }
+      check("set a range", R.setKindMax(e, "TM", "300-400") and R.rollText(R.button(e, "TM")) == "300-400")
+      check("range can't be a reserve range", not R.setKindMax(e, "TM", "50-150") and not R.setKindMax(e, "OS", "400-300"))
+      check("back to a plain number clears the range", R.setKindMax(e, "TM", "98") and R.rollText(R.button(e, "TM")) == "98" and not R.button(e, "TM").min)
+      d.maxMsArmorWins, d.maxMsWeaponWins, d.maxReserveWins = 1, 1, 2
+      local st = R.evaluate({ cfg = d, players = {}, wins = {}, active = {}, weeks = {}, spent = {} }, { id = 1, category = "armor" }, { "Zz" }, { Zz = "TM" })
+      local pl = st.stages[1] and st.stages[1].players[1]
+      check("transmog stage expects 320-420", pl and pl.min == 320 and pl.max == 420)
+    end    check("roll: old save falls back to 100/69/420", R.kindMax({}, "MS") == 100 and R.kindMax({}, "OS") == 69 and R.kindMax({}, "TM") == 420)
     local ok1 = R.setKindMax(cfg, "OS", 99)
     local ok2, why2 = R.setKindMax(cfg, "OS", 100)
     local ok3 = R.setKindMax(cfg, "TM", 1)

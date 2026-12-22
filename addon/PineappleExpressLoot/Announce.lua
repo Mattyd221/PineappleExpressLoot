@@ -104,15 +104,16 @@ end
 
 function A.plusOnes(name)
   local w = PEL.state and PEL.state.wins and PEL.state.wins[name]
-  return (w and w.msArmor) or 0, (w and w.msWeapon) or 0
+  return (w and w.msArmor) or 0, (w and w.msWeapon) or 0, (w and w.os) or 0
 end
 
 local function plusText(name)
-  local a, w = A.plusOnes(name)
-  if a + w <= 0 then return nil end
+  local a, w, o = A.plusOnes(name)
+  if a + w + o <= 0 then return nil end
   local parts = {}
   if a > 0 then parts[#parts + 1] = "+" .. a .. " armor" end
   if w > 0 then parts[#parts + 1] = "+" .. w .. " weapon" end
+  if o > 0 then parts[#parts + 1] = "+" .. o .. " off spec" end
   return table.concat(parts, ", ")
 end
 
@@ -124,7 +125,7 @@ function A.rollStart(link, itemId, seconds, category)
   local R, cfg = PEL.Rules, PEL.state and PEL.state.cfg
   -- one "/roll N Label" per button in Settings > Roll, in rank order
   local parts = {}
-  for _, b in ipairs(R.buttons(cfg)) do parts[#parts + 1] = "/roll " .. tostring(b.roll) .. " " .. b.label end
+  for _, b in ipairs(R.buttons(cfg)) do parts[#parts + 1] = "/roll " .. R.rollText(b) .. " " .. b.label end
   A.say(string.format("Roll for %s: you have %d seconds. Use the popup, or %s.", link, seconds,
     table.concat(parts, ", ")), A.pref("announceStartInRW"))
   if A.pref("announceReserved") then

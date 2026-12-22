@@ -663,9 +663,9 @@ function Roll.myRanges(itemId)
   local weeks = reserved and math.max(R.weeksFor(st, me, itemId), 1) or 0
   local base = st.cfg.baseRoll
   local res = reserved and { R.rollRange(weeks, st.cfg) } or nil
-  -- by[id] = { 1, N } for every button in Settings > Roll
+  -- by[id] = { lo, hi } for every button in Settings > Roll (1-N, or a set range)
   local by = {}
-  for _, b in ipairs(R.buttons(st.cfg)) do by[b.id] = { 1, tonumber(b.roll) } end
+  for _, b in ipairs(R.buttons(st.cfg)) do by[b.id] = { R.rangeOf(b) } end
   return { res = res, ms = by.MS or { 1, R.kindMax(st.cfg, "MS") }, os = by.OS, tm = by.TM, by = by,
            weeks = weeks, reserved = reserved and true or false }
 end
@@ -791,6 +791,7 @@ function Roll.stageName(label)
   if label == "Reserve" then return "Reserved" end
   if label:find("^Prio MS") then return "Prio main spec" end
   if label == "+1 capped MS" then return "Main spec with a +1" end
+  if label == "+1 capped OS" then return "Off spec with a +1" end
   local capped = label:match("^%+1 capped (.+)$")
   if capped then return capped .. " with a +1" end
   if label:find("^%+1") then return "Main spec with a +1" end

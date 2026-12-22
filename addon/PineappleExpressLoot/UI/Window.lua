@@ -1180,7 +1180,7 @@ local function buildSettings(parent, defs)
       r.prefix = label(r, 12, C.muted)
       r.prefix:SetPoint("LEFT", r.name, "RIGHT", 16, 0)
       r.prefix:SetText("/roll")
-      r.roll = inputBox(r, 64)
+      r.roll = inputBox(r, 76)   -- "69" or a range like "320-420"
       r.roll:SetHeight(22)
       r.roll:SetJustifyH("CENTER")
       r.roll:SetPoint("LEFT", r.prefix, "RIGHT", 6, 0)
@@ -1223,7 +1223,7 @@ local function buildSettings(parent, defs)
         if b then
           r.id = b.id
           if not r.name:HasFocus() then r.name:SetText(b.label) end
-          if not r.roll:HasFocus() then r.roll:SetText(tostring(b.roll)) end
+          if not r.roll:HasFocus() then r.roll:SetText(R.rollText(b)) end
           r.counts:SetValue(b.counts or "MS")
           if r.name.EnableMouse then r.name:EnableMouse(canEdit) r.roll:EnableMouse(canEdit) end
           if not canEdit then r.name:ClearFocus() r.roll:ClearFocus() end
@@ -1254,7 +1254,7 @@ local function buildSettings(parent, defs)
       on(btn.addNew, canEdit and not full)
       btn.addBis:SetShown(canEdit and not hasBis)
       btn.addNew:SetShown(canEdit)
-      btn.hint:SetText(not canEdit and "" or full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name or number, then press Enter.")
+      btn.hint:SetText(not canEdit and "" or full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name, a number or a range like 320-420, then press Enter.")
       btn.tag:Set("Master looter", canEdit and "green" or "red")
     end
   end
@@ -1840,10 +1840,12 @@ B["dist/Plus ones"] = function(p)
   local holder = CreateFrame("Frame", nil, p)
   holder:SetPoint("TOPLEFT", 0, 0)
   holder:SetPoint("BOTTOMRIGHT", 0, 96)
-  local list = newList(holder, { { "Player", 0, 180 }, { "+1 armor", 200, 120 }, { "", 232, 40, "CENTER" }, { "+1 weapon", 370, 120 }, { "", 402, 40, "CENTER" } }, 0,
+  local list = newList(holder, { { "Player", 0, 180 }, { "+1 armor", 200, 120 }, { "", 232, 40, "CENTER" }, { "+1 weapon", 370, 120 }, { "", 402, 40, "CENTER" },
+                                { "+1 off spec", 540, 120 }, { "", 572, 40, "CENTER" } }, 0,
     { rowH = 50, buttons = {
       { key = "am", x = 200, w = 32 }, { key = "ap", x = 272, w = 32 },
       { key = "wm", x = 370, w = 32 }, { key = "wp", x = 442, w = 32 },
+      { key = "om", x = 540, w = 32 }, { key = "op", x = 612, w = 32 },
       { key = "rs", x = -16, w = 110, right = true } } })
   local reset = box(p, C.bg, C.redEdge)
   reset:SetPoint("BOTTOMLEFT", 0, 0)
@@ -1873,12 +1875,14 @@ B["dist/Plus ones"] = function(p)
     for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
       local pl, w0 = PEL.state.players[name], PEL.state.wins[name] or {}
       local function adj(field, d) return function() PEL.Awards:AdjustPlusOne(name, field, d) end end
-      local a, wp = w0.msArmor or 0, w0.msWeapon or 0
-      local row = { classColor(pl.class) .. name .. "|r", "", (a > 0 and hex(C.gold) or "") .. a .. (a > 0 and "|r" or ""), "", (wp > 0 and hex(C.gold) or "") .. wp .. (wp > 0 and "|r" or "") }
+      local a, wp, os = w0.msArmor or 0, w0.msWeapon or 0, w0.os or 0
+      local function num(n) return (n > 0 and hex(C.gold) or "") .. n .. (n > 0 and "|r" or "") end
+      local row = { classColor(pl.class) .. name .. "|r", "", num(a), "", num(wp), "", num(os) }
       if officer then
         row.btn = {
           am = { text = "-", fn = adj("armor", -1) }, ap = { text = "+", fn = adj("armor", 1) },
           wm = { text = "-", fn = adj("weapon", -1) }, wp = { text = "+", fn = adj("weapon", 1) },
+          om = { text = "-", fn = adj("os", -1) }, op = { text = "+", fn = adj("os", 1) },
           rs = { text = "Reset", fn = function() PEL.Awards:ResetPlayer(name, true) end },
         }
       end
@@ -2402,15 +2406,24 @@ local function rulesBlocks()
     if b.counts ~= "TM" then lastNonTM = i end
   end
   local capAfter = cfg.cappedAfterOS and lastNonTM or lastMS
+  -- an OS +1 player rolls after their OS button, and after the main spec +1
+  -- players when those come later (same as Rules.evaluate)
+  local osLater = {}
   for i, b in ipairs(list) do
     step(b.label .. ((b.counts == "OS" and cfg.osReservesFirst) and " (players who reserved it roll first)" or ""))
-    if i == capAfter then step("Players with a +1 for that kind of item (main spec)") end
+    if b.counts == "OS" then
+      if i > capAfter then step("Players with an off spec +1 (" .. b.label .. ")") else osLater[#osLater + 1] = b.label end
+    end
+    if i == capAfter then
+      step("Players with a main spec +1 for that kind of item")
+      for _, l in ipairs(osLater) do step("Players with an off spec +1 (" .. l .. ")") end
+    end
   end
   add({ h = "Roll buttons" })
   add({ row = { "Reserve", "Only shown if you reserved the item. Rolls your weighted range." } })
   for _, b in ipairs(list) do
     local what = (b.counts == "OS" and "off spec") or (b.counts == "TM" and "transmog") or "main spec"
-    add({ row = { b.label, "/roll " .. tostring(b.roll) .. ", counts as " .. what } })
+    add({ row = { b.label, "/roll " .. R.rollText(b) .. ", counts as " .. what } })
   end
   add({ row = { "Pass", "Not interested. You can pass at any time." } })
   add({ p = "No addon? Type the /roll number for your choice in chat. A reserve roll uses your weighted range, for example /roll 20-120." })
@@ -2426,13 +2439,14 @@ local function rulesBlocks()
     add({ row = { w .. (w == 1 and " week" or " weeks") .. (w == (cfg.weekCap or 6) and " or more" or ""), lo .. " - " .. hi } })
   end
   add({ li = "Winning an item with Reserve uses up that item's weeks. They stay in the history." })
-  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve. After that, your Reserve roll goes in with " .. R.labelOf(cfg, "MS") .. ", still with your weighted range." })
+  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve. After that, it's MS > OS > +1." })
   add({ li = "Clicking MS on an item you reserved is a normal 1-" .. R.kindMax(cfg, "MS") .. " roll and counts as an MS win, not a reserve win." })
   if prioOn then add({ li = "Prio is on: a reserve only counts if your class has prio for the item." }) end
   add({ h = "Plus ones (+1)" })
   add({ li = "You can win " .. (cfg.maxMsArmorWins or 1) .. " main spec armor item and " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket before you get a +1 in that group. Relics, idols and librams count as armor." })
-  add({ li = "With a +1 you still roll, but you wait behind everyone, off spec included, for that kind of item." })
-  add({ li = "Off spec and transmog wins are unlimited and never give a +1." })
+  add({ li = "With a main spec +1 you still roll, but you wait behind everyone, off spec included, for that kind of item." })
+  add({ li = "After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1. You still roll off spec, but after everyone else who rolls off spec. Your main spec rolls aren't affected." })
+  add({ li = "Transmog wins are unlimited and never give a +1." })
   add({ li = "Plus ones are only reset when the officers decide, for example at the start of a new tier." })
   add({ li = "Whisper the master looter !plusone to see yours." })
   add({ h = "Other rules" })
@@ -2452,10 +2466,10 @@ local function faqBlocks()
   qa("Why do I have a Reserve button and an MS button?", "Reserve rolls your weighted range and counts as a reserve win. MS is a normal roll and counts as a main spec win. Use Reserve on the item you reserved.")
   qa("What happens to my weeks when I win?", "Winning with Reserve uses up that item's weeks, so you start again from 1 if you reserve it later. Your history isn't deleted. Weeks on your other items are not touched.")
   qa("I skipped a raid. Do I lose my weeks?", "No. Weeks stay until you win the item with Reserve or the officers reset them.")
-  qa("I clicked the wrong button. What now?", "You can switch until you roll. Once you've rolled, you're locked to that choice, but you can always Pass.")
+  qa("I clicked the wrong button. What now?", "You can't switch. Clicking a button rolls for you and locks you in. The only change you can make is to Pass.")
   qa("I don't have the addon. Can I still roll?", "Yes. Type the /roll number for your choice in chat, for example /roll " .. R.kindMax(cfg, "MS") .. " for MS. For a reserve, roll your weighted range. Installing the addon is easier.")
   qa("What is a +1?", "After " .. (cfg.maxMsArmorWins or 1) .. " main spec armor win or " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket win, you get a +1 for that kind of item. With a +1 you roll after everyone else wants it, off spec included.")
-  qa("Do off spec or transmog wins count?", "No. They're unlimited and never give a +1.")
+  qa("Do off spec or transmog wins count?", "Off spec wins do. After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1 and roll off spec after everyone else. It doesn't affect your main spec rolls. Transmog wins never count.")
   qa("When do plus ones reset?", "Only when the officers decide, usually at the start of a new tier.")
   qa("Why does my roll say \"Can't use\"?", "The item is armor or a weapon your class can't use, so the roll isn't counted.")
   qa("What if two people roll the same number?", "The master looter settles it with a re-roll between the tied players.")
@@ -2843,6 +2857,7 @@ local RULE_DEFS = {
       { key = "maxMsArmorWins", label = "MS armor wins", desc = "Main spec armor wins before a +1 applies", min = 1, max = 3 },
       { key = "maxMsWeaponWins", label = "MS weapon or trinket wins", desc = "Main spec weapon or trinket wins before a +1", min = 1, max = 3 },
       { key = "maxReserveWins", label = "Reserve wins", desc = "Items a raider can win with reserves", min = 1, max = 4 },
+      { key = "maxOsWins", label = "OS wins", desc = "Off spec wins before an off spec +1", min = 1, max = 3 },
     },
   },
 }

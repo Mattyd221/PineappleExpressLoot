@@ -15,6 +15,7 @@ M.defaults = {
   maxMsArmorWins   = 1,
   maxMsWeaponWins  = 1,
   maxReserveWins   = 2,
+  maxOsWins        = 1,     -- Dec 22 (Brenden): an OS win gives an OS +1: behind everyone else on OS
   cappedAfterOS    = true,  -- confirmed: a +1 player waits behind everyone, OS included
   osReservesFirst  = true,  -- confirmed: OS-stage reservers roll (weighted) before plain OS
   consumeWeeksOnWin = true, -- confirmed: a win uses up that item's weeks; the data is kept
@@ -24,9 +25,12 @@ M.defaults = {
   prioEnabled      = false,
   -- What each choice rolls: /roll N gives 1-N. Each must differ, so a plain
   -- /roll from someone without the addon still tells MS, OS and TM apart.
+  -- (Dec 22, Brenden: OS /roll 69, transmog /roll 320-420). A button may roll a
+  -- range: min (default 1) to roll.
   msRoll           = 100,
-  osRoll           = 99,
-  tmRoll           = 98,
+  osRoll           = 69,
+  tmRoll           = 420,
+  tmRollMin        = 320,
 }
 
 ----------------------------------------------------------------------
@@ -44,10 +48,50 @@ local COUNTS = { MS = true, OS = true, TM = true }
 
 local function builtIn(cfg)
   return {
-    { id = "MS", label = "MS", roll = tonumber(cfg.msRoll) or 100, counts = "MS" },
-    { id = "OS", label = "OS", roll = tonumber(cfg.osRoll) or 99, counts = "OS" },
-    { id = "TM", label = "TMog", roll = tonumber(cfg.tmRoll) or 98, counts = "TM" },
+    { id = "MS", label = "MS", roll = tonumber(cfg.msRoll) or 100, min = tonumber(cfg.msRollMin), counts = "MS" },
+    { id = "OS", label = "OS", roll = tonumber(cfg.osRoll) or 69, min = tonumber(cfg.osRollMin), counts = "OS" },
+    { id = "TM", label = "TMog", roll = tonumber(cfg.tmRoll) or 420,
+      min = tonumber(cfg.tmRollMin) or ((cfg.tmRoll == nil) and 320 or nil), counts = "TM" },
   }
+end
+
+-- A button's roll range: min (default 1) to roll.
+function M.rangeOf(b)
+  if not b then return nil end
+  local hi = tonumber(b.roll) or 100
+  local lo = tonumber(b.min) or 1
+  if lo < 1 or lo >= hi then lo = 1 end
+  return lo, hi
+end
+
+-- What to type: "/roll 69" or "/roll 320-420".
+function M.rollText(b)
+  local lo, hi = M.rangeOf(b)
+  if not lo then return "" end
+  return lo == 1 and tostring(hi) or (lo .. "-" .. hi)
+end
+
+-- One-time move to the Dec 22 numbers (OS 69, TMog 320-420), only where the
+-- old defaults (OS 99, TMog 98) are still in place. Returns true if changed.
+function M.migrateRolls(cfg)
+  if type(cfg) ~= "table" or cfg.rollsDec22 then return false end
+  cfg.rollsDec22 = true
+  local changed = false
+  local function free(n, except)
+    for _, b in ipairs(M.buttons(cfg)) do
+      if b.id ~= except and (tonumber(b.roll) == n) then return false end
+    end
+    return true
+  end
+  if type(cfg.buttons) == "table" and cfg.buttons[1] then
+    for _, b in ipairs(cfg.buttons) do
+      if b.id == "OS" and tonumber(b.roll) == 99 and not b.min and free(69, "OS") then b.roll = 69 changed = true end
+      if b.id == "TM" and tonumber(b.roll) == 98 and not b.min and free(420, "TM") then b.roll, b.min = 420, 320 changed = true end
+    end
+  end
+  if cfg.osRoll == 99 then cfg.osRoll = 69 changed = true end
+  if cfg.tmRoll == 98 then cfg.tmRoll, cfg.tmRollMin = 420, 320 changed = true end
+  return changed
 end
 
 function M.buttons(cfg)
@@ -66,11 +110,11 @@ end
 -- a small cfg-shaped table) and can change them any time. The shared rules
 -- (state.cfg) always carry the master looter's: theirs are copied in when they
 -- are master looter, and everyone else follows that copy.
-local ROLL_KEYS = { "msRoll", "osRoll", "tmRoll" }
+local ROLL_KEYS = { "msRoll", "osRoll", "tmRoll", "msRollMin", "osRollMin", "tmRollMin", "rollsDec22" }
 local function copyButtons(list)
   local out = {}
   for i, b in ipairs(list or {}) do
-    out[i] = { id = b.id, label = b.label, roll = b.roll, counts = b.counts }
+    out[i] = { id = b.id, label = b.label, roll = b.roll, min = b.min, counts = b.counts }
   end
   return out
 end
@@ -78,7 +122,7 @@ end
 function M.signature(cfg)
   local parts = {}
   for _, b in ipairs(M.buttons(cfg)) do
-    parts[#parts + 1] = tostring(b.id) .. ":" .. tostring(b.label) .. ":" .. tostring(b.roll) .. ":" .. tostring(b.counts or "MS")
+    parts[#parts + 1] = tostring(b.id) .. ":" .. tostring(b.label) .. ":" .. M.rollText(b) .. ":" .. tostring(b.counts or "MS")
   end
   return table.concat(parts, ",")
 end
@@ -133,29 +177,44 @@ function M.kindMax(cfg, kind)
   return tonumber(cfg[key]) or M.defaults[key]
 end
 
--- What a plain /roll means: 1-N matching a button's number gives that button;
--- a range starting above 1 can only be a weighted reserve roll. Else nil.
+-- What a plain /roll means: a range matching a button gives that button
+-- (1-N or a set range like 320-420); any other range starting above 1 can
+-- only be a weighted reserve roll. Else nil.
 function M.kindForRange(cfg, lo, hi)
   if not (lo and hi) then return nil end
-  if lo > 1 then return "RES" end
-  if lo ~= 1 then return nil end
   for _, b in ipairs(M.buttons(cfg)) do
-    if hi == tonumber(b.roll) then return b.id end
+    local blo, bhi = M.rangeOf(b)
+    if lo == blo and hi == bhi then return b.id end
   end
+  if lo > 1 then return "RES" end
   return nil
 end
 
--- Change a button's /roll number. Returns ok, reason.
+-- Change a button's roll: n is "69" (1-69) or "320-420". Returns ok, reason.
+-- A range must not be any reserve range, or a plain /roll would be misread.
 function M.setKindMax(cfg, kind, n)
-  n = tonumber(n)
-  if not n or n ~= math.floor(n) or n < 2 or n > 10000 then return false, "Use a whole number from 2 to 10000." end
+  local text = tostring(n or ""):gsub("%s", "")
+  local lo, hi = text:match("^(%d+)%-(%d+)$")
+  if lo then lo, hi = tonumber(lo), tonumber(hi) else lo, hi = 1, tonumber(text) end
+  if not hi or hi ~= math.floor(hi) or hi < 2 or hi > 10000 or lo < 1 or lo >= hi then
+    return false, "Use a whole number from 2 to 10000, or a range like 320-420."
+  end
   if not M.button(cfg, kind) then return false, "No such button." end
+  local show = lo == 1 and tostring(hi) or (lo .. "-" .. hi)
   for _, b in ipairs(M.buttons(cfg)) do
-    if b.id ~= kind and tonumber(b.roll) == n then return false, "/roll " .. n .. " is already used for " .. b.label .. "." end
+    local blo, bhi = M.rangeOf(b)
+    if b.id ~= kind and blo == lo and bhi == hi then return false, "/roll " .. show .. " is already used for " .. b.label .. "." end
+  end
+  if lo > 1 then
+    for w = 1, (tonumber(cfg.weekCap) or 6) do
+      local rlo, rhi = M.rollRange(w, cfg)
+      if rlo == lo and rhi == hi then return false, show .. " is the " .. w .. "-week reserve range." end
+    end
   end
   local b = M.button({ buttons = own(cfg) }, kind)
-  b.roll = n
-  if kind == "MS" then cfg.msRoll = n elseif kind == "OS" then cfg.osRoll = n elseif kind == "TM" then cfg.tmRoll = n end
+  b.roll, b.min = hi, (lo > 1) and lo or nil
+  local key = (kind == "MS" and "msRoll") or (kind == "OS" and "osRoll") or (kind == "TM" and "tmRoll")
+  if key then cfg[key], cfg[key .. "Min"] = hi, (lo > 1) and lo or nil end
   return true
 end
 
@@ -528,6 +587,9 @@ function M.evaluate(state, item, present, interest)
     if b.counts ~= "TM" then lastNonTM = i end
   end
   local capBase = 300 + 10 * (cfg.cappedAfterOS and lastNonTM or lastMS) + 5
+  -- an OS +1 player rolls after everyone else on that OS button, and after the
+  -- MS +1 players when those also wait behind OS
+  local osCapMax = tonumber(cfg.maxOsWins) or 1
 
   local function add(key, label, entry, counts)
     local s = byKey[key]
@@ -566,6 +628,7 @@ function M.evaluate(state, item, present, interest)
       if not b or want == "RES" then b, bi = M.button(cfg, "MS") end
       if not b then b, bi = { id = "MS", label = "MS", roll = 100, counts = "MS" }, 1 end
       local counts = b.counts or "MS"
+      local blo, bhi = M.rangeOf(b)
       local key = 300 + 10 * bi
 
       if reserveOK then
@@ -574,19 +637,22 @@ function M.evaluate(state, item, present, interest)
             { name = name, min = lo, max = hi, weeks = weeks, notes = notes })
       elseif counts == "TM" then
         -- transmog has no cap and never uses weeks
-        add(key, b.label, { name = name, min = 1, max = tonumber(b.roll), notes = notes }, "TM")
+        add(key, b.label, { name = name, min = blo, max = bhi, notes = notes }, "TM")
+      elseif counts == "OS" and osCapMax > 0 and (w.os or 0) >= osCapMax then
+        notes[#notes + 1] = "+1 off spec"
+        add(math.max(key + 5, capBase + 1), "+1 capped " .. b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
       elseif counts == "OS" then
         if reserved and cfg.osReservesFirst then
           -- reserving only moves them ahead of plain OS on the same button
           add(key, b.label .. " reserve",
-              { name = name, min = 1, max = tonumber(b.roll), weeks = weeks, notes = notes }, "OS")
+              { name = name, min = blo, max = bhi, weeks = weeks, notes = notes }, "OS")
         else
-          add(key + 1, b.label, { name = name, min = 1, max = tonumber(b.roll), notes = notes }, "OS")
+          add(key + 1, b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
         end
       else
         -- MS buttons roll 1-N. A Reserve roll that can't use the reserve stage (not in prio,
         -- or reserve cap reached) still rolls its weighted range here.
-        local mlo, mhi = 1, tonumber(b.roll)
+        local mlo, mhi = blo, bhi
         if useReserve then mlo, mhi = M.rollRange(weeks, cfg) end
         if capped then
           notes[#notes + 1] = "+1 " .. item.category

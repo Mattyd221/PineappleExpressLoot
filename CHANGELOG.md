@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.15 (December 2026)
+
+- Roll numbers: OS is now /roll 69 and transmog is /roll 320-420. Roll buttons can roll a range (type 320-420 in Settings > Roll); a plain /roll 320-420 counts as transmog. Saved buttons still on the old 99 / 98 move to the new numbers once.
+- Off spec +1: after 1 off spec win, a player rolls off spec after everyone else (after main spec +1 players too). Main spec rolls aren't affected; transmog never counts. New "+1 off spec" column on Distribution > Plus Ones, "OS wins" in Settings > Distribution, and "+1 off spec" in award and !plusone messages.
+- Roll popup: every choice button now has the same size, fonts, hover, press and chosen look. Your pick shows gold; buttons you can't pick are dimmed. Reserve shows its range and weeks underneath like the others. Casing fixed (Loot Roll, Can't Use).
+- Loot Rules and FAQ updated: off spec +1, the new /roll numbers, "after 2 reserve wins it's MS > OS > +1", and clicking a button locks you in (Pass only).
+- Raiders need this version: older versions roll OS 1-99 and transmog 1-98, which no longer count.
+
 ## 1.0.14 (December 2026)
 
 - New: a Loot Rules section in the menu, for everyone. The Loot Rules tab explains how loot works, the roll order, the roll buttons, soft reserves, reserve roll ranges and plus ones, using the guild's current settings. The FAQ tab answers common questions. Both pages wrap to the window and scroll.
