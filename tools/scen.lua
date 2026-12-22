@@ -4,7 +4,12 @@ sim.install()
 local base = os.getenv("PEL_ADDON") or "../addon/PineappleExpressLoot/"
 _G.PEL_TEST = {}
 function UnitName() return "Form" end
-function GetAddOnMetadata(_, k) if k == "Version" then return "1.0.8" end end
+local TOC_VERSION = "1.0.8"
+do -- the real TOC version
+  local f = io.open((os.getenv("PEL_ADDON") or "../addon/PineappleExpressLoot/") .. "PineappleExpressLoot.toc", "rb")
+  if f then TOC_VERSION = f:read("*a"):match("## Version:%s*(%S+)") or TOC_VERSION f:close() end
+end
+function GetAddOnMetadata(_, k) if k == "Version" then return TOC_VERSION end end
 function UnitClass() return "Druid", "DRUID" end
 function IsInGuild() return false end
 function IsInRaid() return false end
@@ -14,7 +19,7 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.49,b=0.04}, MAGE={r=.25,g=.78,b=.92}, WAR
 _G.date = os.date; _G.time = os.time
 local realprint = print
 print = function(...) io.stderr:write(table.concat({...}, " "), "\n") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -85,6 +90,12 @@ elseif sec == "raiderdist" then
   sec, tab = "dist", "All awards"
 elseif sec == "raiderset" then
   sec, tab = "prefs", (tab ~= "x" and tab) or "Keybindings"
+end
+-- news/x: the What's New window after updating from 1.0.15
+if sec == "news" then
+  PEL.db.newsSeen = "1.0.15"
+  PEL.UI:ShowNews()
+  sec = nil
 end
 -- minimenu/x: the minimap button's menu (master looter, 3 items still to roll).
 -- The badge itself is a texture the sim can't draw; the mockup pastes it on.

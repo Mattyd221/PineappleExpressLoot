@@ -16,7 +16,7 @@ _G.date = os.date; _G.time = os.time
 local printed = {}
 local realprint = print
 print = function(...) printed[#printed+1] = table.concat({...}, " ") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -278,6 +278,51 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
   check("faq: a click locks you in, Pass only", ft:find("locks you in. The only change you can make is to Pass.", 1, true) ~= nil)
   check("faq: 4-hour trade limit and Discord signups", ft:find("4 hours", 1, true) and ft:find("Discord", 1, true) and not ft:find("2-hour", 1, true))
   check("loot timer bars span 4 hours", PEL.UI.TRADE_WINDOW == 14400)
+end
+do -- What's New after an update (Dec 22)
+  local UI = PEL.UI
+  local gen = dofile("gen_news.lua")
+  local f = io.open("../addon/PineappleExpressLoot/News.lua", "rb")
+  local cur = f and f:read("*a") or ""
+  if f then f:close() end
+  check("News.lua matches CHANGELOG.md (run tools/gen_news.lua)", cur == gen.build(gen.read("../CHANGELOG.md")))
+  check("news: newest first, with items", PEL.NEWS and PEL.NEWS[1] and #PEL.NEWS[1].items > 0)
+  check("versions compare by number", UI.newerVersion("1.0.17", "1.0.9") and not UI.newerVersion("1.0.9", "1.0.17") and not UI.newerVersion("1.0.17", "1.0.17"))
+  local since = UI.newsSince("1.0.14")
+  check("shows every version since the one seen", #since >= 3 and since[#since].version == "1.0.15")
+  check("full changelog lists every version", #UI.newsSince(nil) == #PEL.NEWS)
+  do -- first install stays quiet; upgrading from before the window shows the latest notes
+    local db, st = PEL.db, PEL.state
+    local oS, oL, oP, oA = db.newsSeen, st.log, st.players, C_Timer
+    db.newsSeen = nil st.log = {} st.players = {}
+    C_Timer = nil
+    local opened = false
+    local oOpen = UI.OpenNews
+    UI.OpenNews = function() opened = true return true end
+    UI.CheckNews()
+    check("first install: no popup, marked seen", not opened and db.newsSeen ~= nil)
+    db.newsSeen = nil st.log = { { type = "win" } }
+    UI.CheckNews()
+    check("upgrade from before the window: popup", opened)
+    opened = false
+    db.newsSeen = "1.0.1" db.newsPopup = false
+    UI.CheckNews()
+    check("turned off: no popup", not opened)
+    db.newsPopup = nil
+    UI.OpenNews = oOpen
+    db.newsSeen, st.log, st.players, C_Timer = oS, oL, oP, oA
+  end
+  local oldSeen = PEL.db.newsSeen
+  PEL.db.newsSeen = "1.0.14"
+  local okN, shown = pcall(UI.ShowNews, UI)
+  check("news window builds", okN and shown, tostring(shown))
+  if okN and UI.newsFrame then
+    UI.newsFrame:Hide()
+    UI.markNewsSeen()
+    check("closing marks it seen", PEL.db.newsSeen ~= "1.0.14")
+    check("nothing new after that", #UI.newsSince(PEL.db.newsSeen) == 0)
+  end
+  PEL.db.newsSeen = oldSeen
 end
 check("tab names: every word capitalised", PEL.UI.tabLabel("Roll history") == "Roll History" and PEL.UI.tabLabel("Master looter") == "Master Looter"
       and PEL.UI.tabLabel("By player") == "By Player" and PEL.UI.tabLabel("General") == "General" and PEL.UI.tabLabel("Plus ones") == "Plus Ones")

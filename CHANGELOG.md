@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.18 (December 2026)
+
+- New: a What's New window. After an update it opens once (out of combat) and lists what changed since the version you last played. Type `/pxl news` to see it again, or turn it off with "Show after updates" in the window.
+
 ## 1.0.17 (December 2026)
 
 - Wins and plus ones now count per raid week and reset by themselves when a new week starts (Monday). Reserve weeks carry over and are never reset. The first time, this week's awards are counted again so older weeks stop counting. It never resets in the middle of a raid.

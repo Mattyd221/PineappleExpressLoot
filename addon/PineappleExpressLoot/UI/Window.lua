@@ -4126,6 +4126,236 @@ local function titleBar(frame, text, withVersion)
   return role
 end
 
+----------------------------------------------------------------------
+-- What's New (Dec 22, like GearSwapper+): after an update, a small window
+-- lists the changes in every version since the one this account last saw
+-- (PEL.NEWS, generated from CHANGELOG.md by tools/gen_news.lua). Shown once,
+-- out of combat; "Got It" or the x marks it seen. /pxl news opens it again.
+----------------------------------------------------------------------
+local function versionParts(v)
+  local out = {}
+  for n in tostring(v or ""):gmatch("%d+") do out[#out + 1] = tonumber(n) end
+  return out
+end
+-- true when version a is newer than b ("1.0.17" > "1.0.9")
+function UI.newerVersion(a, b)
+  local x, y = versionParts(a), versionParts(b)
+  for i = 1, math.max(#x, #y) do
+    local p, q = x[i] or 0, y[i] or 0
+    if p ~= q then return p > q end
+  end
+  return false
+end
+
+-- Versions newer than `since`, newest first (every version when since is nil).
+function UI.newsSince(since)
+  local out = {}
+  for _, n in ipairs(PEL.NEWS or {}) do
+    if since == nil or UI.newerVersion(n.version, since) then out[#out + 1] = n end
+  end
+  return out
+end
+
+local function currentVersion()
+  local v = addonVersion()
+  return v and v:gsub("^v", "") or (PEL.NEWS and PEL.NEWS[1] and PEL.NEWS[1].version)
+end
+
+function UI.markNewsSeen()
+  if PEL.db then PEL.db.newsSeen = currentVersion() end
+end
+
+-- Laid out like GearSwapper+'s (Brenden approved that one), in our colours:
+-- header with the logo, "WHAT'S NEW", a big gold title and old -> new version;
+-- the notes scroll; footer with "Show after updates", Full Changelog / Only
+-- New, and Got It.
+local NEWS_W, NEWS_HEAD, NEWS_FOOT, NEWS_BODY = 580, 100, 52, 330
+local TITLE_FONT = "Fonts\\MORPHEUS.TTF"
+
+local function newsPill(parent, text, on)
+  local p = CreateFrame("Frame", nil, parent)
+  edged(p, on and { 0.17, 0.15, 0.08, 1 } or C.bg, on and C.gold or C.edge)
+  p.text = label(p, 11, on and C.gold or C.muted, "CENTER")
+  setFont(p.text, 11, on)
+  p.text:SetPoint("CENTER")
+  p.text:SetText(text)
+  p:SetSize(math.floor(textWidth(p.text, text) + 16), 18)
+  return p
+end
+
+local function buildNews()
+  local f = CreateFrame("Frame", "PineappleLootNews", UIParent)
+  f:SetSize(NEWS_W, NEWS_HEAD + NEWS_BODY + NEWS_FOOT)
+  f:SetPoint("CENTER", 0, 40)
+  f:SetFrameStrata("DIALOG")
+  if f.SetToplevel then f:SetToplevel(true) end
+  f:SetMovable(true) f:EnableMouse(true) f:SetClampedToScreen(true)
+  f:RegisterForDrag("LeftButton")
+  f:SetScript("OnDragStart", function(s) s:StartMoving() end)
+  f:SetScript("OnDragStop", function(s) s:StopMovingOrSizing() end)
+  edged(f, C.bg, C.outer)
+  outline(f, C.outer)
+  if UI.applyScale then UI.applyScale(f, "news") end
+
+  -- header: a soft green-to-dark gradient, the logo, kicker, title, versions
+  local head = CreateFrame("Frame", nil, f)
+  head:SetPoint("TOPLEFT", 1, -1)
+  head:SetPoint("TOPRIGHT", -1, -1)
+  head:SetHeight(NEWS_HEAD)
+  local grad = head:CreateTexture(nil, "BACKGROUND")
+  grad:SetAllPoints()
+  setColor(grad, { 0.075, 0.13, 0.085, 1 })
+  if grad.SetGradient and CreateColor then
+    pcall(grad.SetGradient, grad, "VERTICAL", CreateColor(0.055, 0.065, 0.055, 1), CreateColor(0.09, 0.16, 0.10, 1))
+  end
+  hline(head, C.line, -(NEWS_HEAD - 1))
+  local logo = head:CreateTexture(nil, "ARTWORK")
+  logo:SetTexture("Interface\\AddOns\\PineappleExpressLoot\\Art\\logo")
+  logo:SetSize(64, 64)
+  logo:SetPoint("LEFT", 20, 0)
+  local kicker = label(head, 10, C.green)
+  setFont(kicker, 10, true)
+  kicker:SetPoint("TOPLEFT", logo, "TOPRIGHT", 16, -2)
+  kicker:SetText("WHAT'S NEW")
+  local title = head:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+  if title:SetFont(TITLE_FONT, 22, "") == false then setFont(title, 20, true) end
+  title:SetTextColor(C.gold[1], C.gold[2], C.gold[3])
+  title:SetJustifyH("LEFT")
+  if title.SetShadowOffset then title:SetShadowOffset(1, -1) title:SetShadowColor(0, 0, 0, 1) end
+  title:SetPoint("TOPLEFT", kicker, "BOTTOMLEFT", 0, -4)
+  title:SetText("Pineapple Express Loot Updated")
+  f.verRow = CreateFrame("Frame", nil, head)
+  f.verRow:SetSize(420, 20)
+  f.verRow:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
+  f.rowKids = {}
+  local close = CreateFrame("Button", nil, head)
+  close:SetSize(22, 22)
+  close:SetPoint("TOPRIGHT", -8, -8)
+  close.x = label(close, 15, C.muted, "CENTER")
+  close.x:SetAllPoints()
+  close.x:SetText("x")
+  close:SetScript("OnClick", function() f:Hide() end)
+  hoverClose(close)
+
+  -- body: the notes, scrolling
+  local body = CreateFrame("Frame", nil, f)
+  body:SetPoint("TOPLEFT", 20, -(NEWS_HEAD + 14))
+  body:SetPoint("BOTTOMRIGHT", -14, NEWS_FOOT + 8)
+  f.refresh = docPage(body, function() return f.blocks or {} end)
+
+  -- footer
+  local foot = CreateFrame("Frame", nil, f)
+  foot:SetPoint("BOTTOMLEFT", 1, 1)
+  foot:SetPoint("BOTTOMRIGHT", -1, 1)
+  foot:SetHeight(NEWS_FOOT)
+  fill(foot, C.bar)
+  hline(foot, C.line, 0)
+  -- the same on/off switch as Settings
+  f.showBox = toggle(foot, function(self) if PEL.db then PEL.db.newsPopup = self:GetChecked() and true or false end end)
+  f.showBox:SetPoint("LEFT", 20, 0)
+  local sbText = label(foot, 12, C.muted)
+  sbText:SetPoint("LEFT", f.showBox, "RIGHT", 8, 0)
+  sbText:SetText("Show after updates")
+  local got = button(foot, "Got It", 90, 28, function() f:Hide() end, true)
+  got:SetPoint("RIGHT", -20, 0)
+  f.allBtn = button(foot, "Full Changelog", 124, 28, function()
+    UI:OpenNews(f.since, not f.showingAll)
+  end, false)
+  f.allBtn:SetPoint("RIGHT", got, "LEFT", -10, 0)
+
+  -- however it closes, these notes count as seen
+  f:SetScript("OnHide", function() UI.markNewsSeen() end)
+  if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootNews") end
+  f:Hide()
+  return f
+end
+
+-- since: the version last seen (nil = none); all: every version
+function UI:OpenNews(since, all)
+  local f = self.newsFrame or buildNews()
+  self.newsFrame = f
+  local cur = currentVersion() or "?"
+  local newer = since and UI.newsSince(since) or {}
+  local list = (all or not since or #newer == 0) and UI.newsSince(nil) or newer
+  if #list == 0 then return false end
+  f.since, f.showingAll = since, (all or not since) and true or false
+  -- old -> new, and how many updates
+  for _, k in ipairs(f.rowKids) do k:Hide() end
+  f.rowKids = {}
+  local x = 0
+  local function add(w, gap)
+    f.rowKids[#f.rowKids + 1] = w
+    w:ClearAllPoints() w:SetPoint("LEFT", f.verRow, "LEFT", x, 0)
+    x = x + (tonumber(w:GetWidth()) or 40) + (gap or 8)
+  end
+  if since then
+    add(newsPill(f.verRow, "v" .. since, false))
+    local arrow = label(f.verRow, 13, C.green, "CENTER")
+    arrow:SetText("\226\134\146")
+    arrow:SetWidth(16)
+    add(arrow)
+  end
+  add(newsPill(f.verRow, "v" .. cur, true), 10)
+  if since then
+    local note = label(f.verRow, 12, C.muted)
+    note:SetWidth(240)
+    note:SetText(#newer == 1 and "1 update since you last played" or (#newer .. " updates since you last played"))
+    add(note)
+  end
+  -- the notes: one heading per version, its changes as bullets
+  local blocks = {}
+  for i, n in ipairs(list) do
+    local latest = (i == 1 and not UI.newerVersion(cur, n.version) and not UI.newerVersion(n.version, cur))
+    blocks[#blocks + 1] = { h = "Version " .. n.version .. ((n.date and n.date ~= "") and ("  \194\183  " .. n.date) or "")
+                                .. (latest and "  \194\183  Latest" or "") }
+    for _, it in ipairs(n.items) do blocks[#blocks + 1] = { li = it } end
+  end
+  f.blocks = blocks
+  f.allBtn:SetText((f.showingAll and since) and "Only New" or "Full Changelog")
+  if since and #newer > 0 then f.allBtn:Show() else f.allBtn:Hide() end
+  f.showBox:SetChecked(not (PEL.db and PEL.db.newsPopup == false))
+  f:Show()
+  if f.Raise then f:Raise() end
+  f.refresh()
+  return true
+end
+
+-- /pxl news: what changed since the last version seen, else the full list
+function UI:ShowNews(all)
+  local seen = PEL.db and PEL.db.newsSeen
+  local cur = currentVersion()
+  if all or not seen or not (cur and UI.newerVersion(cur, seen)) then return self:OpenNews(nil, true) end
+  return self:OpenNews(seen)
+end
+
+-- At login: show it once if this account saw an older version. Never on a
+-- first install; someone upgrading from before this window existed (they
+-- already have loot data) sees this version's notes.
+function UI.CheckNews()
+  local db = PEL.db
+  if not db then return end
+  local cur = currentVersion()
+  if not cur then return end
+  local seen = db.newsSeen
+  if not seen then
+    local st = PEL.state
+    local hasData = st and ((st.log and #st.log > 0) or next(st.players or {}) ~= nil)
+    local prev = PEL.NEWS and PEL.NEWS[2]
+    if not (hasData and prev) then db.newsSeen = cur return end
+    seen = prev.version
+  end
+  if not UI.newerVersion(cur, seen) then return end
+  if db.newsPopup == false then db.newsSeen = cur return end
+  local function try()
+    if InCombatLockdown and InCombatLockdown() then
+      if C_Timer and C_Timer.After then C_Timer.After(5, try) end
+      return
+    end
+    UI:OpenNews(seen)
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(4, try) else try() end
+end
+
 local function makeMovable(f, saveKey)
   f:SetClampedToScreen(true)
   f:EnableMouse(true)

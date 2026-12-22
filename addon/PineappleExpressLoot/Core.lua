@@ -196,6 +196,8 @@ frame:SetScript("OnEvent", function(_, event, arg1)
       PEL.Awards.RollWeek()
       if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(60, function() PEL.Awards.RollWeek() end) end
     end
+    -- after an update: what changed (once per new version)
+    if PEL.UI and PEL.UI.CheckNews then pcall(PEL.UI.CheckNews) end
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     PEL:Fire("ITEMINFO")
   end
@@ -272,6 +274,7 @@ local HELP = {
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
   "/pxl minimap   hide or show the minimap button",
+  "/pxl news   what changed in the latest updates",
   "/pxl trade [player]   open a trade with your target or a player",
 }
 PEL.SLASH_HELP = HELP
@@ -291,6 +294,8 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     if who then PEL:SetClass(who, cl) else PEL:Print("/pxl class <player> <class>   e.g. /pxl class Seebo shaman") end
   elseif cmd == "minimap" then
     PEL.MinimapButton.toggle()
+  elseif cmd == "news" or cmd == "whatsnew" then
+    if not (PEL.UI and PEL.UI:ShowNews(true)) then PEL:Print("No update notes found.") end
   elseif cmd == "missing" then
     PEL.Announce.postMissing()
   elseif cmd == "trade" then
