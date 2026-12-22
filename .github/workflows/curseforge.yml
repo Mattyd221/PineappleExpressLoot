@@ -1,0 +1,80 @@
+# Upload each GitHub release to CurseForge (project 1891740).
+#
+# Needs, in the repo's Settings > Secrets and variables > Actions:
+#   secret   CF_API_KEY           a CurseForge API token
+#   variable CF_GAME_VERSION_IDS  CurseForge game version id(s), comma separated
+#
+# Run it by hand with "list_versions" ticked to print CurseForge's WoW game
+# versions (names and ids) without uploading anything.
+name: CurseForge upload
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      list_versions:
+        description: "Only list CurseForge game versions (no upload)"
+        type: boolean
+        default: true
+
+env:
+  CF_PROJECT_ID: "1891740"
+  CF_API: "https://wow.curseforge.com/api"
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the token
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          if [ -z "$CF_API_KEY" ]; then
+            echo "::error::Add the CF_API_KEY secret (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+
+      - name: List CurseForge game versions
+        if: github.event_name == 'workflow_dispatch' && inputs.list_versions
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: |
+          # version types aren't in CurseForge's upload API docs: shown only if it answers
+          curl -sf -H "X-Api-Token: $CF_API_KEY" "$CF_API/game/version-types" \
+            | jq -r '.[] | "type \(.id)  \(.name)  (\(.slug))"' || echo "(no version-type list)"
+          echo "----"
+          curl -sf -H "X-Api-Token: $CF_API_KEY" "$CF_API/game/versions" \
+            | jq -r 'sort_by(.gameVersionTypeID, .id) | .[] | "id \(.id)  type \(.gameVersionTypeID)  \(.name)"'
+
+      - name: Build the zip and notes
+        if: github.event_name == 'release' || !inputs.list_versions
+        run: |
+          VERSION=$(grep -m1 '^## Version:' addon/PineappleExpressLoot/PineappleExpressLoot.toc | sed 's/## Version: *//' | tr -d '\r')
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          (cd addon && zip -qr "../PineappleExpressLoot-v$VERSION.zip" PineappleExpressLoot)
+          # this version's section of CHANGELOG.md
+          awk -v v="## $VERSION " 'index($0, v) == 1 {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          cat notes.md
+
+      - name: Upload to CurseForge
+        if: github.event_name == 'release' || !inputs.list_versions
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CF_GAME_VERSION_IDS: ${{ vars.CF_GAME_VERSION_IDS }}
+        run: |
+          if [ -z "$CF_GAME_VERSION_IDS" ]; then
+            echo "::error::Set the CF_GAME_VERSION_IDS variable (run this workflow with list_versions to find the id)."
+            exit 1
+          fi
+          IDS=$(echo "$CF_GAME_VERSION_IDS" | tr -d ' ' | jq -R 'split(",") | map(tonumber)')
+          META=$(jq -n --rawfile log notes.md --arg name "Pineapple Express Loot v$VERSION" --argjson ids "$IDS" \
+            '{changelog: $log, changelogType: "markdown", displayName: $name, gameVersions: $ids, releaseType: "release"}')
+          curl -sS --fail-with-body -H "X-Api-Token: $CF_API_KEY" \
+            -F "metadata=$META" \
+            -F "file=@PineappleExpressLoot-v$VERSION.zip" \
+            "$CF_API/projects/$CF_PROJECT_ID/upload-file"
+          echo
+          echo "Uploaded v$VERSION to CurseForge."
