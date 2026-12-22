@@ -2,6 +2,9 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.22", date = "December 2026", items = {
+    "|cffffffffMinimap button drawers:|r the minimap button now goes into the button bag of Leatrix Plus and other addons that collect LibDBIcon buttons. Its position and hidden setting carry over.",
+  } },
   { version = "1.0.21", date = "December 2026", items = {
     "Fixed: Reserves > Import kept using the export from the last Check. Pasting an updated Softres.it export and clicking Import said \"No changes\" until you pressed Cancel and imported again. Import now always reads what's in the box.",
     "Import no longer says new players were added \"as Dabber\" (ranks were removed).",

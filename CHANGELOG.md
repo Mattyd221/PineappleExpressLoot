@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.22 (December 2026)
+
+- **Minimap button drawers:** the minimap button now goes into the button bag of Leatrix Plus and other addons that collect LibDBIcon buttons. Its position and hidden setting carry over.
+
 ## 1.0.21 (December 2026)
 
 - Fixed: Reserves > Import kept using the export from the last Check. Pasting an updated Softres.it export and clicking Import said "No changes" until you pressed Cancel and imported again. Import now always reads what's in the box.

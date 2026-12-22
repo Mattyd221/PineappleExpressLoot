@@ -10,13 +10,18 @@ local MM = {}
 PEL.MinimapButton = MM
 
 local ICON = "Interface\\AddOns\\PineappleExpressLoot\\Art\\minimap"   -- round badge, 64x64
+local NAME = "PineappleExpressLoot"
 local button
 
+-- { minimapPos = degrees, hide }: LibDBIcon's own field names
 local function opts()
   local s = PEL.db and PEL.db.settings
-  if not s then return { angle = 215 } end
-  s.minimap = s.minimap or { angle = 215 }
-  return s.minimap
+  if not s then return { minimapPos = 215 } end
+  s.minimap = s.minimap or {}
+  local o = s.minimap
+  if o.angle then o.minimapPos, o.angle = o.angle, nil end   -- up to 1.0.21
+  o.minimapPos = o.minimapPos or 215
+  return o
 end
 
 -- Place the button on the minimap's edge at the saved angle (degrees, 0 = right).
@@ -31,7 +36,7 @@ MM.inBag = inBag
 
 local function place()
   if not button or not Minimap or inBag() then return end
-  local a = math.rad(opts().angle or 215)
+  local a = math.rad(opts().minimapPos)
   local r = (Minimap:GetWidth() or 140) / 2 + 10
   button:ClearAllPoints()
   button:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
@@ -45,7 +50,7 @@ local function follow()
   local s = Minimap:GetEffectiveScale()
   cx, cy = cx / s, cy / s
   local deg = math.deg(math.atan2(cy - my, cx - mx))
-  opts().angle = math.floor(deg % 360 + 0.5)
+  opts().minimapPos = math.floor(deg % 360 + 0.5)
   place()
 end
 
@@ -179,15 +184,64 @@ local function tooltip(self)
   GameTooltip:AddLine("Pineapple Express Loot", 0.95, 0.77, 0.3)
   GameTooltip:AddLine("Click: menu", 1, 1, 1)
   GameTooltip:AddLine("Right-click: open the window", 1, 1, 1)
-  GameTooltip:AddLine("Drag: move this button", 0.6, 0.6, 0.6)
+  if not inBag() then GameTooltip:AddLine("Drag: move this button", 0.6, 0.6, 0.6) end
   GameTooltip:Show()
+end
+
+local function click(_, which)
+  if which == "RightButton" then MM.closeMenu() PEL.UI:Toggle() else MM.toggleMenu() end
+end
+
+----------------------------------------------------------------------
+-- LibDBIcon: minimap button drawers (Leatrix Plus and others) list the buttons
+-- registered with that library, so a button of our own never gets in. If any
+-- addon loaded the library (the drawers bring it), the button is made by it;
+-- without it we make our own. Both use the same saved table: minimapPos, hide.
+----------------------------------------------------------------------
+local function library()
+  local lib = type(LibStub) == "table" and LibStub("LibDBIcon-1.0", true) or nil
+  return lib and lib.Register and lib.GetMinimapButton and lib or nil
+end
+
+local function register()
+  local lib = library()
+  if button or not lib or lib:GetMinimapButton(NAME) then return end
+  lib:Register(NAME, {
+    type = "launcher",
+    icon = ICON,
+    -- the library trims 5% off each side: start that much outside, so the rim shows
+    iconCoords = { -1 / 18, 19 / 18, -1 / 18, 19 / 18 },
+    OnClick = click,
+    OnEnter = tooltip,
+    OnLeave = function() if GameTooltip then GameTooltip:Hide() end end,
+  }, opts())
+  local b = lib:GetMinimapButton(NAME)
+  if not b then return end
+  button, MM.button, MM.viaLibrary = b, b, true
+  -- the badge is round with its own rim: hide the library's border and background
+  local hl = b.GetHighlightTexture and b:GetHighlightTexture()
+  for _, r in ipairs({ b:GetRegions() }) do
+    if r ~= b.icon and r ~= hl then r:Hide() end
+  end
+  b.icon:ClearAllPoints()
+  b.icon:SetAllPoints()
+  if b.HookScript then b:HookScript("OnDragStart", MM.closeMenu) end
+  return b
+end
+
+local function setShown(on)
+  if not button then return end
+  -- the library's Show also moves the button to the minimap: not from a drawer
+  if on and MM.viaLibrary and not inBag() then library():Show(NAME)
+  else button:SetShown(on and true or false) end
 end
 
 function MM.build()
   if button or not Minimap then return button end
-  -- LibDBIcon-style name: minimap button bags (EllesmereUI, MBB, ...) collect
-  -- buttons by name, and EllesmereUI skips names starting with "Pin" as map pins.
-  local b = CreateFrame("Button", "LibDBIcon10_PineappleExpressLoot", Minimap)
+  if register() then return button end
+  -- LibDBIcon-style name: bags that collect by name (EllesmereUI, MBB, ...) find
+  -- it, and EllesmereUI skips names starting with "Pin" as map pins.
+  local b = CreateFrame("Button", "LibDBIcon10_" .. NAME, Minimap)
   b:SetSize(32, 32)
   b:SetFrameStrata("MEDIUM")
   b:SetFrameLevel(8)
@@ -203,9 +257,7 @@ function MM.build()
   -- pressed: nudge the badge down a pixel
   b:SetScript("OnMouseDown", function(self) self.icon:SetPoint("TOPLEFT", 1, -1) self.icon:SetPoint("BOTTOMRIGHT", 1, -1) end)
   b:SetScript("OnMouseUp", function(self) self.icon:ClearAllPoints() self.icon:SetAllPoints() end)
-  b:SetScript("OnClick", function(_, which)
-    if which == "RightButton" then MM.closeMenu() PEL.UI:Toggle() else MM.toggleMenu() end
-  end)
+  b:SetScript("OnClick", click)
   b:SetScript("OnDragStart", function(self)
     if inBag() then return end
     MM.closeMenu()
@@ -281,7 +333,7 @@ function MM.setShown(on)
   local o = opts()
   o.hide = not on
   if not button then MM.build() end
-  if button then button:SetShown(on and true or false) end
+  setShown(on)
   if not on then MM.closeMenu() end
 end
 
@@ -290,14 +342,20 @@ function MM.toggle()
   local o = opts()
   o.hide = not o.hide
   if not button then MM.build() end
-  if button then button:SetShown(not o.hide) end
+  setShown(not o.hide)
   PEL:Print(o.hide and "Minimap button hidden. /pxl minimap brings it back." or "Minimap button shown.")
   return not o.hide
 end
 
 local ev = CreateFrame("Frame")
+ev:RegisterEvent("ADDON_LOADED")
 ev:RegisterEvent("PLAYER_LOGIN")
-ev:SetScript("OnEvent", function()
+ev:SetScript("OnEvent", function(_, event)
+  -- as soon as the library is there, so the button exists before a drawer collects
+  if event == "ADDON_LOADED" then
+    if not button and PEL.db and PEL.db.settings and Minimap then pcall(register) end
+    return
+  end
   MM.build()
   MM.updateCount()
   if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(30, MM.updateCount) end
