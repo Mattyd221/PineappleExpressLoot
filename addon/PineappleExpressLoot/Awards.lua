@@ -80,10 +80,10 @@ function A:Add(name, itemId, kind, category, note)
   return e
 end
 
--- Change the weeks counted for a player's reserved item. Master looter only
--- (Brenden, Dec 22). Logged; reaches the group through live sharing.
+-- Change the weeks counted for a player's reserved item. Same rule as award
+-- edits (Brenden, Dec 22): the master looter, or an officer outside any group. Logged; reaches the group through live sharing.
 function A:SetWeeks(name, itemId, n)
-  if not PEL:IsMasterLooter() then PEL:Print("Only the master looter can change reserve weeks.") return false end
+  if not A.canEdit() then PEL:Print("Only the master looter, or an officer outside a group, can change reserve weeks.") return false end
   local old, new = R.setWeeks(PEL.state, name, itemId, n)
   if not old then if new then PEL:Print(new) end return false end
   if old ~= new then
@@ -125,6 +125,28 @@ function A:Change(e, newName, newKind)
   local n = self:Add(canon, e.item, newKind or e.kind, e.category, "edited from #" .. tostring(e.id))
   if n then n.editedFrom = e.id end
   return n
+end
+
+-- Clear every award (Distribution > All awards). Each one is voided the same
+-- way as a single edit: the win counts go back down and weeks a reserve win
+-- used come back. The entries stay in the log marked void, so it's audited.
+function A:ClearAwards()
+  if not needOfficer() then return false end
+  local n = 0
+  for _, e in ipairs(PEL.state.log) do
+    if e.type == "win" and not e.void then
+      local w = PEL.state.wins[e.name]
+      if w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
+      if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and PEL.state.spent[e.name] then
+        PEL.state.spent[e.name][e.item] = math.max((PEL.state.spent[e.name][e.item] or 0) - e.weeks, 0)
+      end
+      e.void = true
+      n = n + 1
+    end
+  end
+  PEL:Audit("awards_clear", { count = n })
+  PEL:Fire("DATA")
+  return true, n
 end
 
 -- Non-void wins, newest first.

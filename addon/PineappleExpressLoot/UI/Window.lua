@@ -1683,6 +1683,15 @@ B["dist/All awards"] = function(p)
   end
   local addBtn = button(p, "Add award", 100, 26, function() adding = true editing = nil PEL:Fire("AWARDS") end)
   addBtn:SetPoint("TOPRIGHT", 0, -2)
+  -- Clear all (Dec 22): voids every award, same rule as Add award
+  local clearAll = confirmButton(p, "Clear all...", 110, 26, function()
+    local ok, n = PEL.Awards:ClearAwards()
+    if ok then PEL:Print("Cleared " .. n .. (n == 1 and " award." or " awards.")) end
+    editing, adding = nil, nil
+    PEL:Fire("AWARDS")
+  end)
+  clearAll:SetPoint("RIGHT", addBtn, "LEFT", -8, 0)
+  clearAll.text:SetTextColor(C.red[1], C.red[2], C.red[3])
 
   local foot = label(p, 12, C.muted)
   foot:SetText("Winning a reserve uses up its weeks but keeps them in history. Every edit is logged with who changed it.")
@@ -1770,6 +1779,7 @@ B["dist/All awards"] = function(p)
       b.text:SetTextColor(c[1], c[2], c[3])
     end
     if officer then addBtn:Show() addBtn:Enable() else addBtn:Hide() end
+    clearAll:SetShown(officer and #PEL.Awards:Entries() > 0)
     -- fill the card only when it opens, so an update arriving mid-edit keeps your choices
     local target = open and (adding and "add" or editing) or nil
     if open and target ~= shownFor then
@@ -2554,7 +2564,7 @@ B["reserves/Roster"] = function(p)
   fName:SetScript("OnEnterPressed", function(self) self:ClearFocus() save:Click() end)
   fName:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
 
-  -- Reserve weeks (Dec 22): master looter only. This week's reserves first,
+  -- Reserve weeks (Dec 22): whoever can edit awards (Aw.canEdit). This week's reserves first,
   -- then older items that still have weeks. Each - / + saves straight away.
   local WK_MAX, WK_ROW = 6, 26
   local wkHead = label(card, 12, C.muted)
@@ -2606,9 +2616,9 @@ B["reserves/Roster"] = function(p)
     if not can then editing, adding = nil, nil end
     if editing and not PEL.state.players[editing] then editing = nil end
     local open = can and (editing or adding)
-    -- weeks rows: only while editing a player, and only for the master looter
-    local wk = (open and editing and PEL:IsMasterLooter()) and weekItems(editing) or {}
-    local showWk = open and editing and PEL:IsMasterLooter()
+    -- weeks rows: while editing a player (open already needs Aw.canEdit)
+    local wk = (open and editing) and weekItems(editing) or {}
+    local showWk = open and editing
     wkHead:SetShown(showWk and true or false) wkNote:SetShown(showWk and true or false)
     local nWk = math.min(#wk, WK_MAX)
     for i, r in ipairs(wkRows) do
@@ -2804,14 +2814,16 @@ B["reserves/Import"] = function(p)
   check:SetPoint("TOPLEFT", look, "BOTTOMLEFT", 0, -12)
   go = button(p, "Import and count this week", RIGHT_W, 32, function()
     if not PEL:CanManage() then return end
-    if not current then doCheck() end
+    -- always read what's in the box now (Dec 22): it used to reuse the export
+    -- from the last Check, so a newly pasted one said "No changes" until Cancel
+    doCheck()
     if not current then return end
     local res = PEL.Softres.import(current)
     if res.changed and PEL.Announce then PEL.Announce.softresImported() end
     foundNote:SetTextColor(C.green[1], C.green[2], C.green[3])
     local msg = res.changed and string.format("Imported. %d raiders' reserves changed%s.", #res.changes,
       #res.swapped > 0 and (" (swapped: " .. table.concat(res.swapped, ", ") .. ")") or "") or "No changes: these reserves were already in."
-    if #res.added > 0 then msg = msg .. " New players added as Dabber: " .. table.concat(res.added, ", ") end
+    if #res.added > 0 then msg = msg .. " New players added: " .. table.concat(res.added, ", ") end
     foundNote:SetText(msg)
   end, true)
   go:SetPoint("TOPRIGHT", look, "BOTTOMRIGHT", 0, -10)

@@ -1964,8 +1964,33 @@ do
     check("weeks: never below 0", A:SetWeeks("Forms Issues", 111, -5) and R.weeksFor(PEL.state, "Forms Issues", 111) == 0)
     check("weeks: unknown player refused", not A:SetWeeks("Nobody", 111, 2))
     PEL.IsMasterLooter = function() return false end
-    check("weeks: only the master looter", not A:SetWeeks("Forms Issues", 111, 2) and R.weeksFor(PEL.state, "Forms Issues", 111) == 0)
+    local oG, oO = IsInGroup, PEL.IsOfficer
+    IsInGroup = function() return true end
+    PEL.IsOfficer = function() return true end
+    check("weeks: officer in a group can't (not master looter)", not A:SetWeeks("Forms Issues", 111, 2) and R.weeksFor(PEL.state, "Forms Issues", 111) == 0)
+    IsInGroup = function() return false end
+    check("weeks: officer outside a group can", A:SetWeeks("Forms Issues", 111, 2) and R.weeksFor(PEL.state, "Forms Issues", 111) == 2)
+    PEL.IsOfficer = function() return false end
+    check("weeks: raider outside a group can't", not A:SetWeeks("Forms Issues", 111, 3))
+    A:SetWeeks("Forms Issues", 111, 0)
+    IsInGroup, PEL.IsOfficer = oG, oO
     PEL.IsMasterLooter = function() return true end
+    A:SetWeeks("Forms Issues", 111, 0)
+    do -- Clear all awards (Dec 22): voids every win, counts and spent weeks come back
+      local st, U = PEL.state, PEL.Util
+      local snapLog, snapWins, snapSpent = U.jsonDecode(U.jsonEncode(st.log)), U.jsonDecode(U.jsonEncode(st.wins)), U.jsonDecode(U.jsonEncode(st.spent))
+      local function total() local s = 0 for _, w in pairs(st.wins) do for _, v in pairs(w) do if type(v) == "number" then s = s + v end end end return s end
+      A:Add("Forms Issues", 111, "MS")
+      A:Add("Forms Issues", 112, "OS")
+      local before, counted, wBefore = #A:Entries(), 0, total()
+      for _, e in ipairs(A:Entries()) do if e.field and (st.wins[e.name] or {})[e.field] then counted = counted + 1 end end
+      local ok, n = A:ClearAwards()
+      local anyWins = total() ~= math.max(wBefore - counted, 0)
+      check("clear all awards: every award voided", ok and n == before and #A:Entries() == 0)
+      check("clear all awards: their wins come off the counts", not anyWins and counted > 0)
+      check("clear all awards: entries kept in the log", #st.log >= before)
+      st.log, st.wins, st.spent = snapLog, snapWins, snapSpent
+    end
     A:SetWeeks("Forms Issues", 111, 1)
     PEL.state.spent["Forms Issues"] = nil
     local arch = #PEL.state.archive

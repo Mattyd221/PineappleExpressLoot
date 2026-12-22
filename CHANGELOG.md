@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.21 (December 2026)
+
+- Fixed: Reserves > Import kept using the export from the last Check. Pasting an updated Softres.it export and clicking Import said "No changes" until you pressed Cancel and imported again. Import now always reads what's in the box.
+- Import no longer says new players were added "as Dabber" (ranks were removed).
+
+## 1.0.20 (December 2026)
+
+- Distribution > All Awards: new "Clear all..." button (click twice to confirm). It removes every award: win counts drop back down and weeks used by reserve wins come back. Plus ones set by hand stay. The awards stay in the log marked removed, so it's audited. Same rule as Add award: the master looter, or an officer outside a group.
+
+## 1.0.19 (December 2026)
+
+- Reserve weeks (Reserves > Roster > Edit) can now be changed by officers outside a group too, the same rule as editing awards and plus ones. Before, only the master looter could, so the weeks rows were hidden after the raid.
+
 ## 1.0.18 (December 2026)
 
 - New: a What's New window. After an update it opens once (out of combat) and lists what changed since the version you last played. Type `/pxl news` to see it again, or turn it off with "Show after updates" in the window.
