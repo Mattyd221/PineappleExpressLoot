@@ -44,9 +44,10 @@ function Bags.parseTradeTime(text)
   local low = text:lower()
   if not (low:find("trade") and low:find("next")) then return nil end
   local tail = low:match("next%s+(.*)") or ""
-  local h = tonumber(tail:match("(%d+)%s*hour")) or 0
-  local m = tonumber(tail:match("(%d+)%s*min")) or 0
-  local s = tonumber(tail:match("(%d+)%s*sec")) or 0
+  -- the client may write "1 hour 59 min", "1 hr 59 min" or "1h 59m"
+  local h = tonumber(tail:match("(%d+)%s*h")) or 0
+  local m = tonumber(tail:match("(%d+)%s*m")) or 0
+  local s = tonumber(tail:match("(%d+)%s*s")) or 0
   if h == 0 and m == 0 and s == 0 then return nil end
   return h * 3600 + m * 60 + s
 end

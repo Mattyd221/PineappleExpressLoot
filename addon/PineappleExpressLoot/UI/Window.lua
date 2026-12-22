@@ -242,6 +242,12 @@ local function classColor(class)
   return "|cffffffff"
 end
 
+-- Tab names on screen: every word capitalised ("Roll history" -> "Roll History").
+-- Brenden, Dec 22. The internal tab keys stay as they are.
+function UI.tabLabel(tab)
+  return (tostring(tab or ""):gsub("^%l", string.upper):gsub("(%s)(%l)", function(s, c) return s .. c:upper() end))
+end
+
 local function itemName(id, noRequest)
   local info = PEL.Roll and PEL.Roll.info and PEL.Roll.info(id, noRequest)
   if info and info.name then return info.name end
@@ -1595,8 +1601,9 @@ B["dist/Roll history"] = function(p)
   local left = CreateFrame("Frame", nil, p)
   left:SetPoint("TOPLEFT", 0, 0)
   left:SetPoint("BOTTOMLEFT", 0, 34)
-  left:SetWidth(380)
-  local awards = newList(left, { { "Item", 0, 210 }, { "Winner", 210, 110 }, { "Date", 320, 50 } }, 0, { rowH = 44, icon = true })
+  left:SetWidth(410)
+  -- Winner moved left and Date widened: in game the date was cut off (Dec 22)
+  local awards = newList(left, { { "Item", 0, 175 }, { "Winner", 180, 120 }, { "Date", 310, 80 } }, 0, { rowH = 44, icon = true })
   local right = CreateFrame("Frame", nil, p)
   right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
   right:SetPoint("BOTTOMRIGHT", 0, 34)
@@ -2227,6 +2234,240 @@ B["prio/Manual"] = function(p)
     list:Set(rows)
   end
 end
+
+----------------------------------------------------------------------
+-- Loot Rules and FAQ (Dec 22): a reading page for everyone. Blocks:
+-- { h = heading } { p = paragraph } { li = bullet } { row = { left, right } }
+-- { q = question } { a = answer }. Numbers come from the live guild rules, so
+-- the page stays right when the master looter changes them. Text wraps to the
+-- window and scrolls; it scales with the window like everything else.
+----------------------------------------------------------------------
+local function docPage(p, getBlocks)
+  local sf = CreateFrame("ScrollFrame", nil, p)
+  sf:SetPoint("TOPLEFT", 0, 0)
+  sf:SetPoint("BOTTOMRIGHT", 0, 0)
+  local child = CreateFrame("Frame", nil, sf)
+  child:SetSize(760, 10)
+  sf:SetScrollChild(child)
+  local placeThumb
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(self, delta)
+    local cur, max = self:GetVerticalScroll(), self:GetVerticalScrollRange()
+    if type(cur) ~= "number" or type(max) ~= "number" then return end
+    self:SetVerticalScroll(math.max(0, math.min(max, cur - delta * 48)))
+    if placeThumb then placeThumb() end
+  end)
+  local texts, lines, blocks = {}, {}, {}
+  local function fs(i)
+    local f = texts[i]
+    if not f then
+      f = child:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+      f:SetJustifyH("LEFT")
+      if f.SetJustifyV then f:SetJustifyV("TOP") end
+      f:SetWordWrap(true)
+      if f.SetSpacing then f:SetSpacing(3) end
+      texts[i] = f
+    end
+    f:ClearAllPoints()
+    f:Show()
+    return f
+  end
+  local function line(i)
+    local t = lines[i]
+    if not t then t = child:CreateTexture(nil, "ARTWORK") t:SetHeight(1) lines[i] = t end
+    t:ClearAllPoints()
+    t:Show()
+    return t
+  end
+  -- wrapped height: the larger of what the client reports and an estimate from
+  -- the unwrapped width, so a stale or one-line answer never overlaps the next block
+  local function height(f, fallback, width, size)
+    local h = tonumber(f:GetStringHeight()) or 0
+    local full = tonumber(f.GetUnboundedStringWidth and f:GetUnboundedStringWidth()) or tonumber(f:GetStringWidth()) or 0
+    if width and width > 0 and full > 0 then
+      local n = math.ceil(full / width)
+      h = math.max(h, n * (size or 12) * 1.2 + (n - 1) * 3)
+    end
+    return h > 0 and h or fallback
+  end
+  -- slim scroll bar on the right, only when the page is taller than the view
+  local track = sf:CreateTexture(nil, "ARTWORK")
+  track:SetPoint("TOPRIGHT", 0, 0) track:SetPoint("BOTTOMRIGHT", 0, 0) track:SetWidth(3)
+  setColor(track, { 1, 1, 1, 0.05 })
+  local thumb = sf:CreateTexture(nil, "OVERLAY")
+  thumb:SetWidth(3)
+  setColor(thumb, { 0.66, 0.58, 0.33, 0.7 })
+  placeThumb = function()
+    local viewH, fullH = tonumber(sf:GetHeight()) or 0, tonumber(child:GetHeight()) or 0
+    local cur = tonumber(sf:GetVerticalScroll()) or 0
+    if viewH <= 0 or fullH <= viewH + 1 then track:Hide() thumb:Hide() return end
+    track:Show() thumb:Show()
+    local th = math.max(24, viewH * viewH / fullH)
+    local y = (viewH - th) * cur / (fullH - viewH)
+    thumb:ClearAllPoints()
+    thumb:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -y)
+    thumb:SetHeight(th)
+  end
+  sf:SetScript("OnVerticalScroll", function() placeThumb() end)
+  local function relayout()
+    local w = tonumber(sf:GetWidth()) or 0
+    if w < 200 then w = 780 end
+    local textW = math.min(w - 24, 780)   -- room for the scroll bar; a comfortable line length when wide
+    child:SetWidth(w)
+    local y, nt, nl = 2, 0, 0
+    local prev
+    local function put(text, x, width, size, bold, color)
+      nt = nt + 1
+      local f = fs(nt)
+      setFont(f, size, bold)
+      f:SetTextColor(color[1], color[2], color[3])
+      f:SetWidth(width)
+      f:SetText(text)
+      f:SetPoint("TOPLEFT", x, -y)
+      return f, height(f, size + 4, width, size)
+    end
+    for i, b in ipairs(blocks) do
+      -- a paragraph or question straight after a table of rows gets a little air
+      if prev == "row" and not b.row then y = y + 6 end
+      if b.h then
+        if i > 1 then y = y + 18 end
+        local _, h = put(string.upper(b.h), 0, textW, 12, true, C.gold)
+        nl = nl + 1
+        local t = line(nl)
+        t:SetPoint("TOPLEFT", 0, -(y + h + 5)) t:SetWidth(textW)
+        setColor(t, { 0.66, 0.58, 0.33, 0.45 })
+        y = y + h + 13
+        prev = "h"
+      elseif b.p then
+        local _, h = put(b.p, 0, textW, 12, false, C.text)
+        y = y + h + 9
+        prev = "p"
+      elseif b.li then
+        put("\226\128\162", 8, 12, 12, true, C.gold)
+        local _, h = put(b.li, 24, textW - 24, 12, false, C.text)
+        y = y + h + 6
+        prev = "li"
+      elseif b.row then
+        -- b.num: a numbered step (narrow first column); otherwise a name and its meaning
+        local lx, lw = 8, b.num and 22 or 110
+        local rx = lx + lw + 8
+        local _, lh = put(b.row[1], lx, lw, 12, b.num and true or false, b.num and C.gold or C.muted)
+        local _, rh = put(b.row[2], rx, textW - rx, 12, false, C.text)
+        y = y + math.max(lh, rh) + 5
+        prev = "row"
+      elseif b.q then
+        if i > 1 then y = y + 8 end
+        local _, h = put(b.q, 0, textW, 13, true, C.gold)
+        y = y + h + 4
+        prev = "q"
+      elseif b.a then
+        local _, h = put(b.a, 0, textW, 12, false, C.text)
+        y = y + h + 8
+        prev = "a"
+      end
+    end
+    for i = nt + 1, #texts do texts[i]:Hide() end
+    for i = nl + 1, #lines do lines[i]:Hide() end
+    child:SetHeight(y + 12)
+    placeThumb()
+  end
+  sf:SetScript("OnSizeChanged", function() relayout() end)
+  return function()
+    blocks = getBlocks()
+    relayout()
+  end
+end
+UI.docPage = docPage
+
+-- The guild's loot rules, written from the live settings.
+local function rulesBlocks()
+  local cfg = PEL.state.cfg
+  local prioOn = PEL.Prio and PEL.Prio.enabled()
+  local list = R.buttons(cfg)
+  local o = {}
+  local function add(t) o[#o + 1] = t end
+  add({ h = "How loot works" })
+  add({ p = "Pineapple Express uses master loot. When the master looter starts a roll, a window pops up for everyone with the addon. Pick a button and the addon rolls the right number for you. Your first roll is the one that counts." })
+  add({ h = "Roll order" })
+  add({ p = "Everyone in a group rolls together. The next group only gets the item if nobody in the groups above wants it." })
+  local n = 0
+  local function step(t) n = n + 1 add({ row = { tostring(n), t }, num = true }) end
+  step("Reserve, for players who reserved the item (weighted roll)")
+  if prioOn then step("Prio classes for the item (main spec)") end
+  -- +1 players rank right after the last MS button, or after the last non-transmog
+  -- button when they wait behind off spec too (the same place Rules.evaluate puts them)
+  local lastMS, lastNonTM = 1, 1
+  for i, b in ipairs(list) do
+    if (b.counts or "MS") == "MS" then lastMS = i end
+    if b.counts ~= "TM" then lastNonTM = i end
+  end
+  local capAfter = cfg.cappedAfterOS and lastNonTM or lastMS
+  for i, b in ipairs(list) do
+    step(b.label .. ((b.counts == "OS" and cfg.osReservesFirst) and " (players who reserved it roll first)" or ""))
+    if i == capAfter then step("Players with a +1 for that kind of item (main spec)") end
+  end
+  add({ h = "Roll buttons" })
+  add({ row = { "Reserve", "Only shown if you reserved the item. Rolls your weighted range." } })
+  for _, b in ipairs(list) do
+    local what = (b.counts == "OS" and "off spec") or (b.counts == "TM" and "transmog") or "main spec"
+    add({ row = { b.label, "/roll " .. tostring(b.roll) .. ", counts as " .. what } })
+  end
+  add({ row = { "Pass", "Not interested. You can pass at any time." } })
+  add({ p = "No addon? Type the /roll number for your choice in chat. A reserve roll uses your weighted range, for example /roll 20-120." })
+  add({ h = "Soft reserves" })
+  add({ li = "Reserve up to " .. (cfg.reservesPerPlayer or 2) .. " items each week on Softres.it, using the link posted with the raid signups in Discord. The deadline is 11:45 PM on raid night." })
+  add({ li = "Every raid week you reserve an item adds one week to it, up to " .. (cfg.weekCap or 6) .. " weeks." })
+  add({ li = "Weeks are never lost: they stay if you skip a raid or reserve something else for a while." })
+  add({ li = "Swapping a reserve before the deadline moves that week to the new item." })
+  add({ li = "Whisper the master looter !sr to see your reserves and weeks." })
+  add({ h = "Reserve roll ranges" })
+  for w = 1, (cfg.weekCap or 6) do
+    local lo, hi = R.rollRange(w, cfg)
+    add({ row = { w .. (w == 1 and " week" or " weeks") .. (w == (cfg.weekCap or 6) and " or more" or ""), lo .. " - " .. hi } })
+  end
+  add({ li = "Winning an item with Reserve uses up that item's weeks. They stay in the history." })
+  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve. After that, your Reserve roll goes in with " .. R.labelOf(cfg, "MS") .. ", still with your weighted range." })
+  add({ li = "Clicking MS on an item you reserved is a normal 1-" .. R.kindMax(cfg, "MS") .. " roll and counts as an MS win, not a reserve win." })
+  if prioOn then add({ li = "Prio is on: a reserve only counts if your class has prio for the item." }) end
+  add({ h = "Plus ones (+1)" })
+  add({ li = "You can win " .. (cfg.maxMsArmorWins or 1) .. " main spec armor item and " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket before you get a +1 in that group. Relics, idols and librams count as armor." })
+  add({ li = "With a +1 you still roll, but you wait behind everyone, off spec included, for that kind of item." })
+  add({ li = "Off spec and transmog wins are unlimited and never give a +1." })
+  add({ li = "Plus ones are only reset when the officers decide, for example at the start of a new tier." })
+  add({ li = "Whisper the master looter !plusone to see yours." })
+  add({ h = "Other rules" })
+  add({ li = "If you can't use an item (wrong armor type or a weapon your class can't use), your roll isn't counted." })
+  add({ li = "Items nobody needs can go to the guild's disenchanter. That never counts as a win." })
+  add({ li = "Every award is logged. You can see them under Distribution." })
+  add({ li = "Only the master looter can change these rules." })
+  return o
+end
+
+local function faqBlocks()
+  local cfg = PEL.state.cfg
+  local o = {}
+  local function qa(q, a) o[#o + 1] = { q = q } o[#o + 1] = { a = a } end
+  qa("How do I reserve an item?", "Use the Softres.it link posted with the raid signups in Discord, before 11:45 PM on raid night. You can reserve " .. (cfg.reservesPerPlayer or 2) .. " items.")
+  qa("How do I check my reserves and weeks?", "Whisper the master looter !sr. You can also open Reserves > By Player in the addon.")
+  qa("Why do I have a Reserve button and an MS button?", "Reserve rolls your weighted range and counts as a reserve win. MS is a normal roll and counts as a main spec win. Use Reserve on the item you reserved.")
+  qa("What happens to my weeks when I win?", "Winning with Reserve uses up that item's weeks, so you start again from 1 if you reserve it later. Your history isn't deleted. Weeks on your other items are not touched.")
+  qa("I skipped a raid. Do I lose my weeks?", "No. Weeks stay until you win the item with Reserve or the officers reset them.")
+  qa("I clicked the wrong button. What now?", "You can switch until you roll. Once you've rolled, you're locked to that choice, but you can always Pass.")
+  qa("I don't have the addon. Can I still roll?", "Yes. Type the /roll number for your choice in chat, for example /roll " .. R.kindMax(cfg, "MS") .. " for MS. For a reserve, roll your weighted range. Installing the addon is easier.")
+  qa("What is a +1?", "After " .. (cfg.maxMsArmorWins or 1) .. " main spec armor win or " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket win, you get a +1 for that kind of item. With a +1 you roll after everyone else wants it, off spec included.")
+  qa("Do off spec or transmog wins count?", "No. They're unlimited and never give a +1.")
+  qa("When do plus ones reset?", "Only when the officers decide, usually at the start of a new tier.")
+  qa("Why does my roll say \"Can't use\"?", "The item is armor or a weapon your class can't use, so the roll isn't counted.")
+  qa("What if two people roll the same number?", "The master looter settles it with a re-roll between the tied players.")
+  qa("I won an item but didn't get it.", "If it wasn't handed to you from the loot window, the master looter trades it to you. Loot can only be traded for 4 hours after it drops, so stay nearby or whisper the master looter.")
+  qa("Where can I see who won what?", "Distribution > Last Wins, All Awards and Roll History.")
+  qa("Who decides the rules?", "The officers. Only the master looter can change them in the addon, and every change is logged.")
+  return o
+end
+
+UI.rulesBlocks, UI.faqBlocks = rulesBlocks, faqBlocks
+B["rules/Loot rules"] = function(p) return docPage(p, rulesBlocks) end
+B["rules/FAQ"] = function(p) return docPage(p, faqBlocks) end
 
 -- Roster (Dec 21): add, rename, change class and remove players (someone who
 -- left the guild), or clear everyone. Master looter, or an officer outside a
@@ -3659,6 +3900,8 @@ local SECTIONS = {
   -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
   { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
+  -- everyone: the guild's loot rules and common questions (Dec 22)
+  { key = "rules", label = "Loot Rules", tabs = { "Loot rules", "FAQ" } },
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
   { key = "bags", label = "Loot timers", ml = true, popout = true, tabs = { "Bags" } },
   { key = "auto", label = "Auto-loot", ml = true, tabs = { "Rules" } },
@@ -3677,7 +3920,7 @@ local COMING = {
 -- A section view: a tab bar plus one panel per tab. The main window and
 -- every detached window each build their own, so they work independently.
 ----------------------------------------------------------------------
-local GROUP_OF = { roll = "LOOT", reserves = "LOOT", prio = "LOOT", dist = "LOOT", trades = "LOOT", bags = "MASTER LOOTER", auto = "MASTER LOOTER", prefs = "SETTINGS" }
+local GROUP_OF = { roll = "LOOT", reserves = "LOOT", prio = "LOOT", dist = "LOOT", rules = "LOOT", trades = "LOOT", bags = "MASTER LOOTER", auto = "MASTER LOOTER", prefs = "SETTINGS" }
 
 -- A screen that fails to build or refresh says so once in chat, instead of
 -- taking the rest of the window down with it.
@@ -3723,8 +3966,8 @@ local function newSectionView(parent, sec, opts)
       local tb = CreateFrame("Button", nil, bar)
       local probe = label(bar, 12, C.text)
       setFont(probe, 12, true)
-      probe:SetText(tab)
-      local tw = math.floor(textWidth(probe, tab) + 22)
+      probe:SetText(UI.tabLabel(tab))
+      local tw = math.floor(textWidth(probe, UI.tabLabel(tab)) + 22)
       probe:Hide()
       tb:SetSize(tw, 26)
       tb:SetPoint("BOTTOMLEFT", x, 0)
@@ -3737,7 +3980,7 @@ local function newSectionView(parent, sec, opts)
       tb.text = label(tb, 12, C.muted, "CENTER")
       setFont(tb.text, 12, true)
       tb.text:SetPoint("CENTER", 0, 1)
-      tb.text:SetText(tab)
+      tb.text:SetText(UI.tabLabel(tab))
       tb:SetScript("OnClick", function() view.tab = tab; view:Refresh() end)
       tb:SetScript("OnEnter", function(self) if view.tab ~= tab then self.text:SetTextColor(C.text[1], C.text[2], C.text[3]) end end)
       tb:SetScript("OnLeave", function(self) if view.tab ~= tab then self.text:SetTextColor(C.muted[1], C.muted[2], C.muted[3]) end end)
@@ -4337,8 +4580,8 @@ end
 ----------------------------------------------------------------------
 -- Bags: a compact strip of trade timers (the idea of Gargul's "Trade
 -- expiration timers", our own build). One thin row per tradable item in the
--- master looter's bags: icon, name, a bar that shrinks as the 2-hour trade
--- window runs out, time left. Extras: awarded items show their winner and
+-- master looter's bags: icon, name, a bar that shrinks as the 4-hour trade
+-- window runs out (Brenden, Dec 22: Forever gives 4 hours), time left. Extras: awarded items show their winner and
 -- trade on click; items still to roll start a roll on click; Announce posts
 -- what is left to roll; bars go gold under 1h, red under 15m.
 ----------------------------------------------------------------------
@@ -4350,6 +4593,9 @@ local function clockText(sec)
   return string.format("%d:%02d", m, s)
 end
 UI.clockText = clockText
+
+local TRADE_WINDOW = 4 * 3600   -- a full bar; longer times still show full
+UI.TRADE_WINDOW = TRADE_WINDOW
 
 function UI:BuildBags()
   local f = CreateFrame("Frame", "PineappleLootWindow_bags", UIParent)
@@ -4487,7 +4733,7 @@ function UI:BuildBags()
           if e.award then col = { col[1] * 0.6, col[2] * 0.6, col[3] * 0.6, 0.7 } end
           setColor(r.bar, col)
           local full = (tonumber(r:GetWidth()) or (STRIP_W - 4)) - STRIP_ROW
-          r.bar:SetWidth(math.max(1, full * math.min(1, left / 7200)))
+          r.bar:SetWidth(math.max(1, full * math.min(1, left / TRADE_WINDOW)))
           r.time:SetText(clockText(left))
           r:Show()
           y = y + STRIP_ROW + 1

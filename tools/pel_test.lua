@@ -188,6 +188,31 @@ do -- game panels (character window) open over our windows, and a click brings o
   IsMouseButtonDown = nil
 end
 hooksecurefunc = nil
+do -- Loot Rules section: everyone sees it, both pages build and use the live numbers (Dec 22)
+  local p1 = CreateFrame("Frame")
+  local ok1, r1 = pcall(PEL.UI.docPage, p1, function() return { { h = "Test" }, { p = "Para" }, { li = "Bullet" }, { row = { "1", "Step" }, num = true }, { q = "Q?" }, { a = "A." } } end)
+  local ok2 = ok1 and pcall(r1)
+  check("doc page builds and lays out every block kind", ok1 and ok2)
+  local okR, rules = pcall(PEL.UI.rulesBlocks)
+  local okF, faq = pcall(PEL.UI.faqBlocks)
+  local function text(bl)
+    local t = {}
+    for _, b in ipairs(bl or {}) do t[#t + 1] = (b.h or b.p or b.li or b.q or b.a or (b.row and (b.row[1] .. " " .. b.row[2])) or "") end
+    return table.concat(t, "\n")
+  end
+  local rt, ft = okR and text(rules) or "", okF and text(faq) or ""
+  check("rules page builds", okR and #rules > 20)
+  check("faq page builds", okF and #faq >= 20)
+  check("rules show the live reserve ranges", rt:find("1 week 1 %- 100") and rt:find("2 weeks 20 %- 120") and rt:find("6 weeks or more 200 %- 300"))
+  check("rules show the live /roll numbers", rt:find("/roll 100, counts as main spec") and rt:find("/roll 99, counts as off spec"))
+  local posOS, posCap, posTM = rt:find("OS (players", 1, true), rt:find("+1 for that kind", 1, true), rt:find("\n5 TMog", 1, true)
+  check("rules: +1 players come after OS and before transmog", posOS and posCap and posTM and posOS < posCap and posCap < posTM)
+  check("faq mentions !sr", ft:find("!sr", 1, true) ~= nil)
+  check("faq: 4-hour trade limit and Discord signups", ft:find("4 hours", 1, true) and ft:find("Discord", 1, true) and not ft:find("2-hour", 1, true))
+  check("loot timer bars span 4 hours", PEL.UI.TRADE_WINDOW == 14400)
+end
+check("tab names: every word capitalised", PEL.UI.tabLabel("Roll history") == "Roll History" and PEL.UI.tabLabel("Master looter") == "Master Looter"
+      and PEL.UI.tabLabel("By player") == "By Player" and PEL.UI.tabLabel("General") == "General" and PEL.UI.tabLabel("Plus ones") == "Plus Ones")
 do -- raiders see every settings tab except the master looter's own two (Dec 22)
   local sec = { key = "prefs", tabs = { "General", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } }
   local oldRole, oldPrio = PEL.db.roleOverride, PEL.state.cfg.prioEnabled
@@ -1158,6 +1183,9 @@ do
     check("uncached blue still scanned", ok2 and list2[1] and list2[1].quality == 3)
     GetItemInfo, C_Item, C_Container = oldGII, oldCI, oldCC
   end
+  check("trade time parse: hr and short forms (Dec 22)", B.parseTradeTime("You may trade this item with players that were also eligible to loot this item for the next 1 hr 59 min.") == 7140
+        and B.parseTradeTime("You may trade this item for the next 2 hrs.") == 7200 and B.parseTradeTime("You may trade this item for the next 1h 5m.") == 3900
+        and B.parseTradeTime("You may trade this item for the next 30 sec.") == 30)
   check("time text", B.timeText(7140) == "1h 59m" and B.timeText(720) == "12m" and B.timeText(30) == "30s")
   check("compare ops", B.compare(">=", 3, 3) and not B.compare(">", 3, 3) and B.compare("<", 1, 2) and B.compare("=", 2, 2) and B.compare("<=", 2, 2) and not B.compare("=", 1, 2))
   local s = B.settings()

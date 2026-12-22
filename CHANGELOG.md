@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.14 (December 2026)
+
+- New: a Loot Rules section in the menu, for everyone. The Loot Rules tab explains how loot works, the roll order, the roll buttons, soft reserves, reserve roll ranges and plus ones, using the guild's current settings. The FAQ tab answers common questions. Both pages wrap to the window and scroll.
+- Tab names now capitalise every word (Roll History, All Awards, Master Looter, By Player, and so on).
+- Roll History: the Winner column moved left and the Date column is wider, so the date is no longer cut off.
+- Loot timers: a full bar now means 4 hours, the trade window on Forever (it was 2 hours, so bars stayed full for the first 2 hours).
+
+## 1.0.13 (December 2026)
+
+- Fixed: Loot timers ignored the hours left and only counted minutes. The game writes "1 hr 59 min", and the addon only understood "hour". It now reads hour, hr and h.
+
 ## 1.0.12 (December 2026)
 
 - Fixed: after rolling Reserve on a 1-week reserve (1-100), you could switch to MS, which also rolls 1-100. Once you've rolled with a choice you're now locked to it. You can still Pass, and go back to that same choice.
