@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.11 (December 2026)
+
+- Reserves > Roster: the master looter can change how many weeks a player has on each reserved item. Use - and + on the player's Edit card. This week's reserves are listed first, then older items that still have weeks, with the roll range each gives. Changes save straight away and are logged. Weeks already used by a win stay in history.
+- Settings > Roll is hidden for raiders. Officers see it, but only the master looter can change it.
+- Whispering !sr now replies with clickable item links instead of item IDs, even for items the game hasn't loaded yet.
+
 ## 1.0.10 (December 2026)
 
 - Raiders now see the Roll, Reserves, Distribution and Profiles settings tabs, plus Prio while prio is on. Guild rules stay locked for anyone but the master looter. Announcements and Master looter stay hidden, since they only matter while you're master looter.

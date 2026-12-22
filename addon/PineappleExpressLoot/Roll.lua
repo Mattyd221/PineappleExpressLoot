@@ -505,6 +505,17 @@ local function toastLink(itemId)
   local QHEX = { [0] = "ff9d9d9d", "ffffffff", "ff1eff00", "ff0070dd", "ffa335ee", "ffff8000" }
   return "|c" .. (QHEX[info.quality or 1] or "ffffffff") .. "|Hitem:" .. itemId .. "::::::::::::|h[" .. (info.name or ("Item " .. itemId)) .. "]|h|r"
 end
+
+-- A clickable link for chat. The game's own link when it has one, else one
+-- built from the name we know (cache or tooltip). nil while the name is unknown.
+function Roll.chatLink(itemId)
+  itemId = tonumber(itemId)
+  if not itemId then return nil end
+  local _, link = GetItemInfo(itemId)
+  if link then return link end
+  local info = Roll.info(itemId)
+  if info and info.name then return toastLink(itemId) end
+end
 function Roll.toast(itemId, sessionId, force)
   if not itemId then return false end
   local key = tostring(sessionId or itemId)

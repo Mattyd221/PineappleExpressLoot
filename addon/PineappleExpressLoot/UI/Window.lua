@@ -1036,6 +1036,7 @@ local function buildSettings(parent, defs)
     h:SetPoint("TOPLEFT", 2, -y)
     h:SetText(string.upper(text))
     y = y + 16
+    return h
   end
 
   local function card(count)
@@ -1273,7 +1274,7 @@ local function buildSettings(parent, defs)
       else
         if row.def.get then row.check:SetChecked(row.def.get() and true or false)
         else row.check:SetChecked(PEL.db.settings.prefs[row.def.key] ~= false) end
-        row.tag:Set("Everyone", "gray")
+        row.tag:Set(row.def.staff and "Officers & ML" or "Everyone", "gray")
       end
     end
   end
@@ -2288,6 +2289,51 @@ B["reserves/Roster"] = function(p)
   remove.text:SetTextColor(C.red[1], C.red[2], C.red[3])
   fName:SetScript("OnEnterPressed", function(self) self:ClearFocus() save:Click() end)
   fName:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+  -- Reserve weeks (Dec 22): master looter only. This week's reserves first,
+  -- then older items that still have weeks. Each - / + saves straight away.
+  local WK_MAX, WK_ROW = 6, 26
+  local wkHead = label(card, 12, C.muted)
+  wkHead:SetPoint("TOPLEFT", 18, -92)
+  wkHead:SetText("Reserve weeks")
+  local wkNote = label(card, 11, C.muted)
+  wkNote:SetPoint("LEFT", wkHead, "RIGHT", 10, 0)
+  wkNote:SetText("Saved as you click. Weeks already used by a win stay in history.")
+  local wkRows = {}
+  for i = 1, WK_MAX do
+    local r = CreateFrame("Frame", nil, card)
+    r:SetHeight(WK_ROW)
+    r:SetPoint("TOPLEFT", 18, -(110 + (i - 1) * WK_ROW))
+    r:SetPoint("RIGHT", -18, 0)
+    r.name = label(r, 12, C.text)
+    r.name:SetPoint("LEFT", 0, 0)
+    r.name:SetWidth(300)
+    r.name:SetWordWrap(false)
+    r.tag = label(r, 11, C.muted)
+    r.tag:SetPoint("LEFT", 310, 0)
+    r.minus = button(r, "-", 24, 20, function() if r.id then Aw:SetWeeks(editing, r.id, R.weeksFor(PEL.state, editing, r.id) - 1) end end)
+    r.minus:SetPoint("LEFT", 400, 0)
+    r.value = label(r, 13, C.text, "CENTER")
+    r.value:SetPoint("LEFT", r.minus, "RIGHT", 4, 0)
+    r.value:SetWidth(30)
+    r.plus = button(r, "+", 24, 20, function() if r.id then Aw:SetWeeks(editing, r.id, R.weeksFor(PEL.state, editing, r.id) + 1) end end)
+    r.plus:SetPoint("LEFT", r.value, "RIGHT", 4, 0)
+    r.range = label(r, 11, C.muted)
+    r.range:SetPoint("LEFT", r.plus, "RIGHT", 12, 0)
+    r:Hide()
+    wkRows[i] = r
+  end
+  local function weekItems(name)
+    local out, seen = {}, {}
+    for _, id in ipairs(activeItems(name)) do out[#out + 1] = { id = id, now = true } seen[id] = true end
+    local older = {}
+    for id in pairs(PEL.state.weeks[name] or {}) do
+      if not seen[id] and R.weeksFor(PEL.state, name, id) > 0 then older[#older + 1] = id end
+    end
+    table.sort(older)
+    for _, id in ipairs(older) do out[#out + 1] = { id = id } end
+    return out
+  end
   local shownFor
 
   return function()
@@ -2296,9 +2342,34 @@ B["reserves/Roster"] = function(p)
     if not can then editing, adding = nil, nil end
     if editing and not PEL.state.players[editing] then editing = nil end
     local open = can and (editing or adding)
+    -- weeks rows: only while editing a player, and only for the master looter
+    local wk = (open and editing and PEL:IsMasterLooter()) and weekItems(editing) or {}
+    local showWk = open and editing and PEL:IsMasterLooter()
+    wkHead:SetShown(showWk and true or false) wkNote:SetShown(showWk and true or false)
+    local nWk = math.min(#wk, WK_MAX)
+    for i, r in ipairs(wkRows) do
+      local it = wk[i]
+      if it and showWk then
+        r.id = it.id
+        r.name:SetText(itemLabel(it.id))
+        r.tag:SetText(it.now and (hex(C.green) .. "this week|r") or "older")
+        local n = R.weeksFor(PEL.state, editing, it.id)
+        r.value:SetText(tostring(n))
+        local lo, hi = R.rollRange(math.max(n, 1), PEL.state.cfg)
+        r.range:SetText(n > 0 and ("rolls " .. lo .. "-" .. hi) or "")
+        if n > 0 then r.minus:Enable() else r.minus:Disable() end
+        r:Show()
+      else
+        r.id = nil
+        r:Hide()
+      end
+    end
+    local cardH = 128 + (showWk and (34 + math.max(nWk, 1) * WK_ROW) or 0)
+    if showWk and nWk == 0 then wkNote:SetText("No reserves with weeks.") elseif showWk then wkNote:SetText("Saved as you click. Weeks already used by a win stay in history.") end
+    card:SetHeight(cardH)
     holder:ClearAllPoints()
     holder:SetPoint("TOPLEFT", 0, -36)
-    holder:SetPoint("BOTTOMRIGHT", 0, open and 140 or 0)
+    holder:SetPoint("BOTTOMRIGHT", 0, open and (cardH + 12) or 0)
     card:SetShown(open and true or false)
     addBtn:SetShown(can)
     clear:SetShown(can)
@@ -2522,7 +2593,7 @@ local RULE_DEFS = {
         set = function(on) PEL:SetPrioEnabled(on) end },
     },
     buttons = true,
-    prefs = { { key = "altClickRoll", label = "Alt+Click starts a roll", desc = "Officers and the master looter: Alt+Click an item in bags or loot" } } },
+    prefs = { { key = "altClickRoll", staff = true, label = "Alt+Click starts a roll", desc = "Officers and the master looter: Alt+Click an item in bags or loot" } } },
     auto = { note = "Rules are on the Rules tab. Reserved items are never auto-looted unless a rule names that exact item." },
   trades = { note = "Trades are read from this character. Each raider's addon logs the trades they make." },
   prio = { note = "BiS settings (how far down the lists count, by class or by spec) are on the BiS tab. Officers change them there." },
@@ -4062,6 +4133,8 @@ local TAB_ACCESS = {
   -- their own profiles; Announcements and Master looter only do anything
   -- while you're master looter, and becoming master looter shows them
   ["prefs/Prio"] = "prio",
+  -- Roll settings: officers and the master looter see them, only the master looter changes them (Dec 22)
+  ["prefs/Roll"] = "staff",
   ["prefs/Announcements"] = "staff", ["prefs/Master looter"] = "staff",
 }
 local function prioOn() return PEL.Prio and PEL.Prio.enabled() end

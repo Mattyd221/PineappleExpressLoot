@@ -298,6 +298,24 @@ function M.weeksFor(state, name, itemId)
   return math.max(total - spent, 0)
 end
 
+-- Set how many weeks count for a player's item (what weeksFor returns), 0-99.
+-- Spent weeks stay in the history: the total becomes spent + n.
+-- Returns the old and new count, or nil and why.
+function M.setWeeks(state, name, itemId, n)
+  n = tonumber(n)
+  itemId = tonumber(itemId)
+  if not (name and state.players[name]) then return nil, "Unknown player." end
+  if not itemId then return nil, "Unknown item." end
+  if not n then return nil, "Enter a number." end
+  n = math.max(0, math.min(99, math.floor(n)))
+  local old = M.weeksFor(state, name, itemId)
+  local spent = (state.spent[name] and state.spent[name][itemId]) or 0
+  state.weeks[name] = state.weeks[name] or {}
+  local total = spent + n
+  state.weeks[name][itemId] = (total > 0) and total or nil
+  return old, n
+end
+
 -- Lock reserves for a raid week. reserves[name] = { itemId, itemId }.
 -- A player in the list gets this week's reserves replaced by the list (so a swap
 -- before the deadline sticks); players not in the list keep what they had, so a

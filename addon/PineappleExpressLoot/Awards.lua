@@ -80,6 +80,19 @@ function A:Add(name, itemId, kind, category, note)
   return e
 end
 
+-- Change the weeks counted for a player's reserved item. Master looter only
+-- (Brenden, Dec 22). Logged; reaches the group through live sharing.
+function A:SetWeeks(name, itemId, n)
+  if not PEL:IsMasterLooter() then PEL:Print("Only the master looter can change reserve weeks.") return false end
+  local old, new = R.setWeeks(PEL.state, name, itemId, n)
+  if not old then if new then PEL:Print(new) end return false end
+  if old ~= new then
+    PEL:Audit("weeks_set", { player = name, item = tonumber(itemId), from = old, to = new })
+    PEL:Fire("DATA")
+  end
+  return true, new
+end
+
 function A:ById(id)
   for _, e in ipairs(PEL.state.log) do
     if e.type == "win" and e.id == tonumber(id) then return e end

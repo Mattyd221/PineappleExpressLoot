@@ -272,13 +272,22 @@ function A.onWhisper(message, sender)
       whisper(sender, "You have no reserves this week. Check Softres.it or ask an officer.")
       return
     end
-    local names = {}
-    for _, id in ipairs(ids) do
-      local link = (GetItemInfo and select(2, GetItemInfo(id))) or ("item:" .. id)
-      local wk = R.weeksFor(PEL.state, who, id) or 0
-      names[#names + 1] = link .. (wk > 1 and (" (" .. wk .. " wks)") or "")
+    -- item links, not ids: wait up to 3 seconds for the game to load any item
+    -- it doesn't know yet, then send whatever we have
+    local tries = 0
+    local function reply()
+      tries = tries + 1
+      local names, missing = {}, false
+      for _, id in ipairs(ids) do
+        local link = PEL.Roll and PEL.Roll.chatLink and PEL.Roll.chatLink(id)
+        if not link then missing = true link = "item " .. id end
+        local wk = R.weeksFor(PEL.state, who, id) or 0
+        names[#names + 1] = link .. (wk > 1 and (" (" .. wk .. " wks)") or "")
+      end
+      if missing and tries < 4 and C_Timer and C_Timer.After then C_Timer.After(1, reply) return end
+      for _, l in ipairs(lines("You reserved: ", names, " ")) do whisper(sender, l) end
     end
-    for _, l in ipairs(lines("You reserved: ", names, " ")) do whisper(sender, l) end
+    reply()
   elseif cmd == "!plusone" or cmd == "!po" or cmd == "!+1" then
     if lastReply[sender] and now - lastReply[sender] < 3 then return end
     lastReply[sender] = now

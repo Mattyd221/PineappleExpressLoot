@@ -194,7 +194,7 @@ do -- raiders see every settings tab except the master looter's own two (Dec 22)
   PEL.db.roleOverride = "raider"
   PEL.state.cfg.prioEnabled = false
   local t = table.concat(PEL.UI.visibleTabs(sec), ",")
-  check("raider settings tabs", t == "General,Roll,Reserves,Distribution,Keybindings,Profiles")
+  check("raider settings tabs", t == "General,Reserves,Distribution,Keybindings,Profiles")
   PEL.state.cfg.prioEnabled = true
   check("raider sees Prio settings when prio is on", table.concat(PEL.UI.visibleTabs(sec), ","):find("Prio") ~= nil)
   PEL.db.roleOverride = "officer"
@@ -1047,6 +1047,27 @@ do
     sent = {}
     PEL.Announce.onWhisper("!sr", "Aa")
     check("!sr is answered by whisper", sent[1] and sent[1].ch == "WHISPER" and sent[1].to == "Aa" and sent[1].text:find("You reserved") ~= nil)
+    do -- !sr sends item links, not ids, even when the game hasn't cached the item (Dec 22)
+      local oldGII, oldCT, oldCI = GetItemInfo, C_Timer, C_Item
+      GetItemInfo, C_Item = function() return nil end, {}
+      local later
+      C_Timer = { After = function(_, fn) later = fn end }
+      PEL.db.itemCache = PEL.db.itemCache or {}
+      local ids = {}
+      for id in pairs(PEL.state.active.Aa or {}) do ids[#ids + 1] = id end
+      local oldLinks = PEL.Roll.links
+      PEL.Roll.links = {}   -- no link seen this session: build one from the cached name
+      for _, id in ipairs(ids) do PEL.db.itemCache[id] = { name = "Cached " .. id, quality = 4 } end
+      local oldGT = GetTime
+      sent = {} GetTime = function() return 4000 end
+      PEL.Announce.onWhisper("!sr", "Aa")
+      GetTime = oldGT
+      local txt = sent[1] and sent[1].text or ""
+      PEL.Roll.links = oldLinks
+      check("!sr uses item links", #ids > 0 and txt:find("|Hitem:" .. ids[1], 1, true) ~= nil and txt:find("[Cached " .. ids[1] .. "]", 1, true) ~= nil and not txt:find("item " .. ids[1], 1, true))
+      for _, id in ipairs(ids) do PEL.db.itemCache[id] = nil end
+      GetItemInfo, C_Timer, C_Item = oldGII, oldCT, oldCI
+    end
     sent = {}
     GetTime = function() return 5000 end
     PEL.Announce.onWhisper("!+1", "Aa")
@@ -1730,6 +1751,17 @@ do
       and PEL.state.players["Forms Issues"].class == "PALADIN" and R.weeksFor(PEL.state, "Forms Issues", 111) == 1
       and PEL.state.wins["Forms Issues"].msArmor == 1 and PEL.state.active["Forms Issues"][222] and PEL.state.log[1].name == "Forms Issues")
     check("roster: rename onto someone else refused", not A:EditPlayer("Forms Issues", "Guy Diamondz", "PALADIN"))
+    -- reserve weeks (Dec 22): master looter only, spent weeks stay in history
+    PEL.state.spent["Forms Issues"] = { [111] = 2 }
+    PEL.state.weeks["Forms Issues"][111] = 3   -- 3 total, 2 spent: 1 counts
+    check("weeks: set to 4 keeps spent history", A:SetWeeks("Forms Issues", 111, 4) and R.weeksFor(PEL.state, "Forms Issues", 111) == 4 and PEL.state.weeks["Forms Issues"][111] == 6)
+    check("weeks: never below 0", A:SetWeeks("Forms Issues", 111, -5) and R.weeksFor(PEL.state, "Forms Issues", 111) == 0)
+    check("weeks: unknown player refused", not A:SetWeeks("Nobody", 111, 2))
+    PEL.IsMasterLooter = function() return false end
+    check("weeks: only the master looter", not A:SetWeeks("Forms Issues", 111, 2) and R.weeksFor(PEL.state, "Forms Issues", 111) == 0)
+    PEL.IsMasterLooter = function() return true end
+    A:SetWeeks("Forms Issues", 111, 1)
+    PEL.state.spent["Forms Issues"] = nil
     local arch = #PEL.state.archive
     check("roster: remove takes them off, keeps awards, archives",
       A:RemovePlayer("Forms Issues") and not PEL.state.players["Forms Issues"] and not PEL.state.weeks["Forms Issues"]
