@@ -18,3 +18,5 @@ Thumbs.db
 # kept locally, not published
 docs/screens/
 docs/CURSEFORGE.md
+
+.vscode

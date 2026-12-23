@@ -295,3 +295,33 @@ test('armory: needs credentials, validates names, reads Battle.net, caches, offi
   assert.ok((await call('/api/armory/raw?name=Deckard%20Pain')).data.profile);
   server.close();
 });
+
+test('diff/apply syncs currentWeek, winsWeek, active reserves (+ counted), and award void status', () => {
+  const diff = require('../server/diff');
+  const cur = baseDoc();
+  cur.winsWeek = '2026-12-14';
+  const inc = structuredClone(cur);
+  inc.currentWeek = '2026-12-21';
+  inc.winsWeek = '2026-12-21';
+  inc.active.Seebo = { 278616: true, 999999: true };
+  inc.counted.Seebo = { 278616: true, 999999: true };
+  inc.log[0].void = true;
+
+  const d = diff.diff(cur, inc);
+  const kinds = Object.fromEntries(['meta', 'active', 'void'].map((k) => [k, d.conflicts.filter((c) => c.kind === k).length]));
+  assert.equal(kinds.meta, 2);
+  assert.equal(kinds.active, 1);
+  assert.equal(kinds.void, 1);
+
+  const keepMine = diff.apply(cur, inc, d, Object.fromEntries(d.conflicts.map((c) => [c.id, 'mine'])));
+  assert.equal(keepMine.currentWeek, '2026-12-14');
+  assert.equal(keepMine.active.Seebo[999999], undefined);
+  assert.equal(Boolean(keepMine.log[0].void), false);
+
+  const takeTheirs = diff.apply(cur, inc, d, Object.fromEntries(d.conflicts.map((c) => [c.id, 'theirs'])));
+  assert.equal(takeTheirs.currentWeek, '2026-12-21');
+  assert.equal(takeTheirs.winsWeek, '2026-12-21');
+  assert.equal(takeTheirs.active.Seebo[999999], true);
+  assert.equal(takeTheirs.counted.Seebo[999999], true);
+  assert.equal(takeTheirs.log[0].void, true);
+});

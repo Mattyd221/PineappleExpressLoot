@@ -607,17 +607,19 @@ local function qualityOf(id)
   return q
 end
 -- Redraw once a second (up to 15 times) while some item colour is still unknown.
+-- Skips background timers when no addon window is shown.
 local qualityTries, qualityPending = 0, false
 function UI.retryQuality()
   if qualityPending or qualityTries >= 15 or not (C_Timer and C_Timer.After) then return end
+  if UI.HasVisibleWindow and not UI:HasVisibleWindow() then return end
   qualityPending = true
   qualityTries = qualityTries + 1
   C_Timer.After(1, function()
     qualityPending = false
-    if UI.RefreshAll then UI:RefreshAll() end
+    if UI.RefreshAll and (not UI.HasVisibleWindow or UI:HasVisibleWindow()) then UI:RefreshAll() end
   end)
 end
-function UI.resetQualityRetry() qualityTries = 0 end
+function UI.resetQualityRetry() qualityTries = 0 qualityPending = false end
 local function qualityColor(id)
   return QUALITY_RGB[qualityOf(id) or -1] or C.text
 end
@@ -2078,6 +2080,19 @@ B["dist/Sync"] = function(p)
   local undoBtn = button(p, "Undo last update", 130, 24, function()
     if PEL.Live.undo() then groupNote:SetText("Put back your data from before the last update.") end
   end)
+  local recoverBtn = button(p, "Recover from officer", 160, 24, function()
+    local hold = PEL.Live.staleHold
+    if hold and PEL.Live.requestRecovery(hold.peer) then
+      groupNote:SetText("Requesting recovery copy from " .. tostring(hold.peer) .. "...")
+    end
+  end, true)
+  recoverBtn:SetPoint("TOPLEFT", 0, -44)
+  recoverBtn:Hide()
+  local forceBtn = confirmButton(p, "Send mine anyway", "Click again to overwrite raid", 145, 24, function()
+    if PEL.Live.forceSendMine() then groupNote:SetText("Sending your copy to the group...") end
+  end)
+  forceBtn:SetPoint("LEFT", recoverBtn, "RIGHT", 8, 0)
+  forceBtn:Hide()
   groupNote:SetPoint("TOPLEFT", 0, -74)
   groupNote:SetWidth(650)
 
@@ -2209,16 +2224,28 @@ B["dist/Sync"] = function(p)
   return function()
     local st = PEL.Live.status
     local ml = PEL:RealMasterLooter()
+    local hold = ml and PEL.Live.staleHold
+    local blocked = (not ml) and PEL.Live.staleBlocked
     local t = function(x) return x and date("%H:%M", x) or "" end
-    sendBtn:SetShown(ml and true or false)
+    sendBtn:SetShown(ml and not hold)
     askBtn:SetShown(not ml)
+    recoverBtn:SetShown(hold and true or false)
+    forceBtn:SetShown(hold and true or false)
+    if hold then recoverBtn:SetText("Recover from " .. tostring(hold.peer)) end
     local hasUndo = not ml and PEL.db and PEL.db.liveBackup and PEL:IsOfficer()
     undoBtn:ClearAllPoints()
     undoBtn:SetPoint("LEFT", ml and sendBtn or askBtn, "RIGHT", 8, 0)
     undoBtn:SetShown(hasUndo and true or false)
-    if ml then
+    if hold then
+      live:SetText(hex(C.red) .. "Live sync paused:|r " .. tostring(hold.peer) .. " has newer loot data (rev "
+        .. tostring(hold.peerInfo.rev) .. ", " .. tostring(hold.peerInfo.logCount) .. " log entries vs your rev "
+        .. tostring(hold.mine.rev) .. ", " .. tostring(hold.mine.logCount) .. "). Recover their copy, or confirm to send yours.")
+    elseif ml then
       live:SetText(hex(C.green) .. "You're the master looter.|r Everyone in the group gets your loot data automatically. "
         .. (st.progress and ("Sending " .. st.progress .. "...") or st.sent and ("Last sent at " .. t(st.sent) .. ".") or "Changes go out a few seconds after you make them."))
+    elseif blocked then
+      live:SetText(hex(C.gold) .. "Protected local data:|r ignored an older copy from " .. tostring(blocked.from)
+        .. " (their rev " .. tostring(blocked.incoming.rev) .. " vs your rev " .. tostring(blocked.mine.rev) .. ").")
     elseif st.got then
       live:SetText(hex(C.green) .. "Up to date|r with " .. tostring(st.gotFrom) .. " as of " .. t(st.got) .. ". Updates arrive automatically.")
     else
@@ -2242,6 +2269,75 @@ B["dist/Sync"] = function(p)
       check:Disable()
     end
     render()
+  end
+end
+
+-- Distribution > Versions: officer raid version check table (live waiting/outdated/ok status).
+B["dist/Versions"] = function(p)
+  local V = PEL.Version
+  backing(p, 58)
+  local top = CreateFrame("Frame", nil, p)
+  top:SetPoint("TOPLEFT", 14, -12)
+  top:SetPoint("TOPRIGHT", -14, -12)
+  top:SetHeight(44)
+  local checkBtn = button(top, "Check raid versions", 150, 24, function()
+    if V then V:Check() end
+  end, true)
+  checkBtn:SetPoint("TOPLEFT", 0, 0)
+  local summary = label(top, 12, C.muted)
+  summary:SetPoint("LEFT", checkBtn, "RIGHT", 12, 0)
+  summary:SetPoint("RIGHT", 0, 0)
+  summary:SetWordWrap(false)
+  local sub = label(top, 11, C.muted)
+  sub:SetPoint("TOPLEFT", 0, -28)
+  sub:SetPoint("RIGHT", 0, 0)
+  sub:SetWordWrap(false)
+  sub:SetText("All officers and the master looter receive every reply automatically, regardless of which officer runs the check.")
+
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, -68)
+  holder:SetPoint("BOTTOMRIGHT", 0, 0)
+  local list = newList(holder, { { "Player", 0, 220 }, { "Version", 220, 140 }, { "Status", 360, 260 } }, 0)
+
+  local STATUS_META = {
+    ok       = { text = "Up to date",  chip = "green", col = C.green },
+    outdated = { text = "Outdated",    chip = "red",   col = C.red },
+    waiting  = { text = "Waiting...",  chip = "gold",  col = C.gold },
+    missing  = { text = "No response (no addon or older version)", chip = "gray", col = C.muted },
+    offline  = { text = "Offline",     chip = "gray",  col = C.muted },
+  }
+
+  return function()
+    local grouped = IsInGroup and IsInGroup()
+    local can = V and V.canCheck()
+    local snap = V and V.last
+    local checking = snap and not snap.done
+    if grouped and can and not checking then checkBtn:Enable() else checkBtn:Disable() end
+    checkBtn:SetText(checking and "Checking..." or "Check raid versions")
+
+    if not snap then
+      summary:SetText("Your version: v" .. tostring(PEL:GetVersion()) .. (grouped and "" or " · Join a party or raid to check everyone."))
+      list:Set({ { hex(C.muted) .. "No version check run yet. Click 'Check raid versions' or type /pxl version in a group.|r" } })
+      return
+    end
+    local rows, sum = V.rows(snap)
+    local when = sum.startedAt and date and date("%H:%M", sum.startedAt) or ""
+    local parts = { "Last check " .. when .. " by " .. tostring(sum.by or "?"), "Latest: v" .. tostring(sum.latest) }
+    parts[#parts + 1] = sum.ok .. " up to date"
+    if sum.outdated > 0 then parts[#parts + 1] = hex(C.red) .. sum.outdated .. " outdated|r" end
+    if sum.waiting > 0 then parts[#parts + 1] = hex(C.gold) .. sum.waiting .. " waiting|r" end
+    if sum.missing > 0 then parts[#parts + 1] = sum.missing .. " no response" end
+    if sum.offline > 0 then parts[#parts + 1] = sum.offline .. " offline" end
+    summary:SetText(table.concat(parts, "  \194\183  "))
+
+    local out = {}
+    for _, r in ipairs(rows) do
+      local meta = STATUS_META[r.status] or STATUS_META.missing
+      local vChip = r.version and { chip = meta.chip, text = "v" .. r.version } or { chip = "gray", text = "—" }
+      out[#out + 1] = { classColor(r.class) .. r.name .. "|r", vChip, hex(meta.col) .. meta.text .. "|r" }
+    end
+    if #out == 0 then out[1] = { hex(C.muted) .. "No players in check.|r" } end
+    list:Set(out)
   end
 end
 
@@ -4642,7 +4738,7 @@ local SECTIONS = {
   { key = "reserves", label = "Reserves", tabs = { "By player", "By item", "Roster", "Import" } },
   -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
-  { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
+  { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync", "Versions" } },
   { key = "drops", label = "Raid Drops", tabs = { "Up next", "Lockouts" } },
   -- everyone: the guild's loot rules and common questions (Dec 22)
   { key = "rules", label = "Loot Rules", tabs = { "Loot rules", "FAQ" } },
@@ -4795,9 +4891,8 @@ end
 
 -- The addon's version from the TOC, e.g. "v1.0.7" (nil if the game won't say).
 local function addonVersion()
-  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
-  local ok, v = pcall(function() return get and get("PineappleExpressLoot", "Version") end)
-  if ok and type(v) == "string" and v ~= "" then return "v" .. v end
+  local v = PEL.GetVersion and PEL:GetVersion()
+  if type(v) == "string" and v ~= "" and v ~= "dev" then return "v" .. v end
 end
 UI.addonVersion = addonVersion
 
@@ -5330,15 +5425,70 @@ function UI:Build()
 
   self.views, self.detached = {}, {}
 
-  PEL:On("DATA", function() UI:RefreshAll() end)
-  PEL:On("ITEMINFO", function() UI:RefreshAll() end)
+  PEL:On("DATA", function() UI:ScheduleRefresh(0.05) end)
+  PEL:On("ITEMINFO", function() UI:ScheduleRefresh(0.15) end)
   PEL:On("ROLE", function() UI:RefreshAll() end)
-  PEL:On("ROLL", function() UI:RefreshAll() end)
-  PEL:On("BAGS", function() UI:RefreshAll() end)
-  PEL:On("DROPS", function() if not (InCombatLockdown and InCombatLockdown()) then UI:RefreshAll() end end)
-  PEL:On("TRADE", function() UI:RefreshAll() end)
-  PEL:On("LIVE", function() UI:RefreshAll() end)
+  PEL:On("ROLL", function() UI:UpdateRollPill() end)
+  PEL:On("BAGS", function()
+    if UI:IsTabVisible("trades", "Tradable now") or UI:IsTabVisible("drops", "Up next") then UI:ScheduleRefresh(0.05) end
+  end)
+  PEL:On("DROPS", function() if not (InCombatLockdown and InCombatLockdown()) then UI:ScheduleRefresh(0.05, "drops") end end)
+  PEL:On("TRADE", function() UI:ScheduleRefresh(0.05, "trades") end)
+  PEL:On("LIVE", function() UI:ScheduleRefresh(0.05, "dist", "Sync") end)
+  PEL:On("VERSION", function() UI:ScheduleRefresh(0.05, "dist", "Versions") end)
   f:Hide()
+end
+
+function UI:HasVisibleWindow()
+  if self.frame and self.frame:IsShown() then return true end
+  for _, d in pairs(self.detached or {}) do
+    if d.frame and d.frame:IsShown() then return true end
+  end
+  return false
+end
+
+function UI:IsTabVisible(secKey, tabName)
+  if self.frame and self.frame:IsShown() and self.current == secKey then
+    local v = self.views and self.views[secKey]
+    if not tabName or (v and v.tab == tabName) then return true end
+  end
+  local d = self.detached and self.detached[secKey]
+  if d and d.frame and d.frame:IsShown() then
+    if not tabName or (d.view and d.view.tab == tabName) then return true end
+  end
+  return false
+end
+
+local refreshQueued = false
+function UI._resetRefresh() refreshQueued = false qualityPending = false qualityTries = 0 end
+function UI:ScheduleRefresh(delay, secKey, tabName)
+  if secKey then
+    if not self:IsTabVisible(secKey, tabName) then return false end
+  elseif not self:HasVisibleWindow() then
+    return false
+  end
+  if not (C_Timer and C_Timer.After) then
+    self:RefreshAll()
+    return true
+  end
+  if refreshQueued then return true end
+  refreshQueued = true
+  C_Timer.After(delay or 0.05, function()
+    refreshQueued = false
+    if UI:HasVisibleWindow() then UI:RefreshAll() end
+  end)
+  return true
+end
+
+function UI:UpdateRollPill()
+  if not (self.frame and self.frame:IsShown() and self.nav and self.nav.roll) then return end
+  local b = self.nav.roll
+  if not allowed(byKey.roll) then return end
+  if PEL.Roll and PEL.Roll.session and not PEL.Roll.session.closed then
+    b.pill:Set("Live", "red") b.pill:Show()
+  else
+    b.pill:Hide()
+  end
 end
 
 -- Who sees what. Raiders see reserves, weeks and wins; everything that runs or
@@ -5346,7 +5496,7 @@ end
 -- Sections flagged ml need staff; officer needs an officer. Tabs are listed here.
 local TAB_ACCESS = {
   ["reserves/Roster"] = "staff", ["reserves/Import"] = "staff",
-  ["dist/Sync"] = "staff",
+  ["dist/Sync"] = "staff", ["dist/Versions"] = "staff",
   -- everyone sees the guild rule tabs (read only unless master looter) and
   -- their own profiles; Announcements and Master looter only do anything
   -- while you're master looter, and becoming master looter shows them

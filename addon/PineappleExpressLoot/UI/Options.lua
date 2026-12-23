@@ -7,11 +7,14 @@ local O = {}
 PEL.OptionsPanel = O
 
 -- Close the game's options first, so the two windows don't stack.
+-- HideUIPanel is protected during combat lockdown, so skip it in combat.
 function O.open()
-  if SettingsPanel and SettingsPanel.IsShown and SettingsPanel:IsShown() then
-    if HideUIPanel then HideUIPanel(SettingsPanel) else SettingsPanel:Hide() end
-  elseif InterfaceOptionsFrame and InterfaceOptionsFrame.IsShown and InterfaceOptionsFrame:IsShown() then
-    if HideUIPanel then HideUIPanel(InterfaceOptionsFrame) else InterfaceOptionsFrame:Hide() end
+  if not (InCombatLockdown and InCombatLockdown()) then
+    if SettingsPanel and SettingsPanel.IsShown and SettingsPanel:IsShown() then
+      if HideUIPanel then HideUIPanel(SettingsPanel) else SettingsPanel:Hide() end
+    elseif InterfaceOptionsFrame and InterfaceOptionsFrame.IsShown and InterfaceOptionsFrame:IsShown() then
+      if HideUIPanel then HideUIPanel(InterfaceOptionsFrame) else InterfaceOptionsFrame:Hide() end
+    end
   end
   if PEL.UI and PEL.UI.Open then PEL.UI:Open() end
 end
@@ -29,9 +32,8 @@ function O.build()
   title:SetText("Pineapple Express Loot")
   local sub = f:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
   sub:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-  local v = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("PineappleExpressLoot", "Version")
-          or (GetAddOnMetadata and GetAddOnMetadata("PineappleExpressLoot", "Version"))
-  sub:SetText((v and ("Version " .. v .. ". ") or "") .. "All settings are in the addon's own window.")
+  local v = PEL.GetVersion and PEL:GetVersion()
+  sub:SetText(((v and v ~= "dev") and ("Version " .. v .. ". ") or "") .. "All settings are in the addon's own window.")
   local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
   b:SetSize(200, 26)
   b:SetPoint("TOPLEFT", logo, "BOTTOMLEFT", 0, -16)

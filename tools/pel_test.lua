@@ -16,7 +16,7 @@ _G.date = os.date; _G.time = os.time
 local printed = {}
 local realprint = print
 print = function(...) printed[#printed+1] = table.concat({...}, " ") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Version.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -2151,7 +2151,7 @@ do
     local ml = PEL.IsMasterLooter
     PEL.IsMasterLooter = function() return true end
     check("roster: add cleans the name", A:AddPlayer("  form   issues ", "warrior") and PEL.state.players["Form Issues"] and PEL.state.players["Form Issues"].class == "WARRIOR")
-    check("roster: same first word is the same player", not A:AddPlayer("Form Other", "MAGE"))
+    check("roster: duplicate full name refused", not A:AddPlayer("form issues", "MAGE"))
     check("roster: unknown class refused", not A:AddPlayer("Guy Diamondz", "DEATHKNIGHT"))
     A:AddPlayer("Guy Diamondz", "")
     R.lockWeek(PEL.state, 1, { ["Form Issues"] = { 111, 222 } })
@@ -2838,6 +2838,789 @@ do
     PEL:CheckGroupOverride(true)
   end)
   if not okSec then realprint("role gates: " .. tostring(errSec)) fail = fail + 1 end
+end
+
+-- WS1: Post-roll choice-switching lock (client + ML + live list, positive & negative)
+do
+  local okLock, errLock = pcall(function()
+    local Roll = PEL.Roll
+    local savedInc, savedSess, savedCan = Roll.incoming, Roll.session, Roll.canRun
+    local savedMR, savedUN, savedRR = Roll.myRanges, UnitName, RandomRoll
+    Roll.canRun = function() return true end
+    UnitName = function() return "Zzlock" end
+    local rolled = {}
+    RandomRoll = function(a, b) rolled[#rolled + 1] = a .. "-" .. b end
+
+    -- Negative (client): manual /roll 100 before clicking cannot retroactively claim 1-week Reserve
+    Roll.myRanges = function() return { res = { 1, 100 }, ms = { 1, 100 }, by = { MS = { 1, 100 }, OS = { 1, 69 }, TM = { 320, 420 } }, weeks = 1, reserved = true } end
+    Roll.incoming = { id = "901", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, lockedChoice = {} }
+    Roll:OnSystem("Zzlock rolls 99 (1-100)")
+    check("choice lock: manual 1-100 cannot claim 1-week RES", not Roll.canSwitch("RES"))
+    check("choice lock: manual 1-100 still matches MS and PASS", Roll.canSwitch("MS") and Roll.canSwitch("PASS") and not Roll.canSwitch("OS"))
+    Roll:Choose("MS")
+    check("choice lock: choosing MS after manual roll locks rolledKind=MS without re-rolling",
+      Roll.incoming.chosen == "MS" and Roll.incoming.rolledKind == "MS" and #rolled == 0 and not Roll.canSwitch("RES"))
+
+    -- Positive (client): weighted manual roll (50-150) DOES still match RES
+    Roll.myRanges = function() return { res = { 50, 150 }, ms = { 1, 100 }, by = { MS = { 1, 100 }, OS = { 1, 69 } }, weeks = 3, reserved = true } end
+    Roll.incoming = { id = "902", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, lockedChoice = {} }
+    Roll:OnSystem("Zzlock rolls 130 (50-150)")
+    check("choice lock: weighted manual 50-150 matches RES, not MS", Roll.canSwitch("RES") and not Roll.canSwitch("MS"))
+
+    -- ML & live list authoritative enforcement (raw PXLR I; messages)
+    Roll.session = { id = 903, item = { id = 9001 }, interest = {}, rolls = {}, lockedChoice = {} }
+    Roll.incoming = { id = "903", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, lockedChoice = {} }
+
+    -- Positive: pre-roll choice switching is allowed (PASS -> MS -> RES before rolling)
+    Roll:OnAddon("I;903;PASS", "Zzpre")
+    Roll:OnAddon("I;903;MS", "Zzpre")
+    Roll:OnAddon("I;903;RES", "Zzpre")
+    check("choice lock: pre-roll switching allowed on ML and live list",
+      Roll.session.interest["Zzpre"] == "RES" and Roll.incoming.interest["Zzpre"] == "RES")
+
+    -- Once rolled as RES, raw I;903;MS is rejected; PASS and returning to RES are allowed
+    Roll:OnSystem("Zzpre rolls 42 (1-100)")
+    check("choice lock: ML locks choice to RES on roll", Roll.session.lockedChoice["Zzpre"] == "RES")
+    Roll:OnAddon("I;903;MS", "Zzpre")
+    check("choice lock: post-roll switch RES -> MS rejected on ML and live list",
+      Roll.session.interest["Zzpre"] == "RES" and Roll.incoming.interest["Zzpre"] == "RES")
+    Roll:OnAddon("I;903;OS", "Zzpre")
+    check("choice lock: post-roll switch RES -> OS rejected", Roll.session.interest["Zzpre"] == "RES")
+    Roll:OnAddon("I;903;PASS", "Zzpre")
+    check("choice lock: post-roll switch to PASS allowed", Roll.session.interest["Zzpre"] == "PASS")
+    Roll:OnAddon("I;903;MS", "Zzpre")
+    check("choice lock: cannot switch PASS -> MS after rolling RES", Roll.session.interest["Zzpre"] == "PASS")
+    Roll:OnAddon("I;903;RES", "Zzpre")
+    check("choice lock: returning PASS -> original locked RES allowed", Roll.session.interest["Zzpre"] == "RES")
+
+    -- Manual /roll 100 without prior I; locks to MS on ML, blocking subsequent I;903;RES
+    Roll:OnSystem("Zzmanual rolls 98 (1-100)")
+    Roll:OnAddon("I;903;RES", "Zzmanual")
+    check("choice lock: manual 1-100 locked to MS, raw I;RES rejected",
+      Roll.session.lockedChoice["Zzmanual"] == "MS" and Roll.session.interest["Zzmanual"] == nil)
+
+    Roll.incoming, Roll.session, Roll.canRun = savedInc, savedSess, savedCan
+    Roll.myRanges, UnitName, RandomRoll = savedMR, savedUN, savedRR
+  end)
+  if not okLock then realprint("choice lock: " .. tostring(errLock)) fail = fail + 1 end
+end
+
+-- WS2: Two-word character name disambiguation (positive and negative)
+do
+  local okNm, errNm = pcall(function()
+    local U, A, Rl, T, G = PEL.Util, PEL.Awards, PEL.Roll, PEL.Trade, PEL.Gear
+    -- Util helpers
+    check("names: stripRealm & fullKey preserve two-word names",
+      U.stripRealm("John Doe-Forever") == "John Doe" and U.fullKey("John Doe-Forever") == "john doe")
+    check("names: samePlayer matches realm variants and single-word shorthand",
+      U.samePlayer("John Doe", "John Doe-Forever") and U.samePlayer("Form", "Form Issues") and U.samePlayer("Form Issues", "Form"))
+    check("names: samePlayer separates two-word names sharing first word",
+      not U.samePlayer("John Doe", "John Smith") and not U.samePlayer("John Doe-Forever", "John Smith-Forever"))
+
+    -- Roster & Canonical with two players sharing first word
+    local savedState = PEL.state
+    local savedRole = PEL.db.roleOverride
+    local savedIG = IsInGroup
+    IsInGroup = function() return false end
+    PEL.db.roleOverride = "officer"
+    PEL.state = PEL.Rules.newState()
+    PEL:BuildNameIndex()
+
+    check("names: can add John Doe and John Smith to roster",
+      A:AddPlayer("John Doe", "WARRIOR") and A:AddPlayer("John Smith", "MAGE")
+      and PEL.state.players["John Doe"] ~= nil and PEL.state.players["John Smith"] ~= nil)
+    check("names: duplicate full name still refused", not A:AddPlayer("john doe", "ROGUE"))
+    check("names: Canonical resolves full names with realm accurately",
+      PEL:Canonical("John Doe-Forever") == "John Doe" and PEL:Canonical("John Smith-Forever") == "John Smith")
+    check("names: ambiguous single-word 'John' does not falsely map to either",
+      PEL:Canonical("John") == "John")
+    -- Unambiguous single-word shorthand still works when only one player has that first word
+    A:AddPlayer("Unique Person", "PRIEST")
+    check("names: unambiguous single-word maps to Unique Person", PEL:Canonical("Unique-Forever") == "Unique Person")
+    -- Non-roster two-word name sharing first word with roster player does NOT rewrite to roster player
+    check("names: non-roster 'Unique Other' does not collapse to 'Unique Person'",
+      PEL:Canonical("Unique Other") == "Unique Other")
+
+    -- Roll session: non-roster two-word players sharing first word roll independently
+    local savedSess, savedCan = Rl.session, Rl.canRun
+    Rl.canRun = function() return true end
+    Rl.session = { id = 950, item = { id = 5000, category = "armor" }, interest = {}, rolls = {}, lockedChoice = {} }
+    Rl:OnAddon("I;950;MS", "Alex Alpha-Forever")
+    Rl:OnAddon("I;950;MS", "Alex Beta-Forever")
+    Rl:OnSystem("Alex Alpha rolls 40 (1-100)")
+    Rl:OnSystem("Alex Beta rolls 85 (1-100)")
+    check("names: two non-roster PUGs sharing first word keep separate rolls",
+      Rl.session.rolls["Alex Alpha"] and Rl.session.rolls["Alex Alpha"].value == 40
+      and Rl.session.rolls["Alex Beta"] and Rl.session.rolls["Alex Beta"].value == 85)
+    Rl.session, Rl.canRun = savedSess, savedCan
+
+    -- Trade: trading John Smith does NOT clear John Doe's pending queue or award
+    local savedPending = T.pending
+    T.pending = {}
+    T:Queue("John Doe", 7001, "[Sword]")
+    T:Queue("John Smith", 7001, "[Sword]")
+    check("names: pending trade queues stay separate", T:Waiting("John Doe") == 1 and T:Waiting("John Smith") == 1)
+    local awDoe = A:Add("John Doe", 7001, "MS")
+    local awSmith = A:Add("John Smith", 7001, "MS")
+    T:MarkGiven(awSmith, "trade")
+    check("names: marking John Smith given leaves John Doe untouched",
+      awSmith.given == "trade" and awDoe.given == nil and T:Waiting("John Doe") == 1 and T:Waiting("John Smith") == 0)
+    T.pending = savedPending
+
+    -- Gear: snapshots for John Doe and John Smith stay isolated
+    local savedGear = PEL.db.gear
+    PEL.db.gear = {}
+    G.save("John Doe", { [1] = 11111 })
+    G.save("John Smith", { [1] = 22222 })
+    check("names: gear snapshots isolated per full name",
+      G.get("John Doe") and G.get("John Doe").slots[1] == 11111
+      and G.get("John Smith") and G.get("John Smith").slots[1] == 22222)
+    PEL.db.gear = savedGear
+
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+    PEL.db.roleOverride = savedRole
+    IsInGroup = savedIG
+  end)
+  if not okNm then realprint("names: " .. tostring(errNm)) fail = fail + 1 end
+end
+
+-- WS3: Combat-lockdown guards in Keys.Listen, Options.open, and Trade:Start (positive & negative)
+do
+  local okCb, errCb = pcall(function()
+    local savedICL = InCombatLockdown
+    -- Keys.Listen
+    local cbVal, cbCalls = "unset", 0
+    InCombatLockdown = function() return true end
+    local okL = PEL.Keys.Listen(function(v) cbVal = v cbCalls = cbCalls + 1 end)
+    check("combat: Keys.Listen refused in combat and invokes callback with nil", okL == false and cbCalls == 1 and cbVal == nil)
+    InCombatLockdown = function() return false end
+    local cancelCalled = false
+    local okL2 = PEL.Keys.Listen(function(v) if v == nil then cancelCalled = true end end)
+    check("combat: Keys.Listen succeeds out of combat", okL2 == true)
+    InCombatLockdown = function() return true end
+    PEL.Keys.CancelListen()
+    check("combat: CancelListen in combat cancels safely without error", cancelCalled == true)
+
+    -- Options.open: skips HideUIPanel in combat, uses it out of combat
+    local oHide, oOpen = _G.HideUIPanel, PEL.UI.Open
+    local hidden, opened = false, false
+    _G.SettingsPanel = { IsShown = function() return true end, Hide = function() hidden = true end }
+    _G.HideUIPanel = function(f) f:Hide() end
+    PEL.UI.Open = function() opened = true end
+    InCombatLockdown = function() return true end
+    PEL.OptionsPanel.open()
+    check("combat: Options.open skips HideUIPanel in combat and still opens /pxl", not hidden and opened)
+    hidden, opened = false, false
+    InCombatLockdown = function() return false end
+    PEL.OptionsPanel.open()
+    check("combat: Options.open closes SettingsPanel out of combat", hidden and opened)
+    _G.HideUIPanel, _G.SettingsPanel, PEL.UI.Open = oHide, nil, oOpen
+
+    -- Trade:Start: blocks in combat without calling InitiateTrade
+    local oInit, oUN, oNGM, oIR, oUIC, oCID = InitiateTrade, UnitName, GetNumGroupMembers, IsInRaid, UnitIsConnected, CheckInteractDistance
+    local traded = false
+    InitiateTrade = function() traded = true end
+    UnitName = function(u) return u == "raid1" and "Seebo" or "Form" end
+    GetNumGroupMembers = function() return 1 end
+    IsInRaid = function() return true end
+    UnitIsConnected = function() return true end
+    CheckInteractDistance = function() return true end
+    InCombatLockdown = function() return true end
+    local okT, whyT = PEL.Trade:Start("Seebo")
+    check("combat: Trade:Start blocked in combat", okT == false and whyT == "combat" and not traded)
+    InCombatLockdown = function() return false end
+    local okT2, whyT2 = PEL.Trade:Start("Seebo")
+    check("combat: Trade:Start works out of combat", okT2 == true and whyT2 == "ready" and traded)
+    InitiateTrade, UnitName, GetNumGroupMembers, IsInRaid, UnitIsConnected, CheckInteractDistance = oInit, oUN, oNGM, oIR, oUIC, oCID
+
+    InCombatLockdown = savedICL
+  end)
+  if not okCb then realprint("combat guards: " .. tostring(errCb)) fail = fail + 1 end
+end
+
+-- WS4: TOC version single source of truth & Officer Raid Version Check + UI (positive & negative)
+do
+  local okVer, errVer = pcall(function()
+    local V = PEL.Version
+    -- TOC version matches News.lua / CHANGELOG.md top entry
+    local tocText = assert(io.open(base .. "PineappleExpressLoot.toc", "rb")):read("*a")
+    local tocVer = tocText:match("##%s*Version:%s*([^\r\n]+)")
+    check("version: TOC version matches top News.lua entry", tocVer ~= nil and PEL.NEWS and PEL.NEWS[1] and PEL.NEWS[1].version == tocVer)
+
+    -- PEL:GetVersion() reads metadata dynamically (no stale 0.1.0)
+    local oMeta, oCAdd = _G.GetAddOnMetadata, _G.C_AddOns
+    _G.C_AddOns = { GetAddOnMetadata = function(_, field) return field == "Version" and tocVer or nil end }
+    check("version: PEL:GetVersion reads TOC metadata", PEL:GetVersion() == tocVer and PEL.UI.addonVersion() == "v" .. tocVer)
+
+    -- Semantic comparator
+    check("version: semantic compare orders 1.0.25 > 1.0.9 and 1.1.0 > 1.0.99",
+      V.compare("1.0.25", "1.0.9") == 1 and V.compare("1.0.9", "1.0.25") == -1
+      and V.compare("1.1.0", "1.0.99") == 1 and V.compare("1.0.25", "1.0.25") == 0)
+
+    local savedIG, savedIR, savedIGuild, savedGGI = IsInGroup, IsInRaid, IsInGuild, GetGuildInfo
+    local savedNGM, savedRRI, savedLM, savedUN, savedCT = GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName, C_Timer
+    local savedSend, savedLast, savedRole = V.send, V.last, PEL.db.roleOverride
+    local sent, timers = {}, {}
+    V.send = function(msg) sent[#sent + 1] = msg return true end
+    C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+    PEL.db.roleOverride = nil
+
+    -- Solo /pxl version prints local version
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    printed = {}
+    local okSolo, modeSolo = V:Check()
+    check("version: solo Check prints own version", okSolo and modeSolo == "solo" and printed[#printed]:find("v" .. tocVer, 1, true) ~= nil and #sent == 0)
+
+    -- Raid setup: OfficerA (rank 1), OfficerB (rank 1), RaiderOk (1.0.25), RaiderOld (1.0.23), RaiderMissing (no reply), RaiderOff (offline)
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    IsInGuild = function() return true end
+    GetLootMethod = function() return "master", nil, 1 end
+    GetNumGroupMembers = function() return 6 end
+    GetRaidRosterInfo = function(i)
+      local r = {
+        { "OfficerA", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true },
+        { "OfficerB", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false },
+        { "RaiderOk", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false },
+        { "RaiderOld", 0, 1, 60, "Rogue", "ROGUE", "", true, false, "", false },
+        { "RaiderMissing", 0, 1, 60, "Hunter", "HUNTER", "", true, false, "", false },
+        { "RaiderOff", 0, 1, 60, "Druid", "DRUID", "", false, false, "", false },
+      }
+      local e = r[i]
+      return e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[10], e[11]
+    end
+
+    -- Negative: non-officer raider cannot initiate a raid version check or see Versions tab
+    UnitName = function(u) if u == "player" then return "RaiderOk" end end
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    V._resetCooldown()
+    sent = {}
+    local okDenied, whyDenied = V:Check()
+    check("version: non-officer cannot initiate raid check", okDenied == false and whyDenied == "not_authorized" and #sent == 0)
+    local distSec = PEL.UI.section("dist")
+    check("version: non-officer cannot see Distribution > Versions tab", not PEL.UI.tabAllowed(distSec, "Versions"))
+
+    -- Negative: spoofed Q; from a plain raider is ignored by clients
+    V._resetCooldown()
+    V.last = nil
+    sent, timers = {}, {}
+    V:OnAddon("Q;777", "RaiderOk")
+    for _, fn in ipairs(timers) do fn() end
+    check("version: spoofed Q from plain raider ignored", #sent == 0 and V.last == nil)
+
+    -- Positive: OfficerA triggers check -> OfficerB ALSO receives Q;, replies R;, and collects ALL replies into V.last
+    UnitName = function(u) if u == "player" then return "OfficerB" end end
+    GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+    check("version: officer sees Distribution > Versions tab", PEL.UI.tabAllowed(distSec, "Versions"))
+    V._resetCooldown()
+    V.last = nil
+    sent, timers = {}, {}
+    V:OnAddon("Q;888", "OfficerA")
+    check("version: OfficerB opens live check snapshot when OfficerA queries", V.last ~= nil and V.last.id == "888" and V.last.by == "OfficerA" and not V.last.done)
+    -- Fire jitter reply timer (first timer), keep finish timer (second timer) pending
+    if timers[1] then timers[1]() end
+    check("version: OfficerB broadcasts R; reply to raid", #sent == 1 and sent[1] == "R;888;" .. tocVer)
+    -- Incoming replies from OfficerA, RaiderOk, and RaiderOld
+    V:OnAddon("R;888;" .. tocVer, "OfficerA")
+    V:OnAddon("R;888;" .. tocVer, "RaiderOk")
+    V:OnAddon("R;888;1.0.23", "RaiderOld")
+    -- While still active (not done), RaiderMissing shows as 'waiting'
+    local rowsWait, sumWait = V.rows()
+    check("version: active check shows outdated first, then waiting, offline, ok",
+      rowsWait[1].name == "RaiderOld" and rowsWait[1].status == "outdated"
+      and rowsWait[2].name == "RaiderMissing" and rowsWait[2].status == "waiting"
+      and sumWait.outdated == 1 and sumWait.waiting == 1 and sumWait.offline == 1 and sumWait.ok == 3)
+    -- Finish timer fires: RaiderMissing flips to 'missing' and chat summary prints
+    printed = {}
+    if timers[2] then timers[2]() end
+    local rowsDone, sumDone = V.rows()
+    check("version: finished check marks non-responder missing and prints summary",
+      V.last.done and sumDone.missing == 1 and rowsDone[2].status == "missing"
+      and printed[#printed] and printed[#printed]:find("RaiderOld") and printed[#printed]:find("RaiderMissing"))
+
+    -- Positive: UI tab Distribution > Versions builds and refreshes cleanly
+    local okTab, errTab = pcall(function() PEL.UI:Open("dist", "Versions"); PEL.UI:RefreshAll() end)
+    check("version: Distribution > Versions UI renders cleanly", okTab, tostring(errTab))
+
+    -- Negative: cooldown blocks rapid repeat check
+    V._resetCooldown()
+    sent, timers = {}, {}
+    local okC1 = V:Check()
+    local okC2, whyC2 = V:Check()
+    check("version: 10s cooldown blocks rapid repeat checks", okC1 == true and okC2 == false and whyC2 == "cooldown")
+
+    -- Negative: secret/hidden addon messages are skipped safely
+    local oSecret = _G.issecretvalue
+    _G.issecretvalue = function() return true end
+    local beforeCount = 0
+    for _ in pairs(V.last.responses) do beforeCount = beforeCount + 1 end
+    V:OnAddon("R;" .. V.last.id .. ";1.0.0", "RaiderMissing")
+    local afterCount = 0
+    for _ in pairs(V.last.responses) do afterCount = afterCount + 1 end
+    check("version: secret addon messages skipped without error", afterCount == beforeCount)
+    _G.issecretvalue = oSecret
+
+    _G.GetAddOnMetadata, _G.C_AddOns = oMeta, oCAdd
+    IsInGroup, IsInRaid, IsInGuild, GetGuildInfo = savedIG, savedIR, savedIGuild, savedGGI
+    GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName, C_Timer = savedNGM, savedRRI, savedLM, savedUN, savedCT
+    V.send, V.last, PEL.db.roleOverride = savedSend, savedLast, savedRole
+  end)
+  if not okVer then realprint("version check: " .. tostring(errVer)) fail = fail + 1 end
+end
+
+-- WS5: RefreshAll() coalescing, event scoping, and retryQuality() visibility guard
+do
+  local okRef, errRef = pcall(function()
+    local UIx = PEL.UI
+    local savedFrame, savedDet, savedCur, savedViews = UIx.frame, UIx.detached, UIx.current, UIx.views
+    local savedRef, savedCT = UIx.RefreshAll, C_Timer
+
+    local mainShown = false
+    local fakeMain = { IsShown = function() return mainShown end }
+    UIx.frame = fakeMain
+    UIx.detached = {}
+    UIx.views = { reserves = { tab = "By player" }, dist = { tab = "Sync" }, trades = { tab = "Tradable now" } }
+    UIx.current = "reserves"
+
+    local refreshCount = 0
+    UIx.RefreshAll = function() refreshCount = refreshCount + 1 end
+    local timers = {}
+    C_Timer = { After = function(d, fn) timers[#timers + 1] = { d = d, fn = fn } end }
+    local function flushTimers()
+      local list = timers
+      timers = {}
+      for _, t in ipairs(list) do t.fn() end
+    end
+
+    -- Negative: hidden windows schedule zero UI refreshes and zero quality retries
+    UIx._resetRefresh()
+    check("redraw: ScheduleRefresh returns false when hidden",
+      not UIx:ScheduleRefresh(0.05) and not UIx:ScheduleRefresh(0.05, "dist", "Sync"))
+    PEL:Fire("DATA")
+    PEL:Fire("ITEMINFO")
+    UIx.retryQuality()
+    flushTimers()
+    check("redraw: hidden windows execute 0 RefreshAll calls", refreshCount == 0)
+
+    -- Positive: 20 rapid ITEMINFO bursts coalesce into a single RefreshAll
+    mainShown = true
+    UIx._resetRefresh()
+    timers, refreshCount = {}, 0
+    for _ = 1, 20 do PEL:Fire("ITEMINFO") end
+    check("redraw: 20 ITEMINFO events coalesce into 1 timer before firing", #timers == 1 and refreshCount == 0)
+    flushTimers()
+    check("redraw: coalesced ITEMINFO burst triggers 1 RefreshAll", refreshCount == 1)
+
+    -- Negative: ROLL, LIVE, BAGS, VERSION do NOT rebuild unrelated open tab (Reserves)
+    timers, refreshCount = {}, 0
+    PEL:Fire("ROLL")
+    PEL:Fire("LIVE")
+    PEL:Fire("BAGS")
+    PEL:Fire("VERSION")
+    flushTimers()
+    check("redraw: ROLL/LIVE/BAGS/VERSION do not redraw Reserves tab", refreshCount == 0)
+
+    -- Positive: LIVE refreshes when dist/Sync is open; VERSION refreshes when dist/Versions is open
+    UIx.current = "dist"
+    UIx.views.dist.tab = "Sync"
+    timers, refreshCount = {}, 0
+    PEL:Fire("LIVE")
+    flushTimers()
+    check("redraw: LIVE refreshes when dist/Sync is shown", refreshCount == 1)
+
+    UIx.views.dist.tab = "Versions"
+    timers, refreshCount = {}, 0
+    PEL:Fire("LIVE")
+    flushTimers()
+    check("redraw: LIVE skipped when dist/Versions (not Sync) is shown", refreshCount == 0)
+    PEL:Fire("VERSION")
+    flushTimers()
+    check("redraw: VERSION refreshes when dist/Versions is shown", refreshCount == 1)
+
+    -- Positive: ROLE always refreshes immediately and synchronously
+    timers, refreshCount = {}, 0
+    PEL:Fire("ROLE")
+    check("redraw: ROLE refreshes synchronously before timers flush", refreshCount == 1)
+    flushTimers()
+
+    -- Positive: retryQuality schedules and refreshes when window is visible
+    timers, refreshCount = {}, 0
+    UIx._resetRefresh()
+    UIx.retryQuality()
+    check("redraw: retryQuality schedules when window is visible", #timers == 1)
+    flushTimers()
+    check("redraw: retryQuality triggers RefreshAll when visible", refreshCount == 1)
+
+    UIx._resetRefresh()
+
+    UIx.frame, UIx.detached, UIx.current, UIx.views = savedFrame, savedDet, savedCur, savedViews
+    UIx.RefreshAll, C_Timer = savedRef, savedCT
+  end)
+  if not okRef then realprint("redraw churn: " .. tostring(errRef)) fail = fail + 1 end
+end
+
+-- WS6: Master Looter crash recovery & stale-sync protection (positive & negative)
+do
+  local okCr, errCr = pcall(function()
+    local L, R = PEL.Live, PEL.Rules
+    local saved = { IsInGroup, IsInRaid, GetLootMethod, UnitName, GetRaidRosterInfo, GetNumGroupMembers, C_Timer, SendAddonMessage, C_ChatInfo, IsInGuild, GetGuildInfo }
+    local savedState, savedRole = PEL.state, PEL.db.roleOverride
+    local savedHold, savedBlocked, savedRec = L.staleHold, L.staleBlocked, L.recoveringFrom
+    PEL.db.roleOverride = nil
+
+    local wire, timers = {}, {}
+    C_ChatInfo = nil
+    SendAddonMessage = function(prefix, text, ch) wire[#wire + 1] = { prefix = prefix, text = text, ch = ch } end
+    C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+    local function runTimers()
+      while #timers > 0 do
+        local list = timers
+        timers = {}
+        for _, fn in ipairs(list) do fn() end
+      end
+    end
+
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    IsInGuild = function() return true end
+    GetNumGroupMembers = function() return 3 end
+    GetRaidRosterInfo = function(i)
+      if i == 1 then return "CrashML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+      if i == 2 then return "BackupOff", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false end
+      return "RaidGuy", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+    end
+
+    -- Build up-to-date officer state (rev=12, 3 awards)
+    local goodState = R.newState()
+    R.addPlayer(goodState, "RaidGuy", { class = "MAGE" })
+    goodState.rev = 12
+    goodState.nextId = 3
+    goodState.log = {
+      { type = "win", id = 1, name = "RaidGuy", item = 5001, kind = "MS", t = 1790000100 },
+      { type = "win", id = 2, name = "RaidGuy", item = 5002, kind = "MS", t = 1790000200 },
+      { type = "win", id = 3, name = "RaidGuy", item = 5003, kind = "OS", t = 1790000300 },
+    }
+    -- Stale pre-crash ML state (rev=2, 0 awards)
+    local staleState = R.newState()
+    R.addPlayer(staleState, "RaidGuy", { class = "MAGE" })
+    staleState.rev = 2
+    staleState.nextId = 0
+
+    -- Layer 1: Crashed ML logs back in, runs probeBeforeSend()
+    UnitName = function(u) if u == "player" then return "CrashML" end end
+    GetLootMethod = function() return "master", 0, 1 end
+    GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+    PEL.state = staleState
+    PEL:BuildNameIndex()
+    L.staleHold, L.staleBlocked, L.recoveringFrom = nil, nil, nil
+    wire, timers = {}, {}
+    L.probeBeforeSend(true)
+    check("crash: login probe sends H", wire[1] and wire[1].text == "H")
+    -- Negative: spoofed R|9999 from plain raider is ignored by probe
+    L.onMessage("R|9999|999|999|1799999999", "RaidGuy")
+    -- Positive: authorized officer BackupOff replies with rev=12
+    L.onMessage("R|12|3|3|1790000300", "BackupOff")
+    runTimers()
+    check("crash: probe ignores raider spoof and sets staleHold on BackupOff (rev 12 > rev 2)",
+      L.staleHold ~= nil and L.staleHold.peer == "BackupOff" and L.staleHold.peerInfo.rev == 12)
+    -- Auto-send is blocked while staleHold is active
+    local okSend, whySend = L.send(true)
+    check("crash: automatic L.send blocked during staleHold", okSend == false and whySend == "stale_hold")
+
+    -- Positive: Distribution > Sync renders staleHold recovery controls cleanly
+    local okSyncUI = pcall(function() PEL.UI:Open("dist", "Sync"); PEL.UI:RefreshAll() end)
+    check("crash: Distribution > Sync UI renders with staleHold", okSyncUI)
+
+    -- Positive: ML requests recovery from BackupOff; BackupOff streams B| chunks; ML restores rev=12 & 3 awards
+    wire, timers = {}, {}
+    check("crash: requestRecovery sends P|BackupOff", L.requestRecovery("BackupOff") == true and wire[1] and wire[1].text == "P|BackupOff")
+    runTimers()
+    -- Negative: unsolicited B| from plain raider ignored
+    L.onMessage("B|1|1|1|123|junk", "RaidGuy")
+    check("crash: unsolicited B| from plain raider ignored", L.staleHold ~= nil and #PEL.state.log == 0)
+
+    -- Simulate BackupOff receiving P|CrashML -> generates B| chunks
+    UnitName = function(u) if u == "player" then return "BackupOff" end end
+    GetLootMethod = function() return "master", nil, 1 end
+    PEL.state = goodState
+    PEL:BuildNameIndex()
+    wire, timers = {}, {}
+    L.onMessage("P|BackupOff", "CrashML")
+    runTimers()
+    local bChunks = {}
+    for _, w in ipairs(wire) do if w.text:match("^B|") then bChunks[#bChunks + 1] = w.text end end
+    check("crash: BackupOff responds to ML's P| with B| snapshot chunks", #bChunks >= 1)
+
+    -- Feed B| chunks back to CrashML
+    UnitName = function(u) if u == "player" then return "CrashML" end end
+    GetLootMethod = function() return "master", 0, 1 end
+    PEL.state = staleState
+    PEL:BuildNameIndex()
+    wire, timers = {}, {}
+    for _, txt in ipairs(bChunks) do L.onMessage(txt, "BackupOff") end
+    runTimers()
+    check("crash: ML recovers full state from BackupOff and clears staleHold",
+      L.staleHold == nil and L.recoveringFrom == nil and #PEL.state.log == 3 and PEL.state.rev == 12)
+
+    -- Layer 2: Receiver staleness guard blocks unforced older D| copy on both raiders and officers
+    UnitName = function(u) if u == "player" then return "RaidGuy" end end
+    GetLootMethod = function() return "master", nil, 1 end
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    PEL.state = goodState
+    PEL:BuildNameIndex()
+    -- Negative: raider firing DATA for a personal pref does NOT bump state.rev
+    PEL:Fire("DATA")
+    check("crash: raider personal DATA event does not bump state.rev", PEL.state.rev == 12)
+    local olderDoc = R.newState()
+    olderDoc.rev = 2
+    olderDoc.nextId = 0
+    local resBlock = L.receive(olderDoc, "CrashML", false)
+    check("crash: receiver blocks unforced older snapshot (rev 2 < rev 12)",
+      resBlock == "blocked" and #PEL.state.log == 3 and L.staleBlocked ~= nil)
+    -- Forced DF| override (or higher rev from deliberate reset) IS accepted
+    local resForced = L.receive(olderDoc, "CrashML", true)
+    check("crash: explicit forced snapshot accepted when ML confirms", resForced == "mirrored" and #PEL.state.log == 0)
+
+    -- Positive: ML local DATA edit bumps rev monotonically (so deliberate ClearAwards/Reset propagates)
+    UnitName = function(u) if u == "player" then return "CrashML" end end
+    GetLootMethod = function() return "master", 0, 1 end
+    PEL.state = R.newState()
+    PEL.state.rev = 5
+    R.addPlayer(PEL.state, "NewGuy", { class = "MAGE" })
+    PEL:Fire("DATA")
+    check("crash: ML local state edit increments state.rev", PEL.state.rev == 6)
+
+    L.staleHold, L.staleBlocked, L.recoveringFrom = savedHold, savedBlocked, savedRec
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+    PEL.db.roleOverride = savedRole
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, GetRaidRosterInfo, GetNumGroupMembers, C_Timer, SendAddonMessage, C_ChatInfo, IsInGuild, GetGuildInfo = unpack(saved)
+  end)
+  if not okCr then realprint("crash recovery: " .. tostring(errCr)) fail = fail + 1 end
+end
+
+-- WS7: Sync.lua (PXL1:) active reserves, counted, currentWeek, winsWeek, and void propagation
+do
+  local okSy, errSy = pcall(function()
+    local S, R = PEL.Sync, PEL.Rules
+    local savedState, savedML = PEL.state, PEL.IsMasterLooter
+    PEL.IsMasterLooter = function() return true end
+
+    -- Local state: week 2026-12-14, Seebo has item 1001 (1 week) and an active award
+    local st = R.newState()
+    R.addPlayer(st, "Seebo", { class = "SHAMAN" })
+    R.lockWeek(st, "2026-12-14", { Seebo = { 1001 } })
+    st.winsWeek = "2026-12-14"
+    st.log = { { type = "win", id = 1, name = "Seebo", item = 5001, kind = "MS", t = 1790000100 } }
+    PEL.state = st
+    PEL:BuildNameIndex()
+
+    -- Incoming export from website: new week 2026-12-21, Seebo reserved 1001 + 2002, award #1 voided
+    local doc = S.parse(S.export())
+    doc.currentWeek = "2026-12-21"
+    doc.winsWeek = "2026-12-21"
+    doc.active.Seebo = { [1001] = true, [2002] = true }
+    doc.counted.Seebo = { [1001] = true, [2002] = true }
+    doc.weeks.Seebo = { [1001] = 2, [2002] = 1 }
+    doc.log[1].void = true
+
+    local d = S.diff(doc)
+    local kinds = {}
+    for _, c in ipairs(d.conflicts) do kinds[c.kind] = (kinds[c.kind] or 0) + 1 end
+    check("sync ws7: diffs meta (currentWeek/winsWeek), active reserves, and award void state",
+      kinds.meta == 2 and kinds.active == 1 and kinds.void == 1)
+
+    -- Negative: keeping 'mine' leaves local active/weeks/void untouched
+    S.resolveAll(d, "mine")
+    check("sync ws7: choosing mine preserves local state",
+      S.apply(doc, d) and PEL.state.currentWeek == "2026-12-14" and not PEL.state.active.Seebo[2002] and not PEL.state.log[1].void)
+
+    -- Positive: taking 'theirs' updates currentWeek, winsWeek, active, counted, and void; re-importing same week does NOT double-count!
+    local d2 = S.diff(doc)
+    S.resolveAll(d2, "theirs")
+    check("sync ws7: taking theirs updates active reserves, counted, weeks, and void",
+      S.apply(doc, d2) and PEL.state.currentWeek == "2026-12-21" and PEL.state.winsWeek == "2026-12-21"
+      and PEL.state.active.Seebo[2002] == true and PEL.state.counted.Seebo[2002] == true
+      and PEL.state.log[1].void == true)
+    local changed = R.lockWeek(PEL.state, "2026-12-21", { Seebo = { 1001, 2002 } })
+    check("sync ws7: re-locking same week after PXL1 sync does not double-count weeks",
+      not changed and PEL.state.weeks.Seebo[1001] == 2 and PEL.state.weeks.Seebo[2002] == 1)
+
+    PEL.state, PEL.IsMasterLooter = savedState, savedML
+    PEL:BuildNameIndex()
+  end)
+  if not okSy then realprint("sync ws7: " .. tostring(errSy)) fail = fail + 1 end
+end
+
+-- WS8: Void() & ClearAwards() must not corrupt current-week +1s when voiding prior-week awards
+do
+  local okVw, errVw = pcall(function()
+    local A, R, U = PEL.Awards, PEL.Rules, PEL.Util
+    local savedState, savedML = PEL.state, PEL.IsMasterLooter
+    PEL.IsMasterLooter = function() return true end
+
+    local st = R.newState()
+    R.addPlayer(st, "Seebo", { class = "SHAMAN" })
+    st.winsWeek = U.weekId(time())
+    st.weeks.Seebo[5001] = 3
+    st.spent.Seebo[5001] = 2
+    -- Prior-week award (10 days ago) whose win was already cleared by RollWeek
+    local oldAward = { type = "win", id = 1, name = "Seebo", item = 5001, kind = "RESERVE", category = "armor",
+                       field = "reserve", weeks = 2, t = time() - 10 * 86400 }
+    st.log[#st.log + 1] = oldAward
+    PEL.state = st
+    PEL:BuildNameIndex()
+
+    -- This week: Seebo wins a current-week MS armor item (+1 armor) and a current-week Reserve win (+1 reserve)
+    local curMS = A:Add("Seebo", 6001, "MS", "armor")
+    local curRes = A:Add("Seebo", 6002, "RESERVE", "armor")
+    check("void week: setup has 1 msArmor and 1 reserve this week", st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 1)
+
+    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count
+    check("void week: Void(oldAward) succeeds", A:Void(oldAward) == true and oldAward.void == true)
+    check("void week: current-week reserve count untouched, spent weeks still restored",
+      st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 0)
+
+    -- Positive: voiding a current-week award DOES decrement this week's win count
+    check("void week: Void(curMS) decrements current-week msArmor",
+      A:Void(curMS) == true and st.wins.Seebo.msArmor == 0 and st.wins.Seebo.reserve == 1)
+
+    -- ClearAwards with a manual +1 adjustment + prior-week award only subtracts current-week awards
+    local oldMS = { type = "win", id = 99, name = "Seebo", item = 5002, kind = "MS", category = "armor",
+                    field = "msArmor", weeks = 0, t = time() - 10 * 86400 }
+    st.log[#st.log + 1] = oldMS
+    st.wins.Seebo.msArmor = 1   -- manual +1 set by officer this week
+    A:ClearAwards()
+    check("void week: ClearAwards leaves manual +1 untouched despite voiding prior-week MS award",
+      oldMS.void == true and curRes.void == true and st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 0)
+
+    PEL.state, PEL.IsMasterLooter = savedState, savedML
+    PEL:BuildNameIndex()
+  end)
+  if not okVw then realprint("void week: " .. tostring(errVw)) fail = fail + 1 end
+end
+
+-- WS9: Util.weekId uses UTC Monday and RollWeek suppresses rev inflation
+do
+  local okWk, errWk = pcall(function()
+    local U, A, R = PEL.Util, PEL.Awards, PEL.Rules
+    -- Exact UTC epoch timestamps around Monday 2026-12-21 00:00:00 UTC (1797811200)
+    -- Verify 2026-12-20 23:59:59 UTC is still week 2026-12-14, and 2026-12-21 00:00:00 UTC is week 2026-12-21
+    local monUtc = 1797811200
+    -- Confirm epoch math against Lua's UTC date directly
+    check("weekId utc: epoch sanity check", os.date("!%Y-%m-%d %H:%M:%S", monUtc) == "2026-12-21 00:00:00")
+    check("weekId utc: Sunday 23:59:59 UTC stays in prior week", U.weekId(monUtc - 1) == "2026-12-14")
+    check("weekId utc: Monday 00:00:00 UTC starts new week", U.weekId(monUtc) == "2026-12-21")
+    check("weekId utc: Sunday 23:00 UTC (US afternoon) matches same week regardless of local TZ", U.weekId(monUtc - 3600) == "2026-12-14")
+
+    -- RollWeek does not bump state.rev on background housekeeping
+    local savedState = PEL.state
+    local st = R.newState()
+    st.rev = 10
+    st.winsWeek = "2026-12-14"
+    PEL.state = st
+    check("weekId utc: RollWeek transitions winsWeek without inflating state.rev",
+      A.RollWeek(monUtc + 3600) == true and st.winsWeek == "2026-12-21" and st.rev == 10)
+    PEL.state = savedState
+  end)
+  if not okWk then realprint("weekId utc: " .. tostring(errWk)) fail = fail + 1 end
+end
+
+-- WS10: Multi-step liveBackup ring buffer (3 snapshots) & fast flush on award/trade
+do
+  local okBk, errBk = pcall(function()
+    local L, R = PEL.Live, PEL.Rules
+    local savedState, savedBackups, savedBackup = PEL.state, PEL.db.liveBackups, PEL.db.liveBackup
+    local savedIG, savedIR, savedLM, savedUN, savedCT, savedGT = IsInGroup, IsInRaid, GetLootMethod, UnitName, C_Timer, GetTime
+
+    PEL.db.liveBackups, PEL.db.liveBackup = nil, nil
+    PEL.state = R.newState()
+    PEL.state.rev = 1
+    -- Mirror 4 consecutive snapshots (rev 2, 3, 4, 5): ring buffer caps at MAX_BACKUPS (3)
+    for rev = 2, 5 do
+      local doc = R.newState()
+      doc.rev = rev
+      L.mirror(doc, "MasterLooter")
+    end
+    check("backup ring: caps stored backups at 3", type(PEL.db.liveBackups) == "table" and #PEL.db.liveBackups == 3 and PEL.state.rev == 5)
+    check("backup ring: 1st undo restores rev 4", L.undo() == true and PEL.state.rev == 4 and PEL.db.liveBackup ~= nil)
+    check("backup ring: 2nd undo restores rev 3", L.undo() == true and PEL.state.rev == 3 and PEL.db.liveBackup ~= nil)
+    check("backup ring: 3rd undo restores rev 2", L.undo() == true and PEL.state.rev == 2 and PEL.db.liveBackup == nil)
+    check("backup ring: 4th undo returns false (empty)", L.undo() == false and PEL.state.rev == 2)
+
+    -- Fast flush on Awards:Add schedules short FAST_DEBOUNCE (0.5s) instead of 3s
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    UnitName = function(u) return "MasterLooter" end
+    GetLootMethod = function() return "master", 0, 1 end
+    local delays = {}
+    local fakeNow = 1000
+    GetTime = function() return fakeNow end
+    C_Timer = { After = function(d, fn) delays[#delays + 1] = { d = d, fn = fn } end }
+    PEL.state = R.newState()
+    R.addPlayer(PEL.state, "Seebo", { class = "SHAMAN" })
+    PEL:BuildNameIndex()
+    PEL.Awards:Add("Seebo", 8888, "MS", "armor")
+    local hasFast = false
+    for _, x in ipairs(delays) do if x.d <= L.FAST_DEBOUNCE + 0.1 then hasFast = true end end
+    check("fast flush: Awards:Add schedules short fast-debounce live sync", hasFast)
+
+    PEL.state, PEL.db.liveBackups, PEL.db.liveBackup = savedState, savedBackups, savedBackup
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, C_Timer, GetTime = savedIG, savedIR, savedLM, savedUN, savedCT, savedGT
+    PEL:BuildNameIndex()
+  end)
+  if not okBk then realprint("backup ring: " .. tostring(errBk)) fail = fail + 1 end
+end
+
+-- WS11: Rules.renamePlayer preserves state.trades (from & to)
+do
+  local okRn, errRn = pcall(function()
+    local R = PEL.Rules
+    local savedState = PEL.state
+    local st = R.newState()
+    R.addPlayer(st, "Old Name", { class = "MAGE" })
+    R.addPlayer(st, "Old Other", { class = "PRIEST" })
+    R.addPlayer(st, "MasterLooter", { class = "WARRIOR" })
+    local now = time()
+    st.log = {
+      { id = 1, t = now, name = "Old Name", item = 5555, kind = "MS", type = "win", given = "trade" },
+      { id = 2, t = now, name = "Old Other", item = 6666, kind = "MS", type = "win", given = "trade" },
+    }
+    st.trades = {
+      { t = now, from = "MasterLooter", to = "Old Name", itemId = 5555 },
+      { t = now, from = "Old Name", to = "Old Other", itemId = 5555 },
+      { t = now, from = "MasterLooter", to = "Old Other", itemId = 6666 },
+    }
+
+    -- Positive: rename updates both t.to and t.from for the renamed player
+    local ok, why = R.renamePlayer(st, "Old Name", "New Name")
+    check("rename trades: renamePlayer succeeds", ok == true, tostring(why))
+    check("rename trades: updates t.to matching old name", st.trades[1].to == "New Name" and st.trades[1].from == "MasterLooter")
+    check("rename trades: updates t.from matching old name", st.trades[2].from == "New Name" and st.trades[2].to == "Old Other")
+    check("rename trades: unrelated player sharing first word untouched", st.trades[3].from == "MasterLooter" and st.trades[3].to == "Old Other")
+
+    -- Positive: mismatchCards finds zero mismatches after rename
+    PEL.state = st
+    PEL:BuildNameIndex()
+    local cards = PEL.UI.mismatchCards()
+    check("rename trades: mismatchCards reports 0 mismatches after rename", #cards == 0)
+
+    -- Negative: refused rename (target already exists) leaves state.trades unchanged
+    local okDup, whyDup = R.renamePlayer(st, "New Name", "Old Other")
+    check("rename trades: duplicate target refused and trades unchanged",
+      okDup == false and whyDup ~= nil and st.trades[1].to == "New Name" and st.trades[2].from == "New Name")
+
+    -- Negative: missing source player leaves state.trades unchanged
+    local okMiss = R.renamePlayer(st, "Nobody", "Someone")
+    check("rename trades: missing source refused and trades unchanged",
+      okMiss == false and st.trades[1].to == "New Name" and st.trades[3].to == "Old Other")
+
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+  end)
+  if not okRn then realprint("rename trades: " .. tostring(errRn)) fail = fail + 1 end
 end
 
 -- Raid Drops Tracker: positive and negative tests

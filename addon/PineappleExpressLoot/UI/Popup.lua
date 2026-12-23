@@ -528,7 +528,7 @@ function Popup:RefreshList()
         row:SetHeight(ROW_H)
         row.under:Hide() row.count:SetText("")
         row.player:SetPoint("LEFT", COLS.player - 1, 0)
-        local lead, mine = e.name == leader, U.key(e.name) == U.key(me or "")
+        local lead, mine = e.name == leader, U.samePlayer(e.name, me or "")
         S.setColor(row.bg, lead and C.goldBg or (mine and { 0.07, 0.10, 0.08, 1 }) or { 0, 0, 0, 0 })
         S.setColor(row.mark, lead and C.gold or { 0, 0, 0, 0 })
         row.num:SetText(line.n)
@@ -565,13 +565,13 @@ function Popup:RefreshList()
   -- passed and not answered
   local passed, answered = {}, {}
   for name, k in pairs(view.interest) do
-    answered[U.key(name)] = true
+    answered[U.fullKey(name)] = true
     if k == "PASS" then passed[#passed + 1] = name end
   end
-  for name in pairs(view.rolls) do answered[U.key(name)] = true end
+  for name in pairs(view.rolls) do answered[U.fullKey(name)] = true end
   local waiting = {}
   for _, name in ipairs(Roll.group()) do
-    if not answered[U.key(name)] then waiting[#waiting + 1] = name end
+    if not answered[U.fullKey(name)] then waiting[#waiting + 1] = name end
   end
   table.sort(passed) table.sort(waiting)
   f.listCount:SetText(rolled .. " rolled \194\183 " .. #passed .. " passed \194\183 " .. #waiting .. " not answered")

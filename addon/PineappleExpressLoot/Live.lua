@@ -23,7 +23,7 @@ local DEBOUNCE = 3         -- seconds to wait after a change before sending
 -- BiS lists are left out: they can be thousands of rows, each officer pulls them
 -- in game, and raiders never use them. They still move with the Sync export string.
 -- held: the master looter's tradable loot (Trades > Tradable now); dismissed: mismatches set aside.
-local KEYS = { "cfg", "currentWeek", "winsWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
+local KEYS = { "rev", "revAt", "cfg", "currentWeek", "winsWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
                "nextId", "log", "archive", "trades", "drops", "nextDropId", "dropClears", "prio", "bisCfg", "held", "dismissed" }
 L.KEYS = KEYS
 local LABELS = { players = "roster", wins = "wins and plus ones", weeks = "reserve weeks", spent = "reserve weeks",
@@ -32,6 +32,14 @@ local LABELS = { players = "roster", wins = "wins and plus ones", weeks = "reser
 
 L.pending = nil            -- { doc, from, at } waiting for an officer's review
 L.status = { sent = nil, sentTo = nil, got = nil, gotFrom = nil, progress = nil }
+L.staleHold = nil          -- { peer, peerInfo, mine, at } when login probe sees a newer officer
+L.staleBlocked = nil       -- { from, incoming, mine, at } when receiver rejects an older snapshot
+L.recoveringFrom = nil     -- officer name the ML explicitly asked for a recovery backup
+L.PROBE_SECONDS = 2.5
+L.MAX_BACKUPS = 3
+L.FAST_DEBOUNCE = 0.5
+L._mirroring = false
+L._suppressRev = false
 
 local function now() return (GetTime and GetTime()) or time() end
 local function lib() return LibStub("LibDeflate") end
@@ -58,6 +66,8 @@ local function payload(src)
     if d[k] == nil or d[k] == U.null then d[k] = {} end
   end
   if d.currentWeek == U.null then d.currentWeek = nil end
+  d.rev = tonumber(d.rev) or 0
+  d.revAt = tonumber(d.revAt) or 0
   d.nextId = d.nextId or 0
   d.nextDropId = d.nextDropId or 0
   d.log = U.array(st.log or {})
@@ -66,6 +76,35 @@ local function payload(src)
   d.drops = U.array(st.drops or {})
   if type(d.held) == "table" and type(d.held.items) == "table" then U.array(d.held.items) end
   return d
+end
+
+-- Comparable freshness snapshot for staleness/crash detection.
+function L.freshness(src)
+  local st = src or PEL.state or {}
+  local log = st.log or {}
+  local latestT = 0
+  for _, e in ipairs(log) do
+    local t = tonumber(e.t) or 0
+    if t > latestT then latestT = t end
+  end
+  return {
+    rev = tonumber(st.rev) or 0,
+    nextId = tonumber(st.nextId) or 0,
+    logCount = #log,
+    latestT = latestT,
+  }
+end
+
+-- Returns 1 if a is newer than b, -1 if a is older than b, 0 if equal.
+-- Compares monotonic rev first; falls back to nextId / logCount / latestT when rev matches (e.g. 0 on upgrade).
+function L.compareFreshness(a, b)
+  a = (a and a.rev ~= nil) and a or L.freshness(a)
+  b = (b and b.rev ~= nil) and b or L.freshness(b)
+  if a.rev ~= b.rev then return a.rev > b.rev and 1 or -1 end
+  if a.nextId ~= b.nextId then return a.nextId > b.nextId and 1 or -1 end
+  if a.logCount ~= b.logCount then return a.logCount > b.logCount and 1 or -1 end
+  if a.latestT ~= b.latestT then return a.latestT > b.latestT and 1 or -1 end
+  return 0
 end
 
 -- Raid drops are merged by the receiver, never replaced, and new ones already go
@@ -84,7 +123,9 @@ end
 -- One checksum per part of the data, so two copies can be compared part by part.
 local function partPrints(src)
   local d, out = payload(src), {}
-  for _, k in ipairs(KEYS) do out[k] = lib():Adler32(U.jsonEncode({ v = d[k] })) end
+  for _, k in ipairs(KEYS) do
+    if k ~= "rev" and k ~= "revAt" then out[k] = lib():Adler32(U.jsonEncode({ v = d[k] })) end
+  end
   return out
 end
 L.partPrints = partPrints
@@ -157,39 +198,118 @@ local function enqueue(text, part, total)
 end
 
 local lastSentPrint, seq = nil, 0
-function L.send(force)
-  if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
-  local json, fp = encoded(force and L.DROP_AGE_FULL or L.DROP_AGE)
-  if not force and fp == lastSentPrint then return false, "unchanged" end
-  lastSentPrint = fp
+local function sendPacked(tag, dropAge)
+  local json, fp = encoded(dropAge)
   local packed = lib():EncodeForWoWAddonChannel(lib():CompressDeflate(json))
   seq = (seq % 9999) + 1
   local id = tostring(seq)
-  -- drop anything still waiting from an older copy
   for i = #queue, 1, -1 do if queue[i].part then table.remove(queue, i) end end
   local total = math.ceil(#packed / CHUNK)
   for i = 1, total do
-    enqueue("D|" .. id .. "|" .. i .. "|" .. total .. "|" .. fp .. "|" .. packed:sub((i - 1) * CHUNK + 1, i * CHUNK), i, total)
+    enqueue(tag .. "|" .. id .. "|" .. i .. "|" .. total .. "|" .. fp .. "|" .. packed:sub((i - 1) * CHUNK + 1, i * CHUNK), i, total)
   end
+  return fp, total
+end
+
+function L.send(force, opts)
+  opts = opts or {}
+  if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
+  if L.staleHold and not opts.overrideStale then return false, "stale_hold" end
+  local dropAge = force and L.DROP_AGE_FULL or L.DROP_AGE
+  local _, fp0 = encoded(dropAge)
+  if not force and fp0 == lastSentPrint then return false, "unchanged" end
+  local fp, total = sendPacked(opts.overrideStale and "DF" or "D", dropAge)
+  lastSentPrint = fp
   L.status.sent, L.status.sentTo = time(), channel()
   PEL:Fire("LIVE")
   return true, total
 end
 
 -- Wait for changes to settle, then send once.
-local dirtyAt
-function L.changed()
-  if not inGroup() or not PEL:RealMasterLooter() then return end
+-- Only the real ML in a group (or solo edits outside a group) advance state.rev,
+-- and only when shared loot state actually changed (personal prefs also fire DATA).
+local dirtyAt, dirtyDelay, lastRevPrint
+function L.changed(delay)
+  if L._mirroring then return end
+  if not L._suppressRev and PEL.state and (not inGroup() or PEL:RealMasterLooter()) then
+    local fp = select(2, encoded())
+    if fp ~= lastRevPrint then
+      PEL.state.rev = (tonumber(PEL.state.rev) or 0) + 1
+      PEL.state.revAt = time()
+      lastRevPrint = select(2, encoded())
+    end
+  end
+  if not inGroup() or not PEL:RealMasterLooter() or L.staleHold then return end
+  local wait = delay or DEBOUNCE
   dirtyAt = now()
+  dirtyDelay = wait
   if C_Timer and C_Timer.After then
-    C_Timer.After(DEBOUNCE + 0.1, function()
-      if dirtyAt and now() - dirtyAt >= DEBOUNCE then
+    C_Timer.After(wait + 0.05, function()
+      if dirtyAt and now() - dirtyAt >= (dirtyDelay or wait) then
         dirtyAt = nil
+        dirtyDelay = nil
         local ok, err = pcall(L.send)
         if not ok then PEL:Print("Live update could not be sent: " .. tostring(err)) end
       end
     end)
   end
+end
+
+-- Shorter debounce after high-value raid events (awards, voids, completed trades).
+function L.flushSoon()
+  L.changed(L.FAST_DEBOUNCE)
+end
+
+-- Probe authorized officers in the group before auto-broadcasting on login,
+-- so a crashed ML who reconnects with stale SavedVariables doesn't wipe the raid.
+local probeActive, probeBest = false, nil
+function L.probeBeforeSend(fresh)
+  if not inGroup() or not PEL:RealMasterLooter() then return false end
+  probeActive = true
+  probeBest = nil
+  enqueue("H")
+  local function finish()
+    if not probeActive then return end
+    probeActive = false
+    if not inGroup() or not PEL:RealMasterLooter() then return end
+    local mine = L.freshness(PEL.state)
+    if probeBest and L.compareFreshness(probeBest.info, mine) > 0 then
+      L.staleHold = { peer = probeBest.peer, peerInfo = probeBest.info, mine = mine, at = time() }
+      PEL:Print("Paused live sync: " .. tostring(probeBest.peer) .. " has newer loot data (rev " .. probeBest.info.rev
+        .. ", " .. probeBest.info.logCount .. " log entries vs your rev " .. mine.rev .. ", " .. mine.logCount
+        .. "). Open Distribution > Sync to recover their copy, or send yours anyway.")
+      PEL:Fire("LIVE")
+      return
+    end
+    pcall(PEL.ApplyMyRollButtons, PEL)
+    local ok, err = pcall(L.send, fresh)
+    if not ok then PEL:Print("Live update could not be sent: " .. tostring(err)) end
+  end
+  if C_Timer and C_Timer.After then C_Timer.After(L.PROBE_SECONDS, finish) else finish() end
+  return true
+end
+
+-- ML explicitly asks an officer to stream their newer snapshot back.
+function L.requestRecovery(peer)
+  if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
+  peer = peer or (L.staleHold and L.staleHold.peer)
+  if not peer or peer == "" then return false, "no peer" end
+  L.recoveringFrom = plain(peer)
+  enqueue("P|" .. L.recoveringFrom)
+  PEL:Print("Requesting loot data recovery from " .. L.recoveringFrom .. "...")
+  PEL:Fire("LIVE")
+  return true
+end
+
+-- ML explicitly overrides staleHold and pushes their own copy as authoritative.
+function L.forceSendMine()
+  if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
+  local peerRev = (L.staleHold and L.staleHold.peerInfo and L.staleHold.peerInfo.rev) or 0
+  PEL.state.rev = math.max((tonumber(PEL.state.rev) or 0), peerRev) + 1
+  PEL.state.revAt = time()
+  L.staleHold = nil
+  L.recoveringFrom = nil
+  return L.send(true, { overrideStale = true })
 end
 
 -- Anyone joining asks the master looter for a copy.
@@ -225,7 +345,12 @@ function L.mirror(doc, from, take)
   local st = PEL.state
   local backup = {}
   for _, k in ipairs(KEYS) do backup[k] = st[k] end
-  db().liveBackup = { at = time(), data = backup }
+  local snap = { at = time(), data = backup }
+  local stack = db().liveBackups
+  if type(stack) ~= "table" then stack = {} db().liveBackups = stack end
+  stack[#stack + 1] = snap
+  while #stack > L.MAX_BACKUPS do table.remove(stack, 1) end
+  db().liveBackup = snap
   local theirs = partPrints(doc)
   for _, k in ipairs(KEYS) do
     if not take or take[k] then
@@ -259,22 +384,36 @@ function L.mirror(doc, from, take)
     end
   end
   L.pending = nil
+  L.staleBlocked = nil
   -- what the master looter had, part by part: the base for comparing the next copy
   db().liveBase = theirs
   db().liveFingerprint = L.fingerprint()
   db().liveFrom = plain(from)
   L.status.got, L.status.gotFrom = time(), plain(from)
+  L._mirroring = true
   PEL:Fire("DATA")
+  L._mirroring = false
+  lastRevPrint = select(2, encoded())
   PEL:Fire("LIVE")
 end
 
 function L.undo()
-  local b = db().liveBackup
+  local stack = db().liveBackups
+  local b
+  if type(stack) == "table" and #stack > 0 then
+    b = table.remove(stack)
+    db().liveBackup = stack[#stack]
+  else
+    b = db().liveBackup
+    db().liveBackup = nil
+  end
   if not b then return false end
   for k, v in pairs(b.data) do PEL.state[k] = v end
-  db().liveBackup = nil
   db().liveFingerprint = nil
+  L._mirroring = true
   PEL:Fire("DATA")
+  L._mirroring = false
+  lastRevPrint = select(2, encoded())
   PEL:Fire("LIVE")
   return true
 end
@@ -296,8 +435,8 @@ function L.plan(doc)
   local mine, theirs, base = partPrints(), partPrints(doc), db().liveBase or {}
   local take, kept, replaced, seenK, seenR = {}, {}, {}, {}, {}
   for _, k in ipairs(KEYS) do
-    if MERGED[k] then
-      take[k] = true   -- both sides are kept, so there is nothing to choose or report
+    if k == "rev" or k == "revAt" or MERGED[k] then
+      take[k] = true   -- rev follows ML; drops are union-merged so both sides are kept
     elseif mine[k] ~= theirs[k] then
       local b = base[k]
       if b and theirs[k] == b then
@@ -317,7 +456,23 @@ function L.plan(doc)
   return take, kept, replaced
 end
 
-function L.receive(doc, from)
+local lastBlockedFp
+function L.receive(doc, from, forced)
+  -- Layer 2 guard: never auto-overwrite newer local loot data with a strictly older ML copy
+  if not forced then
+    local incInfo, myInfo = L.freshness(doc), L.freshness(PEL.state)
+    if L.compareFreshness(incInfo, myInfo) < 0 then
+      L.staleBlocked = { from = plain(from), incoming = incInfo, mine = myInfo, at = time() }
+      local bfp = tostring(incInfo.rev) .. ":" .. tostring(incInfo.logCount) .. ":" .. tostring(plain(from))
+      if lastBlockedFp ~= bfp then
+        lastBlockedFp = bfp
+        PEL:Print("Ignored older loot data from " .. tostring(plain(from)) .. " (their rev " .. incInfo.rev
+          .. " vs your rev " .. myInfo.rev .. "). They may have crashed — open Distribution > Sync if they need your copy.")
+      end
+      PEL:Fire("LIVE")
+      return "blocked"
+    end
+  end
   if not PEL:IsOfficer() then
     L.mirror(doc, from)
     return "mirrored"
@@ -326,12 +481,12 @@ function L.receive(doc, from)
   local take, kept, replaced = L.plan(doc)
   L.mirror(doc, from, take)
   local real = false
-  for k in pairs(take) do if not MERGED[k] then real = true end end
+  for k in pairs(take) do if not MERGED[k] and k ~= "rev" and k ~= "revAt" then real = true end end
   if first and real then
-    PEL:Print("Now following " .. tostring(plain(from)) .. "'s loot data. /pxl live undo puts back what you had before.")
+    PEL:Print("Now following " .. tostring(plain(from)) .. "'s loot data. Open Distribution > Export & Sync and click Undo last update to undo.")
   elseif #replaced > 0 then
     PEL:Print("Took " .. tostring(plain(from)) .. "'s loot data. It replaced your own changes to: " .. table.concat(replaced, ", ") ..
-      ". /pxl live undo puts them back.")
+      ". Open Distribution > Sync and click Undo last update to undo.")
   end
   return (#kept > 0) and "merged" or "mirrored", kept, replaced
 end
@@ -343,29 +498,81 @@ function L.reviewed()
   PEL:Fire("LIVE")
 end
 
+local function isAuthorizedOfficer(sender)
+  if PEL.Roll and PEL.Roll.isAuthorizedSender then return PEL.Roll.isAuthorizedSender(sender) end
+  return false
+end
+
+local recoveryParts = {}
 function L.onMessage(text, sender)
   if not text or not sender then return end
   if same(sender, UnitName and UnitName("player")) then return end
   if text == "Q" then
-    if PEL:RealMasterLooter() and now() - lastAnswer > 15 then
+    if PEL:RealMasterLooter() and not L.staleHold and now() - lastAnswer > 15 then
       lastAnswer = now()
       L.send(true)
     end
     return
   end
-  local id, i, total, fp, data = text:match("^D|(%d+)|(%d+)|(%d+)|(%d+)|(.*)$")
+  if text == "H" then
+    -- ML login probe: authorized officers reply with their freshness tuple
+    if same(sender, L.masterLooterName()) and PEL.RealOfficer and PEL:RealOfficer() then
+      local info = L.freshness(PEL.state)
+      if info.rev > 0 or info.logCount > 0 or info.nextId > 0 then
+        enqueue("R|" .. info.rev .. "|" .. info.nextId .. "|" .. info.logCount .. "|" .. info.latestT)
+      end
+    end
+    return
+  end
+  local rRev, rNext, rLog, rT = text:match("^R|(%d+)|(%d+)|(%d+)|(%d+)$")
+  if rRev then
+    if probeActive and PEL:RealMasterLooter() and isAuthorizedOfficer(sender) then
+      local info = { rev = tonumber(rRev), nextId = tonumber(rNext), logCount = tonumber(rLog), latestT = tonumber(rT) }
+      if not probeBest or L.compareFreshness(info, probeBest.info) > 0 then
+        probeBest = { peer = plain(sender), info = info }
+      end
+    end
+    return
+  end
+  local pTarget = text:match("^P|(.+)$")
+  if pTarget then
+    -- ML explicitly asked this officer to send their backup copy
+    if same(sender, L.masterLooterName()) and same(pTarget, UnitName and UnitName("player")) and PEL.RealOfficer and PEL:RealOfficer() then
+      sendPacked("B")
+    end
+    return
+  end
+  local bid, bi, btotal, bfp, bdata = text:match("^B|(%d+)|(%d+)|(%d+)|(%d+)|(.*)$")
+  if bid then
+    if not (PEL:RealMasterLooter() and L.recoveringFrom and same(sender, L.recoveringFrom) and isAuthorizedOfficer(sender)) then return end
+    bi, btotal = tonumber(bi), tonumber(btotal)
+    local p = recoveryParts[sender]
+    if not p or p.id ~= bid then p = { id = bid, total = btotal, got = 0, chunks = {}, fp = bfp } recoveryParts[sender] = p end
+    if not p.chunks[bi] then p.chunks[bi] = bdata p.got = p.got + 1 end
+    if p.got < p.total then return end
+    recoveryParts[sender] = nil
+    local doc, err = decode(table.concat(p.chunks))
+    if not doc then PEL:Print("Could not read recovery data from " .. plain(sender) .. ": " .. tostring(err)) return end
+    L.staleHold = nil
+    L.recoveringFrom = nil
+    L.mirror(doc, sender)
+    PEL:Print("Recovered loot data from " .. plain(sender) .. " (rev " .. tostring(PEL.state.rev or 0) .. "). Live sync resumed.")
+    L.send(true)
+    return
+  end
+  local tag, id, i, total, fp, data = text:match("^(DF?)|(%d+)|(%d+)|(%d+)|(%d+)|(.*)$")
   if not id then return end
   -- only the real master looter's copy counts
   if not same(sender, L.masterLooterName()) then return end
   i, total = tonumber(i), tonumber(total)
   local p = parts[sender]
-  if not p or p.id ~= id then p = { id = id, total = total, got = 0, chunks = {}, fp = fp } parts[sender] = p end
+  if not p or p.id ~= id then p = { id = id, total = total, got = 0, chunks = {}, fp = fp, forced = (tag == "DF") } parts[sender] = p end
   if not p.chunks[i] then p.chunks[i] = data p.got = p.got + 1 end
   if p.got < p.total then return end
   parts[sender] = nil
   local doc, err = decode(table.concat(p.chunks))
   if not doc then PEL:Print("Could not read the update from " .. plain(sender) .. ": " .. tostring(err)) return end
-  L.receive(doc, sender)
+  L.receive(doc, sender, p.forced)
 end
 
 ----------------------------------------------------------------------
@@ -395,6 +602,7 @@ if f then
     local grouped = inGroup()
     if event == "PARTY_LOOT_METHOD_CHANGED" or (grouped and not wasGrouped) or event == "PLAYER_ENTERING_WORLD" then
       local fresh = event == "PARTY_LOOT_METHOD_CHANGED" or (grouped and not wasGrouped)
+      local isLogin = event == "PLAYER_ENTERING_WORLD"
       if PEL:RealMasterLooter() and PEL.Drops and PEL.Drops.RequestCatchUp then
         pcall(PEL.Drops.RequestCatchUp, PEL.Drops)
       end
@@ -402,9 +610,13 @@ if f then
         C_Timer.After(2, function()
           local ok, err
           if PEL:RealMasterLooter() then
-            -- my roll buttons go out with the first copy
-            pcall(PEL.ApplyMyRollButtons, PEL)
-            ok, err = pcall(L.send, fresh)
+            if isLogin then
+              ok, err = pcall(L.probeBeforeSend, fresh)
+            else
+              -- my roll buttons go out with the first copy
+              pcall(PEL.ApplyMyRollButtons, PEL)
+              ok, err = pcall(L.send, fresh)
+            end
           else ok, err = pcall(L.ask) end
           if not ok then PEL:Print("Live update error: " .. tostring(err)) end
         end)

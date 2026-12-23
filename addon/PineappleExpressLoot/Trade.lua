@@ -29,8 +29,16 @@ end
 ----------------------------------------------------------------------
 -- Queue
 ----------------------------------------------------------------------
+local function pendingEntry(self, name)
+  local fk = U.fullKey(name)
+  if self.pending[fk] then return self.pending[fk], fk end
+  for k, e in pairs(self.pending) do
+    if U.samePlayer(e.name, name) then return e, k end
+  end
+end
+
 function T:Queue(winner, itemId, link)
-  local key = U.key(winner)
+  local key = U.fullKey(winner)
   local e = self.pending[key] or { name = winner, items = {} }
   e.items[#e.items + 1] = { itemId = tonumber(itemId), link = link }
   self.pending[key] = e
@@ -53,7 +61,7 @@ function T:Unqueue(name, itemId)
 end
 
 function T:Waiting(name)
-  local e = self.pending[U.key(name)]
+  local e = pendingEntry(self, name)
   return e and #e.items or 0
 end
 
@@ -61,14 +69,13 @@ end
 -- Who can I trade right now?
 ----------------------------------------------------------------------
 function T:UnitFor(name)
-  local key = U.key(name)
-  if UnitName and U.key(UnitName("player") or "") == key then return "player" end
+  if UnitName and U.samePlayer(UnitName("player") or "", name) then return "player" end
   local n = GetNumGroupMembers and GetNumGroupMembers() or 0
   local raid = IsInRaid and IsInRaid()
   for i = 1, n do
     local unit = (raid and "raid" or "party") .. i
     local uname = UnitName and UnitName(unit)
-    if uname and U.key(uname) == key then return unit end
+    if uname and U.samePlayer(uname, name) then return unit end
   end
   return nil
 end
@@ -92,6 +99,10 @@ local MESSAGES = {
 }
 
 function T:Start(name)
+  if InCombatLockdown and InCombatLockdown() then
+    PEL:Print("Can't open a trade during combat.")
+    return false, "combat"
+  end
   local status, unit = self:Status(name)
   if status ~= "ready" then
     PEL:Print(string.format(MESSAGES[status] or "%s can't be traded with right now.", name))
@@ -132,8 +143,8 @@ function T:OnTradeShow()
   if not partner or U.hidden(partner) then return end
   -- every trade is watched, even one the addon didn't fill, so a manual
   -- hand-over still marks the award as traded
-  self.inTrade = { key = U.key(partner), name = partner, items = {}, seen = {} }
-  local e = self.pending[U.key(partner)]
+  self.inTrade = { key = U.fullKey(partner), name = partner, items = {}, seen = {} }
+  local e = pendingEntry(self, partner)
   if not e or #e.items == 0 then return end
 
   local used, placed, slotNo = {}, {}, 0
@@ -196,7 +207,7 @@ function T:Finish()
   local given = {}
   for _, id in ipairs(t.seen or {}) do given[#given + 1] = id end
   if #given == 0 then for _, it in ipairs(t.items or {}) do given[#given + 1] = it.itemId end end
-  local e = self.pending[t.key]
+  local e, pkey = pendingEntry(self, t.name)
   local st = PEL.db and PEL.db.state
   local marked = 0
   -- Only loot hand-overs go in the shared data: everything the master looter
@@ -214,7 +225,7 @@ function T:Finish()
       -- the oldest award of this item to this player that isn't handed over yet
       local matched = queued
       for _, w in ipairs(st.log or {}) do
-        if w.type == "win" and not w.void and not w.given and U.key(w.name or w.player or "") == t.key
+        if w.type == "win" and not w.void and not w.given and U.samePlayer(w.name or w.player or "", t.name)
            and (w.item == id or w.itemId == id) then
           w.given = "trade"
           w.waiting = nil
@@ -234,11 +245,12 @@ function T:Finish()
       end
     end
   end
-  if e and #e.items == 0 then self.pending[t.key] = nil end
+  if e and #e.items == 0 and pkey then self.pending[pkey] = nil end
   PEL:Audit("trade_complete", { to = t.name, items = #given, marked = marked })
   if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
   PEL:Fire("TRADE")
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
 end
 
 function T:OnTradeClosed()
@@ -264,22 +276,23 @@ function T:Reported(from, itemId, to)
   itemId = tonumber(itemId)
   if not (itemId and from and to and to ~= "") then return false end
   if not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
-  if U.key(from) == U.key(PEL:Me() or "") then return false end
+  if U.samePlayer(from, PEL:Me() or "") then return false end
   local st = PEL.state
   st.trades = st.trades or {}
   local now = time()
   for _, x in ipairs(st.trades) do
-    if x.itemId == itemId and U.key(x.from or "") == U.key(from) and U.key(x.to or "") == U.key(to) and now - (x.t or 0) < 300 then return false end
+    if x.itemId == itemId and U.samePlayer(x.from or "", from) and U.samePlayer(x.to or "", to) and now - (x.t or 0) < 300 then return false end
   end
   table.insert(st.trades, { t = now, from = PEL:Canonical(from), to = PEL:Canonical(to), itemId = itemId, reported = true })
   -- someone else handing an award to its winner (an officer holding loot) counts as handed over
   for _, w in ipairs(st.log or {}) do
-    if w.type == "win" and not w.void and not w.given and w.item == itemId and U.key(w.name or "") == U.key(to) then
+    if w.type == "win" and not w.void and not w.given and w.item == itemId and U.samePlayer(w.name or "", to) then
       w.given = "trade" w.waiting = nil break
     end
   end
   PEL:Fire("TRADE")
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return true
 end
 
@@ -298,10 +311,10 @@ function T:MarkGiven(entry, how)
   if not PEL:CanManage() then PEL:Print("Only officers or the master looter can do that.") return false end
   entry.given = how or "manual"
   entry.waiting = nil
-  local e = self.pending[U.key(entry.name or "")]
+  local e, pkey = pendingEntry(self, entry.name or "")
   if e then
     for i, it in ipairs(e.items) do if it.itemId == entry.item then table.remove(e.items, i) break end end
-    if #e.items == 0 then self.pending[U.key(entry.name)] = nil end
+    if #e.items == 0 and pkey then self.pending[pkey] = nil end
   end
   PEL:Audit("award_given", { player = entry.name, item = entry.item, how = entry.given })
   PEL:Fire("TRADE")

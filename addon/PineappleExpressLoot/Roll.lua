@@ -89,7 +89,7 @@ function Roll.classOf(name)
   for i = 1, GetNumGroupMembers() or 0 do units[#units + 1] = (raid and "raid" or "party") .. i end
   for _, unit in ipairs(units) do
     local nm = UnitName(unit)
-    if nm and U.key(nm) == U.key(name) then
+    if nm and U.samePlayer(nm, name) then
       local _, token = UnitClass(unit)
       return token
     end
@@ -355,7 +355,7 @@ function Roll:Start(itemOrLink, seconds)
   nextId = nextId + 1
   seconds = seconds or (PEL.db.settings.rollTimer or 30)
   self.session = {
-    id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {}, worn = {},
+    id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {}, lockedChoice = {}, worn = {},
     startedAt = time(), startedAtT = GetTime and GetTime() or time(), seconds = seconds, closed = false, selected = nil, present = Roll.group(),
   }
   local s = self.session
@@ -460,30 +460,49 @@ function Roll:Clear()
   PEL:Fire("ROLL")
 end
 
--- Roster name if known, else the bare character name (no realm, no extra words),
--- so a sender and their roll message land on one entry.
+-- Roster name if known, else the bare character name (no realm),
+-- so a sender and their roll message land on one entry without colliding
+-- distinct two-word names that share the same first word ("John Doe" vs "John Smith").
 local function rollName(name, s)
-  local canon = PEL:Canonical(name)
+  local clean = U.stripRealm(name)
+  if clean == "" then clean = name end
+  local canon = PEL:Canonical(clean)
   if PEL.state.players[canon] then return canon end
-  -- not on the roster: keep the name as received, and fold together the
-  -- same person reported in two spellings ("Form" and "Form Issues")
-  local key = U.key(name)
   if s then
+    local fk = U.fullKey(clean)
+    local isMulti = fk:find(" ", 1, true) ~= nil
+    -- 1) exact full-name match (case-insensitive, realm-stripped)
     for _, tbl in ipairs({ s.interest, s.rolls }) do
       for existing in pairs(tbl) do
-        if existing ~= name and U.key(existing) == key then
-          if #name > #existing then
-            for _, t2 in ipairs({ s.interest, s.rolls }) do
-              if t2[existing] ~= nil then t2[name] = t2[existing] t2[existing] = nil end
-            end
-            return name
-          end
-          return existing
+        if U.fullKey(existing) == fk then return existing end
+      end
+    end
+    -- 2) fold single-word shorthand with a two-word name only if unambiguous in this session
+    local k = U.key(clean)
+    local multiCount, match = 0, nil
+    local seen = {}
+    for _, tbl in ipairs({ s.interest, s.rolls }) do
+      for existing in pairs(tbl) do
+        if not seen[existing] and U.key(existing) == k then
+          seen[existing] = true
+          local efk = U.fullKey(existing)
+          local eMulti = efk:find(" ", 1, true) ~= nil
+          if eMulti then multiCount = multiCount + 1 end
+          if isMulti ~= eMulti then match = existing end
         end
       end
     end
+    if match and (isMulti and multiCount == 0 or (not isMulti and multiCount == 1)) then
+      if #clean > #match then
+        for _, t2 in ipairs({ s.interest, s.rolls, s.lockedChoice }) do
+          if t2 and t2[match] ~= nil then t2[clean] = t2[match] t2[match] = nil end
+        end
+        return clean
+      end
+      return match
+    end
   end
-  return name
+  return clean
 end
 
 -- Interest from addon messages. Anyone who rolled without one is read from the
@@ -614,7 +633,7 @@ local function candidateIndex(slot, name)
   for i = 1, 40 do
     local c = GetMasterLootCandidate(slot, i)
     if not c then break end
-    if U.key(c) == U.key(name) then return i end
+    if U.samePlayer(c, name) then return i end
   end
 end
 
@@ -769,7 +788,7 @@ function Roll:Award(name, asDE)
   endLocal(s.id, "A", name .. ";" .. s.item.id)
   -- the winner's own game shows the toast when this message arrives; show it here
   -- too when the winner is me, or when no group message can carry it (solo test)
-  if U.key(name) == U.key(UnitName and UnitName("player") or "") or not (IsInGroup and IsInGroup()) then
+  if U.samePlayer(name, UnitName and UnitName("player") or "") or not (IsInGroup and IsInGroup()) then
     Roll.toast(s.item.id, s.id)
   end
   s.closed = true
@@ -826,7 +845,8 @@ end
 -- Can I switch to this choice? Pass always; anything else only before I roll.
 -- Once I've rolled with a choice I'm locked to it (Pass, then back to it, is
 -- fine): a 1-week Reserve rolls 1-100 like MS, but they count differently
--- (Dec 22). A plain /roll made before picking matches a choice with that range.
+-- (Dec 22). A plain /roll made before picking matches a non-Reserve button
+-- with that range, or Reserve only if it used a weighted (min > 1) range.
 function Roll.canSwitch(kind, inc)
   inc = inc or Roll.incoming
   if not inc or inc.chosen == kind then return false end
@@ -836,6 +856,7 @@ function Roll.canSwitch(kind, inc)
   local done = Roll.myRoll(inc)
   if not done then return true end
   if inc.rolledKind then return kind == inc.rolledKind end
+  if kind == "RES" and done[1] == 1 then return false end
   return done[1] == range[1] and done[2] == range[2]
 end
 
@@ -849,15 +870,19 @@ function Roll:Choose(kind)
   end
   inc.chosen = kind
   local range = rangeFor(kind, Roll.myRanges(inc.itemId))
-  if range and not Roll.myRoll(inc) then
-    inc.rolled = { range[1], range[2] }
-    inc.rolledKind = kind
-    if RandomRoll then RandomRoll(range[1], range[2]) end
+  local needRoll = false
+  if range and kind ~= "PASS" then
+    if not Roll.myRoll(inc) then
+      inc.rolled = { range[1], range[2] }
+      needRoll = true
+    end
+    if not inc.rolledKind then inc.rolledKind = kind end
   end
-  -- what I wear in that slot goes with it, so the master looter sees it right away
+  -- send the choice (with what I wear in that slot) before RandomRoll so the ML receives I; before CHAT_MSG_SYSTEM
   local worn = PEL.Gear and PEL.Gear.myWorn and PEL.Gear.myWorn(Roll.info(inc.itemId, true).equipLoc)
   local msg = table.concat({ "I", inc.id, kind, worn and (#worn > 0 and table.concat(worn, ",") or "0") or nil }, ";")
   if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
+  if needRoll and RandomRoll then RandomRoll(range[1], range[2]) end
   PEL:Fire("ROLL_POPUP")
 end
 
@@ -867,31 +892,32 @@ end
 function Roll.isAuthorizedSender(sender)
   if not sender or sender == "" then return false end
   if not (IsInGroup and IsInGroup()) then return true end
-  local key = U.key(sender)
-  if PEL.db and PEL.db.settings and PEL.db.settings.officers and PEL.db.settings.officers[key] then return true end
+  local fkey, key = U.fullKey(sender), U.key(sender)
+  local offs = PEL.db and PEL.db.settings and PEL.db.settings.officers
+  if offs and (offs[fkey] or offs[key]) then return true end
   if PEL.Live and PEL.Live.masterLooterName then
     local ml = PEL.Live.masterLooterName()
-    if ml and U.key(ml) == key then return true end
+    if ml and U.samePlayer(ml, sender) then return true end
   end
   if IsInRaid and IsInRaid() and GetRaidRosterInfo and GetNumGroupMembers then
     for i = 1, GetNumGroupMembers() or 0 do
       local name, rank, _, _, _, _, _, _, _, _, isML = GetRaidRosterInfo(i)
-      if name and U.key(name) == key then
+      if name and U.samePlayer(name, sender) then
         if isML or (rank and rank >= 1) then return true end
       end
     end
   elseif GetNumGroupMembers and UnitName and UnitIsGroupLeader then
-    if U.key(UnitName("player") or "") == key and UnitIsGroupLeader("player") then return true end
+    if U.samePlayer(UnitName("player") or "", sender) and UnitIsGroupLeader("player") then return true end
     for i = 1, GetNumGroupMembers() or 0 do
       local u = "party" .. i
       local name = UnitName(u)
-      if name and U.key(name) == key and UnitIsGroupLeader(u) then return true end
+      if name and U.samePlayer(name, sender) and UnitIsGroupLeader(u) then return true end
     end
   end
   if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
     for i = 1, GetNumGuildMembers() or 0 do
       local name, _, rankIndex = GetGuildRosterInfo(i)
-      if name and U.key(name) == key and rankIndex and rankIndex <= (PEL.OFFICER_MAX_RANK or 2) then return true end
+      if name and U.samePlayer(name, sender) and rankIndex and rankIndex <= (PEL.OFFICER_MAX_RANK or 2) then return true end
     end
   end
   return false
@@ -906,7 +932,7 @@ function Roll:OnAddon(text, sender)
     -- our own roll: share its clock, so the window and the popup always agree
     local own = self.session and tostring(self.session.id) == a and self.session.startedAtT
     self.incoming = { id = a, itemId = tonumber(b), seconds = tonumber(c) or 30, startedAt = own or (GetTime and GetTime() or time()),
-                      interest = {}, rolls = {}, worn = {}, starter = sender }
+                      interest = {}, rolls = {}, lockedChoice = {}, worn = {}, starter = sender }
     if PEL.MyRolls then PEL.MyRolls.onStart(self.incoming) end
     PEL:Fire("ROLL_POPUP")
   elseif op == "D" then
@@ -914,7 +940,7 @@ function Roll:OnAddon(text, sender)
     if PEL.MyRolls then PEL.MyRolls.onDrops(a) end
   elseif op == "E" or op == "A" then
     if not Roll.isAuthorizedSender(sender) then return end
-    if op == "A" and b ~= "" and U.key(b) == U.key(UnitName and UnitName("player") or "") then
+    if op == "A" and b ~= "" and U.samePlayer(b, UnitName and UnitName("player") or "") then
       Roll.toast(tonumber(c) or (self.incoming and self.incoming.itemId), a)
     end
     if self.incoming and self.incoming.id == a then self.incoming = nil PEL:Fire("ROLL_POPUP") end
@@ -933,6 +959,16 @@ function Roll:OnAddon(text, sender)
     -- a trade of loot, reported by whoever made it: T;itemId;to
     if PEL.Trade and PEL.Trade.Reported then PEL.Trade:Reported(sender, a, b) end
   elseif op == "I" then
+    local function acceptChoice(tbl, who, choice)
+      if not tbl then return false end
+      if choice == "PASS" then tbl.interest[who] = choice return true end
+      if tbl.rolls and tbl.rolls[who] then
+        local locked = tbl.lockedChoice and tbl.lockedChoice[who]
+        if locked and choice ~= locked then return false end
+      end
+      tbl.interest[who] = choice
+      return true
+    end
     local inc = self.incoming
     -- 4th field (1.0.28): the sender's items in that slot, "0" for an empty slot
     local worn
@@ -944,19 +980,28 @@ function Roll:OnAddon(text, sender)
       if x and worn and tostring(x.id) == a then x.worn = x.worn or {} x.worn[U.key(sender)] = worn end
     end
     if inc and tostring(inc.id) == a and R.isChoice(PEL.state.cfg, b) then
-      inc.interest[rollName(sender, inc)] = b
-      PEL:Fire("ROLL_LIST")
+      if acceptChoice(inc, rollName(sender, inc), b) then PEL:Fire("ROLL_LIST") end
     end
     local s = self.session
     if s and tostring(s.id) == a and Roll.canRun() then
       local canon = rollName(sender, s)
       if R.isChoice(PEL.state.cfg, b) then
-        s.interest[canon] = b
-        self:QueuePlusOnes()
-        PEL:Fire("ROLL")
+        if acceptChoice(s, canon, b) then
+          self:QueuePlusOnes()
+          PEL:Fire("ROLL")
+        end
       end
     end
   end
+end
+
+-- Lock a player's choice once their first roll lands, so post-roll I; messages
+-- can only switch to PASS or return to that exact locked choice.
+local function lockRoll(tbl, who, r)
+  tbl.lockedChoice = tbl.lockedChoice or {}
+  local cur = tbl.interest and tbl.interest[who]
+  if cur == "PASS" then cur = nil end
+  tbl.lockedChoice[who] = cur or R.kindForRange(PEL.state.cfg, r.min, r.max) or "MS"
 end
 
 -- "Name rolls 109 (50-150)"
@@ -980,13 +1025,18 @@ function Roll:OnSystem(msg)
   local inc = self.incoming
   if inc and inc.rolls then
     local cn = rollName(who, inc)
-    if not inc.rolls[cn] then inc.rolls[cn] = r PEL:Fire("ROLL_LIST") end
+    if not inc.rolls[cn] then
+      inc.rolls[cn] = r
+      lockRoll(inc, cn, r)
+      PEL:Fire("ROLL_LIST")
+    end
   end
   local s = self.session
   if not s or s.closed then return end
   local canon = rollName(who, s)
   if s.rolls[canon] then return end   -- first roll counts
   s.rolls[canon] = { value = r.value, min = r.min, max = r.max }
+  lockRoll(s, canon, r)
   self:QueuePlusOnes()
   PEL:Fire("ROLL")
 end

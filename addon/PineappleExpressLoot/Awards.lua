@@ -74,9 +74,10 @@ function A:Add(name, itemId, kind, category, note)
   local e = state.log[#state.log]
   state.nextId = (state.nextId or 0) + 1
   e.id, e.t, e.by = state.nextId, time(), PEL:Me()
-  e.category, e.field = category, winField(kind, category)
+  e.category, e.field, e.winsWeek = category, winField(kind, category), state.winsWeek
   PEL:Audit("award", { id = e.id, player = canon, item = itemId, kind = kind })
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return e
 end
 
@@ -99,19 +100,29 @@ function A:ById(id)
   end
 end
 
+-- True if an award belongs to the current winsWeek (so its win is reflected in state.wins).
+local function isCurrentWinsWeek(e)
+  local ww = PEL.state and PEL.state.winsWeek
+  if not ww or not e then return true end
+  if e.winsWeek then return e.winsWeek == ww end
+  if not e.t then return true end
+  return U.weekId(e.t) == ww
+end
+
 -- Reverse an award's effect and mark it void.
 function A:Void(e)
   if not needOfficer() then return false end
   if not e or e.void then return false end
   local state = PEL.state
   local w = state.wins[e.name]
-  if w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
+  if w and e.field and isCurrentWinsWeek(e) then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
   if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and state.spent[e.name] then
     state.spent[e.name][e.item] = math.max((state.spent[e.name][e.item] or 0) - e.weeks, 0)
   end
   e.void = true
   PEL:Audit("void", { id = e.id, player = e.name })
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return true
 end
 
@@ -183,7 +194,7 @@ function A.winners(itemId)
 end
 
 -- Clear every award (Distribution > All awards). Each one is voided the same
--- way as a single edit: the win counts go back down and weeks a reserve win
+-- way as a single edit: current-week win counts go back down and weeks a reserve win
 -- used come back. The entries stay in the log marked void, so it's audited.
 function A:ClearAwards()
   if not needOfficer() then return false end
@@ -191,7 +202,7 @@ function A:ClearAwards()
   for _, e in ipairs(PEL.state.log) do
     if e.type == "win" and not e.void then
       local w = PEL.state.wins[e.name]
-      if w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
+      if w and e.field and isCurrentWinsWeek(e) then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
       if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and PEL.state.spent[e.name] then
         PEL.state.spent[e.name][e.item] = math.max((PEL.state.spent[e.name][e.item] or 0) - e.weeks, 0)
       end
@@ -283,7 +294,7 @@ function A:AddPlayer(name, class)
   name, class = cleanName(name), tostring(class or ""):upper()
   if name == "" then return false, "Enter a name." end
   if class ~= "" and not CLASS_OK[class] then return false, "Unknown class." end
-  local existing = PEL.nameIndex and PEL.nameIndex[U.key(name)]
+  local existing = PEL.fullNameIndex and PEL.fullNameIndex[U.fullKey(name)]
   if existing then return false, existing .. " is already on the roster." end
   R.addPlayer(PEL.state, name, { class = class ~= "" and class or nil })
   return rosterDone("roster_add", { player = name, class = class })
@@ -299,7 +310,7 @@ function A:EditPlayer(name, newName, class)
   if class ~= "" and not CLASS_OK[class] then return false, "Unknown class." end
   if newName ~= name then
     -- another spelling of someone else (same first word) would merge two people
-    local other = PEL.nameIndex and PEL.nameIndex[U.key(newName)]
+    local other = PEL.fullNameIndex and PEL.fullNameIndex[U.fullKey(newName)]
     if other and other ~= name then return false, other .. " is already on the roster." end
     local ok, why = R.renamePlayer(PEL.state, name, newName)
     if not ok then return false, why end
@@ -373,6 +384,10 @@ function A.RollWeek(now)
     end
   end
   st.winsWeek = week
+  -- Automatic weekly housekeeping shouldn't inflate state.rev on a solo/offline officer
+  -- ahead of an active raid Master Looter.
+  if PEL.Live then PEL.Live._suppressRev = true end
   PEL:Fire("DATA")
+  if PEL.Live then PEL.Live._suppressRev = false end
   return true
 end

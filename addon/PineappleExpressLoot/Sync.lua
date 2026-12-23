@@ -47,10 +47,13 @@ function S.snapshot()
   return {
     items = itemNames(),
     format = 1,
+    rev = tonumber(st.rev) or 0,
+    revAt = tonumber(st.revAt) or 0,
     exportedAt = time(),
     exportedBy = PEL:Me(),
     cfg = st.cfg,
     currentWeek = st.currentWeek,
+    winsWeek = st.winsWeek,
     players = st.players,
     wins = st.wins,
     weeks = st.weeks,
@@ -121,14 +124,34 @@ local function val(v) if v == nil or v == U.null then return nil end return v en
 
 local function label(player, path) return player .. " · " .. path end
 
+-- Format a player's active reserve set as sorted item ids ("101, 202" or "—").
+local function activeText(map)
+  local ids = {}
+  for id, on in pairs(map or {}) do if on then ids[#ids + 1] = tonumber(id) or id end end
+  table.sort(ids)
+  if #ids == 0 then return "—" end
+  local out = {}
+  for i, id in ipairs(ids) do out[i] = tostring(id) end
+  return table.concat(out, ", ")
+end
+
 -- Compare the document with local data. Returns { new = {names}, conflicts = {...}, logAdds = n, dropAdds = n }.
 function S.diff(doc)
   local st = PEL.state
   local d = { new = {}, conflicts = {}, logAdds = 0, dropAdds = 0, exportedAt = doc.exportedAt, exportedBy = doc.exportedBy }
-  local function conflict(player, kind, field, mine, theirs, text)
+  local function conflict(player, kind, field, mine, theirs, text, extra)
     if mine ~= theirs then
-      d.conflicts[#d.conflicts + 1] = { player = player, kind = kind, field = field, mine = mine, theirs = theirs,
-                                        text = label(player, text), choice = nil }
+      local c = { player = player, kind = kind, field = field, mine = mine, theirs = theirs,
+                  text = label(player, text), choice = nil }
+      if extra then for k, v in pairs(extra) do c[k] = v end end
+      d.conflicts[#d.conflicts + 1] = c
+    end
+  end
+  for _, wkField in ipairs({ "currentWeek", "winsWeek" }) do
+    local tw = val(doc[wkField])
+    local mw = val(st[wkField])
+    if tw ~= nil and mw ~= tw then
+      conflict("Week", "meta", wkField, mw or "—", tw, wkField)
     end
   end
   for _, name in ipairs(U.sortedKeys(doc.players)) do
@@ -153,6 +176,13 @@ function S.diff(doc)
         for _, id in ipairs(ids) do
           conflict(name, m, id, mm[id] or 0, tm[id] or 0, m .. " item " .. id)
         end
+      end
+      local ma, ta = activeText(st.active and st.active[name]), activeText(doc.active and doc.active[name])
+      if ma ~= ta then
+        conflict(name, "active", "active", ma, ta, "active reserves", {
+          entry = doc.active and doc.active[name] or {},
+          counted = doc.counted and doc.counted[name] or {},
+        })
       end
     end
   end
@@ -192,12 +222,29 @@ function S.diff(doc)
                                         theirs = cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }), entry = tc, text = "BiS settings" }
     end
   end
-  -- Log entries missing here (matched on time, player, item and type).
-  local have = {}
+  -- Log entries missing here (matched on time, player, item and type) + void state diffs (matched with id).
+  local have, byId = {}, {}
   local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
-  for _, e in ipairs(st.log) do have[sig(e)] = true end
+  local function voidKey(e) return tostring(e.id or "") .. "|" .. sig(e) end
+  for _, e in ipairs(st.log) do
+    have[sig(e)] = true
+    byId[voidKey(e)] = e
+  end
   for _, e in ipairs(doc.log or {}) do
-    if not have[sig(e)] then d.logAdds = d.logAdds + 1 end
+    local k = sig(e)
+    if not have[k] then
+      d.logAdds = d.logAdds + 1
+    else
+      local vk = voidKey(e)
+      local cur = byId[vk]
+      if cur then
+        local mv, tv = cur.void and true or false, e.void and true or false
+        if mv ~= tv then
+          conflict(tostring(e.name or "award"), "void", vk, mv and "void" or "active", tv and "void" or "active",
+            "award " .. tostring(e.item or ""), { entry = cur, voidVal = tv })
+        end
+      end
+    end
   end
   local haveDrop = {}
   local uidOf = (PEL.Drops and PEL.Drops.uidOf) or function(x)
@@ -267,7 +314,20 @@ function S.apply(doc, d)
   for _, c in ipairs(d.conflicts) do
     if c.choice == "theirs" then
       taken = taken + 1
-      if c.kind == "bis" then
+      if c.kind == "meta" then
+        st[c.field] = c.theirs
+      elseif c.kind == "active" then
+        st.active = st.active or {}
+        st.counted = st.counted or {}
+        local act, cnt = {}, {}
+        for id, on in pairs(c.entry or {}) do if on then act[id] = true end end
+        for id, on in pairs(c.counted or {}) do if on then cnt[id] = true end end
+        for id in pairs(act) do cnt[id] = true end
+        st.active[c.player] = act
+        st.counted[c.player] = cnt
+      elseif c.kind == "void" then
+        if c.entry then c.entry.void = c.voidVal and true or nil end
+      elseif c.kind == "bis" then
         st.bis = c.entry
       elseif c.kind == "bisCfg" then
         st.bisCfg = { maxRank = c.entry.maxRank or 3, bySpec = c.entry.bySpec and true or false, gear = c.entry.gear ~= false }

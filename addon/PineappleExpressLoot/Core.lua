@@ -4,7 +4,13 @@ PEL = PEL or (_G.PEL_TEST or {})
 _G.PineappleLoot = PEL
 
 PEL.name = "Pineapple Express Loot"
-PEL.version = "0.1.0"
+function PEL:GetVersion()
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local ok, v = pcall(function() return get and get(ADDON or "PineappleExpressLoot", "Version") end)
+  if ok and type(v) == "string" and v ~= "" then return v end
+  return self.version or "dev"
+end
+PEL.version = PEL:GetVersion()
 
 local R, U = PEL.Rules, PEL.Util
 
@@ -70,6 +76,7 @@ function PEL:Init()
   end
   self.db = db
   self.state = db.state
+  self.version = self:GetVersion()
   self:BuildNameIndex()
   self:On("DATA", function() self:BuildNameIndex() end)
 end
@@ -78,16 +85,31 @@ end
 -- Names
 ----------------------------------------------------------------------
 function PEL:BuildNameIndex()
+  self.fullNameIndex = {}
   self.nameIndex = {}
   for name in pairs(self.state.players) do
-    self.nameIndex[U.key(name)] = name
+    self.fullNameIndex[U.fullKey(name)] = name
+    local k = U.key(name)
+    if self.nameIndex[k] == nil then
+      self.nameIndex[k] = name
+    elseif self.nameIndex[k] ~= name then
+      -- two or more roster players share this first word: single-word lookup is ambiguous
+      self.nameIndex[k] = false
+    end
   end
 end
 
 -- Map any spelling of a character name onto the name used in saved data.
 function PEL:Canonical(name)
   if not name then return nil end
-  return self.nameIndex[U.key(name)] or name
+  local fk = U.fullKey(name)
+  if self.fullNameIndex and self.fullNameIndex[fk] then return self.fullNameIndex[fk] end
+  -- single-word shorthand ("Form" / "Form-Realm") maps only if unambiguous
+  if fk ~= "" and not fk:find(" ", 1, true) then
+    local hit = self.nameIndex and self.nameIndex[U.key(name)]
+    if hit then return hit end
+  end
+  return name
 end
 
 function PEL:Me()
@@ -110,7 +132,9 @@ end
 -- rank below Officer (2). Brenden, Dec 22.
 PEL.OFFICER_MAX_RANK = 2
 function PEL:RealOfficer()
-  if self.db and self.db.settings and self.db.settings.officers[U.key(UnitName and UnitName("player") or "")] then return true end
+  local me = UnitName and UnitName("player") or ""
+  local offs = self.db and self.db.settings and self.db.settings.officers
+  if offs and (offs[U.fullKey(me)] or offs[U.key(me)]) then return true end
   if IsInGuild and IsInGuild() and GetGuildInfo then
     local _, _, rankIndex = GetGuildInfo("player")
     if rankIndex and rankIndex <= PEL.OFFICER_MAX_RANK then return true end
@@ -162,7 +186,7 @@ function PEL:RealMasterLooter()
       local me = UnitName and UnitName("player")
       for i = 1, GetNumGroupMembers() do
         local name, _, _, _, _, _, _, _, _, _, isML = GetRaidRosterInfo(i)
-        if isML and name and me and (name == me or U.key(name) == U.key(me)) then return true end
+        if isML and name and me and (name == me or U.samePlayer(name, me)) then return true end
       end
     end
   end
@@ -305,7 +329,7 @@ local SECTION_ALIASES = {
 local MOVED = {
   award = "Distribution > All awards", void = "Distribution > All awards",
   plus = "Distribution > Plus ones", reset = "Distribution > Plus ones",
-  live = "Distribution > Export & Sync", 
+  live = "Distribution > Export & Sync",
   import = "Reserves > Import", roster = "Reserves > Roster",
   prio = "Settings > Roll > Use prio", bis = "the Prio section (shown while prio is on)",
   scale = "the grip in the corner of each window",
@@ -325,6 +349,7 @@ local HELP = {
   "/pxl popup   show the current roll's window again after it closed",
   "/pxl autoroll   your auto roll list",
   "/pxl news   what changed in the latest updates",
+  "/pxl version   show your version (officers in a group: check raid versions)",
   "/pxl trade [player]   open a trade with your target or a player",
 }
 PEL.SLASH_HELP = HELP
@@ -352,6 +377,13 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     PEL.UI:Detach("prefs", "Auto roll")
   elseif cmd == "news" or cmd == "whatsnew" then
     if not (PEL.UI and PEL.UI:ShowNews(true)) then PEL:Print("No update notes found.") end
+  elseif cmd == "version" or cmd == "ver" or cmd == "versions" then
+    if PEL.Version then
+      local ok, mode = PEL.Version:Check()
+      if ok and mode ~= "solo" and PEL.UI and PEL.UI.Open then PEL.UI:Open("dist", "Versions") end
+    else
+      PEL:Print("Pineapple Express Loot v" .. tostring(PEL:GetVersion()) .. ".")
+    end
   elseif cmd == "missing" then
     PEL.Announce.postMissing()
   elseif cmd == "trade" then
