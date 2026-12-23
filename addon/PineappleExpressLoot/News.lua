@@ -2,6 +2,10 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.28", date = "December 2026", items = {
+    "|cffffffffWebsite export for officers:|r Distribution > Sync now has the export box for every officer, in a group or not. Before, only the master looter saw it, and only while in the raid. Past raids are included.",
+    "|cffffffffWebsite import:|r an officer outside a group can bring website changes in too. In a group it's still the master looter only.",
+  } },
   { version = "1.0.27", date = "December 2026", items = {
     "|cffffffffRaid Drops|r, by Mattyd221: a new page everyone can open. Lockouts keeps every tracked raid drop by raid and boss, with who won it, a search box and a day filter.",
     "|cffffffffWhat gets tracked:|r epics and reserved items, from raid bosses, raid trash and world bosses. The master looter can add blues and greens, leave out trash or turn it off in Settings > Master looter.",

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.28 (December 2026)
+
+- **Website export for officers:** Distribution > Sync now has the export box for every officer, in a group or not. Before, only the master looter saw it, and only while in the raid. Past raids are included.
+- **Website import:** an officer outside a group can bring website changes in too. In a group it's still the master looter only.
+
 ## 1.0.27 (December 2026)
 
 Restart the game fully after this update. A /reload isn't enough, because it adds a new file.

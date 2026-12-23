@@ -36,6 +36,11 @@ local function itemNames()
   return out
 end
 
+-- Exporting changes nothing, so any officer can, in a group or not. Importing
+-- follows the awards rule: the master looter, or an officer outside a group.
+function S.canExport() return PEL:CanManage() and true or false end
+function S.canImport() return PEL.Awards.canEdit() end
+
 function S.snapshot()
   local st = PEL.state
   if PEL.Bis and PEL.Bis.cfg then PEL.Bis.cfg() end   -- fill defaults first so copies compare equal
@@ -222,7 +227,7 @@ end
 -- Apply an import. Requires every conflict to have a choice. New players and
 -- unseen log entries are added; conflicts follow the officer's choices.
 function S.apply(doc, d)
-  if not PEL:CanEditRules() then PEL:Print("Only the master looter can import data.") return false, "not master looter" end
+  if not S.canImport() then PEL:Print("Only the master looter, or an officer outside a group, can import data.") return false, "not master looter" end
   if S.unresolved(d) > 0 then return false, "unresolved" end
   local st = PEL.state
   for _, name in ipairs(d.new) do

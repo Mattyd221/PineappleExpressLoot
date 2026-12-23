@@ -270,11 +270,17 @@ elseif sec then
   PEL.UI:Open(sec, tab)
 end
 if screen:match("^raider") then PEL.db.roleOverride = "raider" end
--- syncoff/x: Sync as an officer who isn't master looter (no Website part)
+-- syncoff/x: Sync as an officer who isn't master looter in a group (export only); syncoffsolo/x: outside a group
 -- mloff/x: Settings > Master looter as an officer who isn't master looter (locked)
 if screen:match("^syncoff") or screen:match("^mloff") then
   PEL.IsMasterLooter = function() return false end
   PEL.RealMasterLooter = function() return false end
+  if screen:match("^syncoff") then
+    local solo = screen:match("^syncoffsolo") and true or false
+    _G.IsInGroup = function() return not solo end
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return true end
+  end
   if screen:match("^syncoff") then PEL.UI:Select("dist") PEL.UI.views.dist.tab = "Sync"
   else PEL.UI:Select("prefs") PEL.UI.views.prefs.tab = "Master looter" end
 end

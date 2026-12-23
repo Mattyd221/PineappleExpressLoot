@@ -277,7 +277,7 @@ end
 ----------------------------------------------------------------------
 -- A paste box you can see and click. Multi-line edit boxes need an explicit height,
 -- a background to click on, and a height that grows with the text.
-local function multiline(parent, x, y, width, height)
+local function multiline(parent, x, y, width, height, hintText)
   local holder = CreateFrame("Frame", nil, parent)
   holder:SetPoint("TOPLEFT", x, -y)
   holder:SetSize(width, height)
@@ -318,7 +318,7 @@ local function multiline(parent, x, y, width, height)
   -- Hint while empty and idle; a blinking caret while empty and focused.
   local hint = label(holder, 13, C.muted)
   hint:SetPoint("TOPLEFT", 12, -10)
-  hint:SetText("Click here, then press Ctrl+V to paste")
+  hint:SetText(hintText or "Click here, then press Ctrl+V to paste")
   local caret = label(holder, 16, C.gold)
   caret:SetPoint("TOPLEFT", 11, -8)
   caret:SetText("||")
@@ -1915,10 +1915,12 @@ end
 B["dist/Sync"] = function(p)
   local back = backing(p, 322)
   p = (function(o) local f = CreateFrame("Frame", nil, o) f:SetPoint("TOPLEFT", 14, -14) f:SetPoint("BOTTOMRIGHT", -14, 0) return f end)(p)
-  -- website controls live in their own frame: shown to the master looter only
+  -- website controls live in their own frames: export for officers and the master
+  -- looter; import (imp) for the master looter, or an officer outside a group
   local web = CreateFrame("Frame", nil, p)
   web:SetAllPoints()
-  local function syncBox(top, height) return multiline(web, 0, top, 650, height) end
+  local imp = CreateFrame("Frame", nil, web)
+  imp:SetAllPoints()
 
   -- GROUP ------------------------------------------------------------
   local h0 = label(p, 12, C.gold)
@@ -1946,14 +1948,14 @@ B["dist/Sync"] = function(p)
   groupNote:SetPoint("TOPLEFT", 0, -74)
   groupNote:SetWidth(650)
 
-  -- WEBSITE (master looter only: one person brings data in and out) --
+  -- WEBSITE ----------------------------------------------------------
   local h1 = label(web, 12, C.gold)
   h1:SetPoint("TOPLEFT", 0, -104)
   h1:SetText("WEBSITE")
   local h1b = label(web, 12, C.muted)
   h1b:SetPoint("TOPLEFT", 0, -122)
   h1b:SetText("Export: copy this into the website's Sync page.")
-  local exportBox = syncBox(140, 44)
+  local exportBox = multiline(web, 0, 140, 650, 44, "Press Make export string")
   local exportNote = label(web, 12, C.muted)
   local exportBtn = button(web, "Make export string", 150, 24, function(self)
     local s = PEL.Sync.export()
@@ -1966,18 +1968,23 @@ B["dist/Sync"] = function(p)
   exportNote:SetPoint("LEFT", exportBtn, "RIGHT", 10, 0)
   exportNote:SetWidth(480)
 
-  local h2 = label(web, 12, C.muted)
+  local impOff = label(web, 12, C.muted)
+  impOff:SetPoint("TOPLEFT", 0, -222)
+  impOff:SetWidth(650)
+  impOff:SetText("Import: while you're in a group, only the master looter can bring website changes in.")
+
+  local h2 = label(imp, 12, C.muted)
   h2:SetPoint("TOPLEFT", 0, -222)
   h2:SetText("Import: paste a string from the website to bring its changes in.")
-  local importBox = syncBox(240, 44)
-  local check = button(web, "Check", 80, 24, nil)
+  local importBox = multiline(imp, 0, 240, 650, 44)
+  local check = button(imp, "Check", 80, 24, nil)
   check:SetPoint("TOPLEFT", 0, -288)
-  local result = label(web, 13, C.text)
+  local result = label(imp, 13, C.text)
   result:SetPoint("LEFT", check, "RIGHT", 10, 0)
   result:SetWidth(560)
   result:SetWordWrap(true)
 
-  local box = CreateFrame("Frame", nil, web)
+  local box = CreateFrame("Frame", nil, imp)
   box:SetPoint("TOPLEFT", -14, -320)
   box:SetPoint("BOTTOMRIGHT", 14, 0)
   local list = newList(box, { { "Difference", 0, 330 }, { "Mine", 330, 100 }, { "Website", 430, 100 }, { "Use", 530, 120 } }, 34,
@@ -1991,7 +1998,7 @@ B["dist/Sync"] = function(p)
   apply:SetPoint("LEFT", takeAll, "RIGHT", 16, 0)
 
   local doc, diff
-  local function canImport() return PEL:CanEditRules() end
+  local canImport = PEL.Sync.canImport
   local function render()
     local rows = {}
     if diff then
@@ -2032,7 +2039,8 @@ B["dist/Sync"] = function(p)
     if not (doc and diff) or not canImport() then return end
     local ok, why = PEL.Sync.apply(doc, diff)
     if ok then
-      result:SetText(hex(C.green) .. "Imported. Your choices are in the audit log, and the group gets them in a few seconds.|r")
+      result:SetText(hex(C.green) .. "Imported. Your choices are in the audit log" .. (PEL:RealMasterLooter()
+        and ", and the group gets them in a few seconds.|r" or ".|r"))
       doc, diff = nil, nil
       render()
     else
@@ -2058,14 +2066,19 @@ B["dist/Sync"] = function(p)
     else
       live:SetText("Updates arrive automatically from the master looter while you're in their group.")
     end
-    web:SetShown(canImport() and true or false)
-    back:SetHeight(canImport() and 322 or 104)
-    if canImport() then
+    local can = canImport()
+    web:SetShown(PEL.Sync.canExport())
+    imp:SetShown(can)
+    impOff:SetShown(not can)
+    back:SetHeight(can and 322 or PEL.Sync.canExport() and 256 or 104)
+    if can then
       check:Enable()
-      if not diff then result:SetText(hex(C.muted) .. "Nothing changes until you press Apply.|r") end
+      if not diff then
+        result:SetText(hex(C.muted) .. (ml and "Nothing changes until you press Apply.|r"
+          or "Nothing changes until you press Apply. In a raid, the master looter's data replaces yours.|r"))
+      end
     else
       check:Disable()
-      result:SetText(hex(C.muted) .. "Only the master looter imports, so the group has one copy of the data.|r")
     end
     render()
   end

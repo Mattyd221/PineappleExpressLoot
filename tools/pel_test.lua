@@ -2307,16 +2307,27 @@ do
   if not okO then realprint("options: " .. tostring(errO)) fail = fail + 1 end
 end
 
--- Sync website import: master looter only
+-- Sync website: officers export any time; import is the master looter, or an officer outside a group
 do
   local okS, errS = pcall(function()
     local saved = PEL.db.roleOverride
     local oML = PEL.IsMasterLooter
     PEL.IsMasterLooter = function() return false end
     PEL.db.roleOverride = "officer"
+    local oG, oOff = _G.IsInGroup, PEL.IsOfficer
+    PEL.IsOfficer = function() return true end
+    _G.IsInGroup = function() return true end
     local doc = PEL.Sync.parse(PEL.Sync.export())
     local ok, why = PEL.Sync.apply(doc, PEL.Sync.diff(doc))
-    check("sync: an officer who isn't master looter can't import", ok == false and why == "not master looter")
+    check("sync: an officer who isn't master looter can't import in a group", ok == false and why == "not master looter")
+    check("sync: but can export in a group", PEL.Sync.canExport() == true)
+    _G.IsInGroup = function() return false end
+    check("sync: an officer outside a group can export and import", PEL.Sync.canExport() and PEL.Sync.canImport()
+      and PEL.Sync.apply(doc, PEL.Sync.diff(doc)) == true)
+    PEL.IsOfficer = function() return false end
+    check("sync: a raider can do neither", PEL.Sync.canExport() == false and PEL.Sync.canImport() == false
+      and PEL.Sync.apply(doc, PEL.Sync.diff(doc)) == false)
+    _G.IsInGroup, PEL.IsOfficer = oG, oOff
     PEL.IsMasterLooter = oML
     PEL.db.roleOverride = saved
   end)
