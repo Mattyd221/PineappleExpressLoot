@@ -732,6 +732,31 @@ function D.resolveOutcomes(drops, awards, held, now)
   return out
 end
 
+-- Drops nobody has been given yet, for the Up next tab: newest boss first. Only
+-- from the last 4 hours, the time loot can still be traded.
+-- Each: { item, qty, boss, zone, t, status = "held"|"unclaimed", left }.
+D.UPNEXT_WINDOW = 4 * 3600
+function D.upNext(drops, awards, held, now)
+  now = now or time()
+  local recent = {}
+  for _, d in ipairs(drops or {}) do
+    if now - (d.t or 0) <= D.UPNEXT_WINDOW then recent[#recent + 1] = d end
+  end
+  local res, out = D.resolveOutcomes(recent, awards, held, now), {}
+  for _, d in ipairs(recent) do
+    local o = res[d.id or d]
+    if o and (o.status == "held" or o.status == "unclaimed") then
+      out[#out + 1] = { item = d.item, qty = d.qty or 1, boss = d.boss, zone = d.zone, t = d.t or 0, id = d.id or 0,
+                        status = o.status, left = o.left or (D.UPNEXT_WINDOW - (now - (d.t or 0))) }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.t ~= b.t then return a.t > b.t end
+    return a.id < b.id
+  end)
+  return out
+end
+
 function D:ClearLockout(lockoutKey)
   if not (PEL.CanEditRules and PEL:CanEditRules()) then
     if PEL.Print then PEL:Print("Only the master looter can clear raid drops.") end

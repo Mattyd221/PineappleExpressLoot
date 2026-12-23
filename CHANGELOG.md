@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.27 (December 2026)
+
+- **Raid Drops**, by Mattyd221: a new page everyone can open. It keeps every tracked raid drop by raid and boss, with who got it. Epics and reserved items are tracked. The master looter can add blues and greens in Settings > Master looter.
+- **Up next:** Raid Drops also lists what dropped and hasn't been given out yet. Click an item to copy its name or Wowhead link, so you can sim it before the roll.
+- **Biome button:** for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1.
+- **TMog** now rolls 69-420. If you set your own range, it stays.
+- **+1 in raid chat:** when someone rolls with a +1 that applies to that roll, the master looter's addon says so. You can turn it off in Settings > Announcements.
+- **Faster live updates:** raiders get awards and reserves quickly even with months of drops saved.
+
 ## 1.0.26 (December 2026)
 
 - **Rogues and one-handed axes, druids and polearms:** both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.

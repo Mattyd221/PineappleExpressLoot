@@ -68,6 +68,19 @@ local function payload(src)
   return d
 end
 
+-- Raid drops are merged by the receiver, never replaced, and new ones already go
+-- out on their own (Drops.lua). So a copy carries only recent drops: the whole
+-- history would make every update take minutes. An update carries the last day;
+-- someone who asks for a copy (or a new master looter) sends the last 8 days.
+L.DROP_AGE, L.DROP_AGE_FULL, L.DROP_MAX = 24 * 3600, 8 * 24 * 3600, 120
+local MERGED = { drops = true, nextDropId = true, dropClears = true }
+local function recentDrops(drops, age)
+  local out, cutoff = {}, time() - age
+  for _, d in ipairs(drops or {}) do if (tonumber(d.t) or 0) >= cutoff then out[#out + 1] = d end end
+  while #out > L.DROP_MAX do table.remove(out, 1) end
+  return out
+end
+
 -- One checksum per part of the data, so two copies can be compared part by part.
 local function partPrints(src)
   local d, out = payload(src), {}
@@ -77,8 +90,10 @@ end
 L.partPrints = partPrints
 
 -- The data as one JSON string (encoded once) and its checksum.
-local function encoded()
-  local json = U.jsonEncode(payload())
+local function encoded(dropAge)
+  local d = payload()
+  if dropAge then d.drops = U.array(recentDrops(d.drops, dropAge)) end
+  local json = U.jsonEncode(d)
   return json, lib():Adler32(json)
 end
 
@@ -144,7 +159,7 @@ end
 local lastSentPrint, seq = nil, 0
 function L.send(force)
   if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
-  local json, fp = encoded()
+  local json, fp = encoded(force and L.DROP_AGE_FULL or L.DROP_AGE)
   if not force and fp == lastSentPrint then return false, "unchanged" end
   lastSentPrint = fp
   local packed = lib():EncodeForWoWAddonChannel(lib():CompressDeflate(json))
@@ -281,7 +296,9 @@ function L.plan(doc)
   local mine, theirs, base = partPrints(), partPrints(doc), db().liveBase or {}
   local take, kept, replaced, seenK, seenR = {}, {}, {}, {}, {}
   for _, k in ipairs(KEYS) do
-    if mine[k] ~= theirs[k] then
+    if MERGED[k] then
+      take[k] = true   -- both sides are kept, so there is nothing to choose or report
+    elseif mine[k] ~= theirs[k] then
       local b = base[k]
       if b and theirs[k] == b then
         -- only I changed it: keep mine
@@ -308,7 +325,9 @@ function L.receive(doc, from)
   local first = db().liveBase == nil and L.hasLocalChanges()
   local take, kept, replaced = L.plan(doc)
   L.mirror(doc, from, take)
-  if first and next(take) then
+  local real = false
+  for k in pairs(take) do if not MERGED[k] then real = true end end
+  if first and real then
     PEL:Print("Now following " .. tostring(plain(from)) .. "'s loot data. /pxl live undo puts back what you had before.")
   elseif #replaced > 0 then
     PEL:Print("Took " .. tostring(plain(from)) .. "'s loot data. It replaced your own changes to: " .. table.concat(replaced, ", ") ..

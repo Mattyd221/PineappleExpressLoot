@@ -2,6 +2,14 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.27", date = "December 2026", items = {
+    "|cffffffffRaid Drops|r, by Mattyd221: a new page everyone can open. It keeps every tracked raid drop by raid and boss, with who got it. Epics and reserved items are tracked. The master looter can add blues and greens in Settings > Master looter.",
+    "|cffffffffUp next:|r Raid Drops also lists what dropped and hasn't been given out yet. Click an item to copy its name or Wowhead link, so you can sim it before the roll.",
+    "|cffffffffBiome button:|r for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1.",
+    "|cffffffffTMog|r now rolls 69-420. If you set your own range, it stays.",
+    "|cffffffff+1 in raid chat:|r when someone rolls with a +1 that applies to that roll, the master looter's addon says so. You can turn it off in Settings > Announcements.",
+    "|cffffffffFaster live updates:|r raiders get awards and reserves quickly even with months of drops saved.",
+  } },
   { version = "1.0.26", date = "December 2026", items = {
     "|cffffffffRogues and one-handed axes, druids and polearms:|r both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.",
     "Every other class weapon and armor rule, and the built-in BiS list, was checked against the game's own data and is correct.",

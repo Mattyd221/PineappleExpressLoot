@@ -60,6 +60,9 @@ function PEL:Init()
   -- Dec 22: OS /roll 69, TMog /roll 320-420, where the old 99 / 98 are still set
   if db.state.cfg then R.migrateRolls(db.state.cfg) end
   if type(db.settings.rollButtons) == "table" then R.migrateRolls(db.settings.rollButtons) end
+  -- Dec 23: TMog /roll 69-420, and the Biome button
+  if db.state.cfg then R.migrateBiome(db.state.cfg) end
+  if type(db.settings.rollButtons) == "table" then R.migrateBiome(db.settings.rollButtons) end
   db.audit = db.audit or {}
   db.ui = db.ui or {}
   for k, v in pairs(R.defaults) do

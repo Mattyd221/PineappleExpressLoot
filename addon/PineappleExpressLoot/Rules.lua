@@ -25,12 +25,12 @@ M.defaults = {
   prioEnabled      = false,
   -- What each choice rolls: /roll N gives 1-N. Each must differ, so a plain
   -- /roll from someone without the addon still tells MS, OS and TM apart.
-  -- (Dec 22, Brenden: OS /roll 69, transmog /roll 320-420). A button may roll a
-  -- range: min (default 1) to roll.
+  -- (Brenden: OS /roll 69; transmog /roll 69-420 since Dec 23). A button may roll
+  -- a range: min (default 1) to roll.
   msRoll           = 100,
   osRoll           = 69,
   tmRoll           = 420,
-  tmRollMin        = 320,
+  tmRollMin        = 69,
 }
 
 ----------------------------------------------------------------------
@@ -46,13 +46,25 @@ M.defaults = {
 M.MAX_BUTTONS = 6
 local COUNTS = { MS = true, OS = true, TM = true }
 
+-- Biome (Dec 23): an item that's an upgrade in some biomes. Counts as off spec,
+-- so a win gives the same off spec +1. Ranks right after OS.
+local BIOME_ROLL = 50
+local function biomeButton(list)
+  local used, n = {}, BIOME_ROLL
+  for _, b in ipairs(list) do if not tonumber(b.min) then used[tonumber(b.roll) or 100] = true end end
+  while used[n] and n > 2 do n = n - 1 end
+  return { id = "BIOME", label = "Biome", roll = n, counts = "OS" }
+end
+
 local function builtIn(cfg)
-  return {
+  local list = {
     { id = "MS", label = "MS", roll = tonumber(cfg.msRoll) or 100, min = tonumber(cfg.msRollMin), counts = "MS" },
     { id = "OS", label = "OS", roll = tonumber(cfg.osRoll) or 69, min = tonumber(cfg.osRollMin), counts = "OS" },
     { id = "TM", label = "TMog", roll = tonumber(cfg.tmRoll) or 420,
-      min = tonumber(cfg.tmRollMin) or ((cfg.tmRoll == nil) and 320 or nil), counts = "TM" },
+      min = tonumber(cfg.tmRollMin) or ((cfg.tmRoll == nil) and 69 or nil), counts = "TM" },
   }
+  table.insert(list, 3, biomeButton(list))
+  return list
 end
 
 -- A button's roll range: min (default 1) to roll.
@@ -64,7 +76,7 @@ function M.rangeOf(b)
   return lo, hi
 end
 
--- What to type: "/roll 69" or "/roll 320-420".
+-- What to type: "/roll 69" or "/roll 69-420".
 function M.rollText(b)
   local lo, hi = M.rangeOf(b)
   if not lo then return "" end
@@ -94,6 +106,35 @@ function M.migrateRolls(cfg)
   return changed
 end
 
+-- One-time move to the Dec 23 set: TMog 320-420 becomes 69-420 (only where
+-- 320-420 is still set), and saved button lists get Biome after their last
+-- off spec button. Someone who removes Biome later doesn't get it back.
+function M.migrateBiome(cfg)
+  if type(cfg) ~= "table" or cfg.rollsDec23 then return false end
+  cfg.rollsDec23 = true
+  local changed = false
+  local list = type(cfg.buttons) == "table" and cfg.buttons[1] and cfg.buttons or nil
+  local taken = false
+  for _, b in ipairs(list or {}) do
+    if b.id ~= "TM" and tonumber(b.min) == 69 and tonumber(b.roll) == 420 then taken = true end
+  end
+  if not taken then
+    for _, b in ipairs(list or {}) do
+      if b.id == "TM" and tonumber(b.roll) == 420 and tonumber(b.min) == 320 then b.min = 69 changed = true end
+    end
+    if tonumber(cfg.tmRoll) == 420 and tonumber(cfg.tmRollMin) == 320 then cfg.tmRollMin = 69 changed = true end
+  end
+  if list and #list < M.MAX_BUTTONS then
+    local has, at = false, nil
+    for i, b in ipairs(list) do
+      if b.id == "BIOME" or tostring(b.label):lower() == "biome" then has = true end
+      if (b.counts or "MS") ~= "TM" and (b.counts == "OS" or not at) then at = i end
+    end
+    if not has then table.insert(list, (at or #list) + 1, biomeButton(list)) changed = true end
+  end
+  return changed
+end
+
 function M.buttons(cfg)
   cfg = cfg or M.defaults
   if type(cfg.buttons) == "table" and cfg.buttons[1] then return cfg.buttons end
@@ -110,7 +151,7 @@ end
 -- a small cfg-shaped table) and can change them any time. The shared rules
 -- (state.cfg) always carry the master looter's: theirs are copied in when they
 -- are master looter, and everyone else follows that copy.
-local ROLL_KEYS = { "msRoll", "osRoll", "tmRoll", "msRollMin", "osRollMin", "tmRollMin", "rollsDec22" }
+local ROLL_KEYS = { "msRoll", "osRoll", "tmRoll", "msRollMin", "osRollMin", "tmRollMin", "rollsDec22", "rollsDec23" }
 local function copyButtons(list)
   local out = {}
   for i, b in ipairs(list or {}) do
@@ -178,7 +219,7 @@ function M.kindMax(cfg, kind)
 end
 
 -- What a plain /roll means: a range matching a button gives that button
--- (1-N or a set range like 320-420); any other range starting above 1 can
+-- (1-N or a set range like 69-420); any other range starting above 1 can
 -- only be a weighted reserve roll. Else nil.
 function M.kindForRange(cfg, lo, hi)
   if not (lo and hi) then return nil end
@@ -190,14 +231,14 @@ function M.kindForRange(cfg, lo, hi)
   return nil
 end
 
--- Change a button's roll: n is "69" (1-69) or "320-420". Returns ok, reason.
+-- Change a button's roll: n is "69" (1-69) or "69-420". Returns ok, reason.
 -- A range must not be any reserve range, or a plain /roll would be misread.
 function M.setKindMax(cfg, kind, n)
   local text = tostring(n or ""):gsub("%s", "")
   local lo, hi = text:match("^(%d+)%-(%d+)$")
   if lo then lo, hi = tonumber(lo), tonumber(hi) else lo, hi = 1, tonumber(text) end
   if not hi or hi ~= math.floor(hi) or hi < 2 or hi > 10000 or lo < 1 or lo >= hi then
-    return false, "Use a whole number from 2 to 10000, or a range like 320-420."
+    return false, "Use a whole number from 2 to 10000, or a range like 69-420."
   end
   if not M.button(cfg, kind) then return false, "No such button." end
   local show = lo == 1 and tostring(hi) or (lo .. "-" .. hi)
@@ -255,7 +296,7 @@ local function freeRoll(cfg)
   for _, b in ipairs(M.buttons(cfg)) do
     local n = tonumber(b.roll) or 100
     used[n] = true
-    if n < low then low = n end
+    if n < low and b.id ~= "BIOME" then low = n end
   end
   local n = low - 1
   while n >= 2 and used[n] do n = n - 1 end
@@ -640,7 +681,8 @@ function M.evaluate(state, item, present, interest)
         add(key, b.label, { name = name, min = blo, max = bhi, notes = notes }, "TM")
       elseif counts == "OS" and osCapMax > 0 and (w.os or 0) >= osCapMax then
         notes[#notes + 1] = "+1 off spec"
-        add(math.max(key + 5, capBase + 1), "+1 capped " .. b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
+        -- a stage per button: OS and Biome roll different ranges, so they can't share one
+        add(math.max(key + 5, capBase + 1) + bi * 0.001, "+1 capped " .. b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
       elseif counts == "OS" then
         if reserved and cfg.osReservesFirst then
           -- reserving only moves them ahead of plain OS on the same button

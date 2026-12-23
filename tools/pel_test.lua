@@ -24,7 +24,7 @@ for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua",
 end
 local PEL = _G.PEL_TEST
 local pass, fail = 0, 0
-local function check(n, c) if c then pass = pass + 1 else fail = fail + 1 realprint("FAIL: " .. n) end end
+local function check(n, c, got) if c then pass = pass + 1 else fail = fail + 1 realprint("FAIL: " .. n .. (got ~= nil and ("  got " .. tostring(got)) or "")) end end
 
 PEL:Init()
 local sample = io.open("sample.txt"):read("*a")
@@ -204,9 +204,9 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
   check("rules page builds", okR and #rules > 20)
   check("faq page builds", okF and #faq >= 20)
   check("rules show the live reserve ranges", rt:find("1 week 1 %- 100") and rt:find("2 weeks 20 %- 120") and rt:find("6 weeks or more 200 %- 300"))
-  check("rules show the live /roll numbers", rt:find("/roll 100, counts as main spec") and rt:find("/roll 69, counts as off spec") and rt:find("/roll 320-420, counts as transmog", 1, true))
+  check("rules show the live /roll numbers", rt:find("/roll 100, counts as main spec") and rt:find("/roll 69, counts as off spec") and rt:find("Biome /roll 50, counts as off spec", 1, true) and rt:find("/roll 69-420, counts as transmog", 1, true))
   check("rules: after 2 reserve wins it's MS > OS > +1", rt:find("After that, it's MS > OS > +1.", 1, true) ~= nil)
-  local posOS, posCap, posTM = rt:find("OS (players", 1, true), rt:find("+1 for that kind", 1, true), rt:find("\n6 TMog", 1, true)
+  local posOS, posCap, posTM = rt:find("OS (players", 1, true), rt:find("+1 for that kind", 1, true), rt:find("\n8 TMog", 1, true)
   check("rules: +1 players come after OS and before transmog", posOS and posCap and posTM and posOS < posCap and posCap < posTM)
   check("faq mentions !sr", ft:find("!sr", 1, true) ~= nil)
   check("faq: off spec wins give an off spec +1, transmog never", ft:find("Off spec wins do.", 1, true) and ft:find("Transmog wins never count.", 1, true) and not ft:find("They're unlimited", 1, true))
@@ -1066,7 +1066,7 @@ do
   RandomRoll = function(a, b) rolled = { a, b } end
   UnitName = function(u) if u == "player" then return "Bb" end end
   local rng = Rl.myRanges(5000)
-  check("reserve range is weighted, MS stays 1-100", rng.res[1] == 50 and rng.res[2] == 150 and rng.ms[1] == 1 and rng.ms[2] == 100 and rng.os[1] == 1 and rng.os[2] == 69 and rng.tm[1] == 320 and rng.tm[2] == 420 and rng.weeks == 3 and rng.reserved)
+  check("reserve range is weighted, MS stays 1-100", rng.res[1] == 50 and rng.res[2] == 150 and rng.ms[1] == 1 and rng.ms[2] == 100 and rng.os[1] == 1 and rng.os[2] == 69 and rng.tm[1] == 69 and rng.tm[2] == 420 and rng.weeks == 3 and rng.reserved)
   Rl:Choose("RES")
   check("Reserve rolls the weighted range", rolled[1] == 50 and rolled[2] == 150)
   check("interest sent to officer", sentAddon[#sentAddon] == "I;4242;RES")
@@ -1984,8 +1984,8 @@ do
     do -- Dec 22: OS 1-69, transmog 320-420 (a range), and the one-time move from 99 / 98
       local d = { weekCap = 6, baseRoll = 100 }
       local b = R.buttons(d)
-      check("defaults: OS 1-69, TMog 320-420", R.rollText(b[2]) == "69" and R.rollText(b[3]) == "320-420")
-      check("plain /roll 320-420 is transmog, not a reserve", R.kindForRange(d, 320, 420) == "TM" and R.kindForRange(d, 1, 69) == "OS" and R.kindForRange(d, 50, 150) == "RES")
+      check("defaults: OS 1-69, Biome 1-50 as off spec, TMog 69-420", R.rollText(b[2]) == "69" and b[3].id == "BIOME" and R.rollText(b[3]) == "50" and b[3].counts == "OS" and R.rollText(b[4]) == "69-420")
+      check("plain /roll 69-420 is transmog, not a reserve", R.kindForRange(d, 69, 420) == "TM" and R.kindForRange(d, 1, 50) == "BIOME" and R.kindForRange(d, 1, 69) == "OS" and R.kindForRange(d, 50, 150) == "RES")
       local c = { weekCap = 6, baseRoll = 100, buttons = { { id = "MS", label = "MS", roll = 100, counts = "MS" } } }
       table.insert(c.buttons, { id = "OS", label = "OS", roll = 99, counts = "OS" })
       table.insert(c.buttons, { id = "TM", label = "TMog", roll = 98, counts = "TM" })
@@ -2002,7 +2002,36 @@ do
       d.maxMsArmorWins, d.maxMsWeaponWins, d.maxReserveWins = 1, 1, 2
       local st = R.evaluate({ cfg = d, players = {}, wins = {}, active = {}, weeks = {}, spent = {} }, { id = 1, category = "armor" }, { "Zz" }, { Zz = "TM" })
       local pl = st.stages[1] and st.stages[1].players[1]
-      check("transmog stage expects 320-420", pl and pl.min == 320 and pl.max == 420)
+      check("transmog stage expects 69-420", pl and pl.min == 69 and pl.max == 420)
+      do -- Dec 23: TMog 69-420 and the Biome button reach saved settings once
+        local function B(id, roll, min, counts) return { id = id, label = id, roll = roll, min = min, counts = counts or id } end
+        local f = { buttons = { B("MS", 100), B("OS", 69), B("TM", 420, 320) }, tmRoll = 420, tmRollMin = 320 }
+        check("dec23: saved list gets 69-420 and Biome after OS", R.migrateBiome(f) and R.rollText(f.buttons[4]) == "69-420" and f.buttons[3].id == "BIOME" and f.tmRollMin == 69)
+        R.removeButton(f, "BIOME")
+        check("dec23: runs once, a removed Biome stays removed", not R.migrateBiome(f) and #f.buttons == 3)
+        local g = { buttons = { B("MS", 100), B("OS", 50), B("TM", 400, 300) } }
+        R.migrateBiome(g)
+        check("dec23: a custom TMog range is kept, Biome avoids a used number", R.rollText(g.buttons[4]) == "300-400" and g.buttons[3].roll == 49)
+        local h = { tmRoll = 420, tmRollMin = 320, osRoll = 69 }
+        R.migrateBiome(h)
+        check("dec23: settings without a list", R.rollText(R.button(h, "TM")) == "69-420" and R.button(h, "BIOME").roll == 50)
+        local old = { buttons = { B("MS", 100), B("OS", 99), B("TM", 98) } }
+        R.migrateRolls(old) R.migrateBiome(old)
+        check("dec23: very old numbers end at 69 and 69-420", R.rollText(R.button(old, "OS")) == "69" and R.rollText(R.button(old, "TM")) == "69-420")
+        local own = { id = "C1", label = "Biome", roll = 40, counts = "OS" }
+        local k = { buttons = { B("MS", 100), own } }
+        R.migrateBiome(k)
+        check("dec23: an existing button named Biome isn't doubled", #k.buttons == 2)
+        -- ranking: off spec +1 applies to Biome too, each with its own range
+        local rs = R.newState() rs.cfg.prioEnabled = false
+        for _, n in ipairs({ "Os", "Bio", "OsC", "BioC", "Tm" }) do rs.players[n] = { class = "MAGE" } rs.wins[n] = { msArmor = 0, msWeapon = 0, reserve = 0, os = 0, tm = 0 } rs.active[n] = {} end
+        rs.wins.OsC.os, rs.wins.BioC.os = 1, 1
+        local ev = R.evaluate(rs, { id = 1, category = "armor" }, { "Os", "Bio", "OsC", "BioC", "Tm" }, { Os = "OS", Bio = "BIOME", OsC = "OS", BioC = "BIOME", Tm = "TM" })
+        local o = {}
+        for _, x in ipairs(ev.stages) do o[#o + 1] = x.label .. "=" .. x.players[1].name .. #x.players end
+        check("biome: OS, Biome, then their +1s, then transmog", table.concat(o, ",") == "OS=Os1,Biome=Bio1,+1 capped OS=OsC1,+1 capped Biome=BioC1,TMog=Tm1", table.concat(o, ","))
+        check("biome: a win counts as off spec", ev.stages[2].counts == "OS")
+      end
     end    check("roll: old save falls back to 100/69/420", R.kindMax({}, "MS") == 100 and R.kindMax({}, "OS") == 69 and R.kindMax({}, "TM") == 420)
     local ok1 = R.setKindMax(cfg, "OS", 99)
     local ok2, why2 = R.setKindMax(cfg, "OS", 100)
@@ -2040,7 +2069,8 @@ do
     local R = PEL.Rules
     local cfg = { msRoll = 100, osRoll = 99, tmRoll = 98, cappedAfterOS = true, maxMsArmorWins = 1, maxMsWeaponWins = 1,
                   maxReserveWins = 2, weekCap = 6, baseRoll = 100 }
-    check("buttons: old save gives MS, OS, TMog", #R.buttons(cfg) == 3 and R.buttons(cfg)[3].label == "TMog" and cfg.buttons == nil)
+    check("buttons: old save gives MS, OS, Biome, TMog", #R.buttons(cfg) == 4 and R.buttons(cfg)[4].label == "TMog" and cfg.buttons == nil)
+    cfg.buttons = R.buttons(cfg) R.removeButton(cfg, "BIOME")
     local ok, _, id = R.addButton(cfg, "BIS")
     check("buttons: BiS goes just above MS", ok and id == "BIS" and cfg.buttons[1].id == "BIS" and cfg.buttons[2].id == "MS")
     check("buttons: BiS gets a free /roll and counts as MS", cfg.buttons[1].roll == 97 and R.countsOf(cfg, "BIS") == "MS")
@@ -3059,5 +3089,77 @@ do
     PEL:BuildNameIndex()
   end)
   if not okDr then realprint("raid drops: " .. tostring(errDr)) fail = fail + 1 end
+end
+-- Dec 23: +1 callout, sync size, Up next
+do
+  local ok, err = pcall(function()
+    local R, Rl, D, L, U = PEL.Rules, PEL.Roll, PEL.Drops, PEL.Live, PEL.Util
+    local g = { st = PEL.state, C_Timer = C_Timer, say = PEL.Announce.say, role = PEL.db.roleOverride, un = UnitName, send = D.send,
+                ig = IsInGroup, ir = IsInRaid, prefs = PEL.db.settings.prefs, inc = Rl.incoming, ses = Rl.session, gii = GetItemInfo, giii = GetItemInfoInstant }
+    local said, later = {}, {}
+    PEL.Announce.say = function(t) said[#said + 1] = t end
+    C_Timer = { After = function(_, fn) later[#later + 1] = fn end }
+    IsInGroup, IsInRaid = function() return false end, function() return false end
+    PEL.db.roleOverride, PEL.db.settings.prefs = "officer", {}
+    PEL.state = R.newState()
+    for _, n in ipairs({ "Aa", "Bb", "Cc", "Dd" }) do R.addPlayer(PEL.state, n, { class = "MAGE" }) end
+    PEL:BuildNameIndex()
+    PEL.state.wins.Aa.os = 1 PEL.state.wins.Bb.msArmor = 1 PEL.state.wins.Cc.msWeapon = 1 PEL.state.wins.Dd.os = 1
+    Rl.session = { id = 77, item = { id = 5000, name = "Cloak", category = "armor", itemType = "Armor", subType = "Cloth" }, interest = {}, rolls = {}, closed = false, startedAt = time(), seconds = 30 }
+    local function run() local q = later later = {} for _, fn in ipairs(q) do fn() end end
+    Rl:OnSystem("Aa rolls 12 (1-50)")          -- Biome with an off spec +1
+    Rl:OnSystem("Bb rolls 80 (1-100)")         -- main spec armor +1
+    Rl:OnSystem("Cc rolls 70 (1-100)")         -- only a weapon +1: this is armor
+    Rl:OnSystem("Dd rolls 90 (1-100)")         -- off spec +1, but rolling main spec
+    check("+1 callout waits a moment", #said == 0)
+    run()
+    check("+1 callout: one line, only people whose +1 applies", #said == 1 and said[1]:find("Rolling with a +1: ", 1, true) and said[1]:find("Aa (off spec)", 1, true)
+      and said[1]:find("Bb (armor)", 1, true) and not said[1]:find("Cc", 1, true) and not said[1]:find("Dd", 1, true), said[1])
+    Rl:OnAddon("I;77;MS", "Cc") run()
+    check("+1 callout: once per roll", #said == 1)
+    Rl:SayPlusOnes(Rl.session)
+    check("+1 callout: stop doesn't repeat it", #said == 1)
+    PEL.db.settings.prefs.announcePlusOneRolls = false
+    Rl.session.saidPlus = nil Rl:SayPlusOnes(Rl.session)
+    check("+1 callout can be switched off", #said == 1)
+    PEL.Announce.award("[Cloak]", "Aa", "OS", 12, "Biome")
+    check("award message names the Biome button", said[2] and said[2]:find("(Biome, counts as OS, rolled 12)", 1, true), said[2])
+
+    -- Up next: waiting drops only, newest first
+    local t = time()
+    local function dr(id, item, ago, x) local d = { id = id, uid = "u" .. id, item = item, t = t - ago, boss = "Boss" .. id, zone = "MC", qty = 1, q = 4, day = "2026-12-23" } for k, v in pairs(x or {}) do d[k] = v end return d end
+    local drops = { dr(1, 101, 600), dr(2, 102, 500), dr(3, 103, 400, { auto = "Bank" }), dr(4, 104, 60), dr(5, 105, 5 * 3600), dr(6, 102, 50) }
+    local up = D.upNext(drops, { { type = "win", item = 102, t = t - 100, name = "Aa", kind = "MS" } }, { { itemId = 104, left = 7000 } }, t)
+    local ids = {} for _, d in ipairs(up) do ids[#ids + 1] = d.id .. d.status end
+    check("up next: skips awarded, auto-looted and old drops", table.concat(ids, ",") == "6unclaimed,4held,1unclaimed", table.concat(ids, ","))
+    PEL.state.drops = drops
+    local okU, eU = pcall(function() PEL.UI:Select("drops", "Up next") PEL.UI:RefreshAll() end)
+    check("up next tab builds and refreshes", okU, tostring(eU))
+
+    -- live copies carry only recent drops, and merging never reads as a conflict
+    PEL.state.drops = {}
+    for i = 1, 900 do PEL.state.drops[i] = dr(i, 200 + i, (900 - i) * 1800) end
+    local sentDoc
+    local enc = U.jsonEncode
+    local rml = PEL.RealMasterLooter
+    PEL.RealMasterLooter = function() return true end
+    IsInGroup = function() return true end
+    U.jsonEncode = function(d) if type(d) == "table" and d.format and d.drops then sentDoc = d end return enc(d) end
+    L.send() local n1 = #sentDoc.drops
+    L.send(true) local n2 = #sentDoc.drops
+    U.jsonEncode, PEL.RealMasterLooter = enc, rml
+    check("live: an update carries a day of drops, a full copy at most 120", n1 == 49 and n2 == 120 and #PEL.state.drops == 900, n1 .. "/" .. n2)
+    local doc = L.normalize and L.normalize() or PEL.Sync.normalizeDoc(PEL.Util.jsonDecode(enc(sentDoc)))
+    local take, kept, replaced = L.plan(doc)
+    check("live: drops are never reported as replaced", take.drops and #kept == 0 and #replaced == 0, table.concat(replaced, ","))
+    L.mirror(doc, "Ml", take)
+    check("live: a short copy keeps the older history", #PEL.state.drops == 900, #PEL.state.drops)
+
+    PEL.state, C_Timer, PEL.Announce.say, PEL.db.roleOverride, UnitName = g.st, g.C_Timer, g.say, g.role, g.un
+    IsInGroup, IsInRaid, PEL.db.settings.prefs, Rl.incoming, Rl.session = g.ig, g.ir, g.prefs, g.inc, g.ses
+    PEL.db.state = PEL.state
+    PEL:BuildNameIndex()
+  end)
+  if not ok then realprint("dec 23: " .. tostring(err)) fail = fail + 1 end
 end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

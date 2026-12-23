@@ -844,7 +844,12 @@ local function newList(parent, cols, bottom, opts)
           fs:SetPoint("LEFT", r.hit, "LEFT", col[2] + 16 + ((opts.icon and c == 1) and ICON_OFF or 0), 0)
           fs:SetWidth(col[3] - ((opts.icon and c == 1) and ICON_OFF or 0))
         end
-        if row.stage and c == 1 then textOut = hex(C.muted) .. string.upper(textOut) .. "|r" end
+        fs:SetJustifyH(col[4] or "LEFT")   -- a reused row may have been a group header
+        if row.stage and c == 1 then
+          -- capitals for the words only, not for a colour code around them
+          local code, words = tostring(textOut):match("^(|c%x%x%x%x%x%x%x%x)(.-)|r$")
+          textOut = (code or hex(C.muted)) .. string.upper(words or textOut) .. "|r"
+        end
         if row.stage and c == #cols then
           fs:ClearAllPoints()
           fs:SetPoint("RIGHT", r.hit, "RIGHT", -16, 0)
@@ -1180,7 +1185,7 @@ local function buildSettings(parent, defs)
       r.prefix = label(r, 12, C.muted)
       r.prefix:SetPoint("LEFT", r.name, "RIGHT", 16, 0)
       r.prefix:SetText("/roll")
-      r.roll = inputBox(r, 76)   -- "69" or a range like "320-420"
+      r.roll = inputBox(r, 76)   -- "69" or a range like "69-420"
       r.roll:SetHeight(22)
       r.roll:SetJustifyH("CENTER")
       r.roll:SetPoint("LEFT", r.prefix, "RIGHT", 6, 0)
@@ -1254,7 +1259,7 @@ local function buildSettings(parent, defs)
       on(btn.addNew, canEdit and not full)
       btn.addBis:SetShown(canEdit and not hasBis)
       btn.addNew:SetShown(canEdit)
-      btn.hint:SetText(not canEdit and "" or full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name, a number or a range like 320-420, then press Enter.")
+      btn.hint:SetText(not canEdit and "" or full and ("Up to " .. R.MAX_BUTTONS .. " buttons.") or "Type a name, a number or a range like 69-420, then press Enter.")
       btn.tag:Set("Master looter", canEdit and "green" or "red")
     end
   end
@@ -2459,6 +2464,9 @@ local function rulesBlocks()
   add({ li = "You can win " .. (cfg.maxMsArmorWins or 1) .. " main spec armor item and " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket before you get a +1 in that group. Armor means all armor plus shields, off-hands, relics, idols and librams." })
   add({ li = "With a main spec +1 you still roll, but you wait behind everyone, off spec included, for that kind of item." })
   add({ li = "After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1. You still roll off spec, but after everyone else who rolls off spec. Your main spec rolls aren't affected." })
+  if R.button(cfg, "BIOME") and R.countsOf(cfg, "BIOME") == "OS" then
+    add({ li = R.labelOf(cfg, "BIOME") .. " is for an item that's an upgrade in certain biomes. It counts as off spec: a win gives you the off spec +1." })
+  end
   add({ li = "Transmog wins are unlimited and never give a +1." })
   add({ li = "Wins and plus ones count for the raid week you're in. They reset every week. Reserve weeks carry over." })
   add({ li = "Whisper the master looter !plusone to see yours." })
@@ -2493,7 +2501,8 @@ local function faqBlocks()
   qa("What if two people roll the same number?", "The master looter settles it with a re-roll between the tied players.")
   qa("I won an item but didn't get it.", "If it wasn't handed to you from the loot window, the master looter trades it to you. Loot can only be traded for 4 hours after it drops, so stay nearby or whisper the master looter.")
   qa("Where can I see who won what?", "Distribution > Last Wins, All Awards and Roll History.")
-  qa("Where can I see what dropped during a raid?", "Open Raid Drops in the sidebar, pick a raid lockout on the left, and browse every tracked drop broken out by boss on the right.")
+  qa("Where can I see what dropped during a raid?", "Raid Drops > Lockouts: pick a raid on the left to see its drops by boss on the right.")
+  qa("What's about to be rolled?", "Raid Drops > Up next lists drops nobody has yet. Click one to copy its name or Wowhead link, so you can sim it before the roll.")
   qa("Who decides the rules?", "The officers. Only the master looter can change them in the addon, and every change is logged.")
   qa("I have an idea to improve this.", "Talk to an officer. Bring evidence, and be willing to hear them out too.")
   return o
@@ -2702,7 +2711,7 @@ B["drops/Lockouts"] = function(p)
       rows[#rows + 1] = {
         stage = true,
         hex({ 0.85, 0.72, 0.38 }) .. grp.boss .. "|r",
-        hex(C.muted) .. #grp.drops .. (#grp.drops == 1 and " drop|r" or " drops|r"),
+        stageRight = #grp.drops .. (#grp.drops == 1 and " drop" or " drops"),
       }
       for _, d in ipairs(grp.drops) do
         local o = outcomes[d.id or d]
@@ -2729,6 +2738,94 @@ B["drops/Lockouts"] = function(p)
 
   PEL:On("DROPS", function() if UI.frame and UI.frame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then refresh() end end)
   PEL:On("AWARDS", function() if UI.frame and UI.frame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then refresh() end end)
+  return refresh
+end
+
+-- Raid Drops > Up next (Dec 23): what dropped and hasn't been given out, so
+-- raiders can look an item up or sim it before it's rolled. Click a row for its
+-- name and Wowhead link to copy; Shift+Click links it in chat.
+B["drops/Up next"] = function(p)
+  local Drops = PEL.Drops
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, 0)
+  holder:SetPoint("BOTTOMRIGHT", 0, 66)
+  local list = newList(holder, { { "Item", 0, 270 }, { "From", 282, 130 }, { "Slot", 420, 90 }, { "Your reserve", 516, 90 }, { "Where", 612, 150 } }, 0,
+    { rowH = 40, icon = true, tipAnchor = "ANCHOR_CURSOR" })
+  local shown, picked, copyName, copyLink = {}, nil, "", ""
+
+  -- read-only boxes: typing puts the text back, a click selects it all
+  local function copyBox(w, get)
+    local eb = inputBox(p, w)
+    eb:SetScript("OnTextChanged", function(self, byUser)
+      if byUser then self:SetText(get()) self:HighlightText() end
+    end)
+    eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    eb:SetScript("OnMouseUp", function(self) self:SetFocus() self:HighlightText() end)
+    return eb
+  end
+  local l1 = label(p, 12, C.muted)
+  l1:SetPoint("BOTTOMLEFT", 0, 36)
+  l1:SetText("Name")
+  local nameBox = copyBox(230, function() return copyName end)
+  nameBox:SetPoint("BOTTOMLEFT", 42, 31)
+  local l2 = label(p, 12, C.muted)
+  l2:SetPoint("BOTTOMLEFT", 288, 36)
+  l2:SetText("Wowhead")
+  local linkBox = copyBox(330, function() return copyLink end)
+  linkBox:SetPoint("BOTTOMLEFT", 348, 31)
+  local foot = label(p, 12, C.muted)
+  foot:SetPoint("BOTTOMLEFT", 0, 6)
+
+  local function refresh()
+    if not Drops then return end
+    local st = PEL.state or {}
+    local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
+    shown = Drops.upNext(st.drops, st.log, held, time())
+    local mine = st.active and st.active[PEL:Me()] or {}
+    local rows, still = {}, false
+    for _, d in ipairs(shown) do
+      if picked == d.item then still = true end
+    end
+    if not still then picked = shown[1] and shown[1].item or nil end
+    for _, d in ipairs(shown) do
+      local info = PEL.Roll.info(d.item, true)
+      local slot = info.equipLoc and info.equipLoc ~= "" and _G[info.equipLoc] or ""
+      local tText = PEL.Bags and PEL.Bags.timeText and PEL.Bags.timeText(math.floor(d.left or 0)) or ""
+      local wk = mine[d.item] and math.max(PEL.Rules.weeksFor(st, PEL:Me(), d.item), 1)
+      rows[#rows + 1] = {
+        itemLabel(d.item) .. (d.qty > 1 and (" " .. hex(C.muted) .. "x" .. d.qty .. "|r") or ""),
+        hex(C.muted) .. tostring(d.boss or "Trash") .. "|r",
+        hex(C.muted) .. tostring(slot) .. "|r",
+        wk and (hex(C.gold) .. wk .. (wk == 1 and " week" or " weeks") .. "|r") or "",
+        d.status == "held" and (hex(C.gold) .. "Master looter, " .. tText .. "|r") or (hex(C.muted) .. "Not picked up yet|r"),
+        item = d.item, selected = picked == d.item,
+      }
+    end
+    if #rows == 0 then rows[1] = { hex(C.muted) .. "Nothing waiting. Raid drops show up here until someone gets them.|r" } end
+    list:Set(rows)
+    copyName, copyLink = "", ""
+    if picked then
+      copyName = PEL.Roll.info(picked, true).name or ("Item " .. picked)
+      copyLink = "https://www.wowhead.com/forever/item=" .. picked
+    end
+    if not nameBox:HasFocus() or nameBox:GetText() ~= copyName then nameBox:SetText(copyName) end
+    if not linkBox:HasFocus() or linkBox:GetText() ~= copyLink then linkBox:SetText(copyLink) end
+    foot:SetText(#shown == 0 and "" or "Click an item, then a box below and press Ctrl+C to look it up or sim it. Shift+Click links it in chat.")
+  end
+  list.onClick = function(i)
+    local d = shown[i]
+    if not d then return end
+    if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then
+      local link = PEL.Roll.chatLink(d.item)
+      if link then ChatEdit_InsertLink(link) end
+      return
+    end
+    picked = d.item
+    refresh()
+  end
+  local function live() if UI.frame and UI.frame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then refresh() end end
+  PEL:On("DROPS", live)
+  PEL:On("AWARDS", live)
   return refresh
 end
 
@@ -4008,6 +4105,7 @@ local function masterLooterGroups()
       { label = "Show who reserved the item", desc = "Reserved by, most weeks first", make = pref("announceReserved", D.announceReserved) },
       { label = "Show prio for the item", desc = "Which classes have prio, from BiS or hand-set lists", make = pref("announcePrio", D.announcePrio), needsPrio = true },
       { label = "Countdown in chat", desc = "5 seconds to roll, 4, 3, 2, 1", make = pref("announceCountdown", D.announceCountdown) },
+      { label = "Say who is rolling with a +1", desc = "In raid chat as they roll: main spec +1 for that kind of item, or off spec +1", make = pref("announcePlusOneRolls", D.announcePlusOneRolls) },
       { label = "Stop message when the roll ends", desc = "Stop rolling, in raid warning", make = pref("announceEnd", D.announceEnd) },
     } },
     { title = "Award announcements", rows = {
@@ -4350,7 +4448,7 @@ local SECTIONS = {
   -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
   { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
-  { key = "drops", label = "Raid Drops", tabs = { "Lockouts" } },
+  { key = "drops", label = "Raid Drops", tabs = { "Up next", "Lockouts" } },
   -- everyone: the guild's loot rules and common questions (Dec 22)
   { key = "rules", label = "Loot Rules", tabs = { "Loot rules", "FAQ" } },
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },

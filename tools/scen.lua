@@ -19,7 +19,7 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.49,b=0.04}, MAGE={r=.25,g=.78,b=.92}, WAR
 _G.date = os.date; _G.time = os.time
 local realprint = print
 print = function(...) io.stderr:write(table.concat({...}, " "), "\n") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -224,6 +224,20 @@ elseif sec == "rollhist" or sec == "tradechain" then
   else
     PEL.UI:Open("dist", "Roll history")
   end
+elseif sec == "drops" then
+  -- Raid Drops with a few bosses down: some given out, some waiting
+  local t, D = time(), {}
+  local function d(boss, k, ago) local n = #D + 1 D[n] = { id = n, uid = "u" .. n, item = idl[(k - 1) % #idl + 1], t = t - ago, day = os.date("%Y-%m-%d"), zone = "Molten Core", lockout = "481920", boss = boss, qty = 1, q = 4 } end
+  PEL.state.log = {}
+  d("Lucifron", 1, 5400) d("Lucifron", 2, 5400) d("Magmadar", 3, 3600) d("Magmadar", 4, 3600) d("Gehennas", 5, 240) d("Gehennas", 6, 240)
+  local e = PEL.Awards:Add("Zoid", D[1].item, "MS") if e then e.t = t - 5000 end
+  PEL.state.drops, PEL.state.nextDropId = D, #D
+  local items = {}
+  for _, i in ipairs({ 2, 3, 4 }) do items[#items + 1] = { itemId = D[i].item, expires = D[i].t + 7200 + 3600 } end
+  PEL.state.held = { by = "Form", items = items }
+  PEL.state.active[PEL:Me()] = { [D[5].item] = true }
+  PEL.state.weeks[PEL:Me()] = { [D[5].item] = 3 }
+  PEL.UI:Open("drops", tab)
 elseif sec == "rollidle" then
   -- the Roll pop-out with no roll running
   PEL.UI:Detach("roll", "Roll order")

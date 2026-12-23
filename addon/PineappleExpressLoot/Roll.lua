@@ -303,9 +303,43 @@ local function endLocal(id, op, who)
   end
 end
 
+-- Say in raid chat who is rolling with a +1 for the kind of roll they made, once
+-- each per roll. Waits a second so a choice sent right after the /roll is in and
+-- several people share one line.
+function Roll:SayPlusOnes(s)
+  if not s then return end
+  s.saidPlus = s.saidPlus or {}
+  local out = {}
+  for _, stage in ipairs(self:Ranking(s) or {}) do
+    for _, e in ipairs(stage.entries) do
+      if e.roll and e.valid and not s.saidPlus[e.name] then
+        for _, note in ipairs(e.notes or {}) do
+          local what = note:match("^%+1 (.+)$")
+          if what then
+            s.saidPlus[e.name] = true
+            out[#out + 1] = { name = e.name, what = what }
+            break
+          end
+        end
+      end
+    end
+  end
+  PEL.Announce.plusOneRolls(out)
+end
+function Roll:QueuePlusOnes()
+  local s = self.session
+  if not s or s.closed or s.plusQueued or not (C_Timer and C_Timer.After) then return end
+  s.plusQueued = true
+  C_Timer.After(1, function()
+    s.plusQueued = nil
+    if Roll.session == s and not s.closed then Roll:SayPlusOnes(s) end
+  end)
+end
+
 function Roll:Stop()
   local s = self.session
   if not s or s.closed then return end
+  self:SayPlusOnes(s)   -- anyone from the last second
   s.closed = true
   endLocal(s.id)
   PEL.Announce.rollEnd()
@@ -633,7 +667,11 @@ function Roll:Award(name, asDE)
   -- kept in the award itself so officers see "Waiting for trade" too
   if entry and how == "trade" then entry.waiting = true end
   if overridden then PEL:Audit("roll_override", { item = s.item.id, chosen = name, default = default }) end
-  PEL.Announce.award(s.item.link or ("item " .. s.item.id), name, kind, rollInfo and rollInfo.value)
+  -- a button of its own (Biome, BiS...): say its name as well as what it counts as
+  local choice = interestOf(s, name)
+  local button = not asDE and not s.kind and kind ~= "RESERVE" and choice and choice ~= "MS" and choice ~= "OS" and choice ~= "TM"
+    and R.button(PEL.state.cfg, choice) and R.labelOf(PEL.state.cfg, choice) or nil
+  PEL.Announce.award(s.item.link or ("item " .. s.item.id), name, kind, rollInfo and rollInfo.value, button)
   endLocal(s.id, "A", name .. ";" .. s.item.id)
   -- the winner's own game shows the toast when this message arrives; show it here
   -- too when the winner is me, or when no group message can carry it (solo test)
@@ -798,6 +836,7 @@ function Roll:OnAddon(text, sender)
       local canon = rollName(sender, s)
       if R.isChoice(PEL.state.cfg, b) then
         s.interest[canon] = b
+        self:QueuePlusOnes()
         PEL:Fire("ROLL")
       end
     end
@@ -832,6 +871,7 @@ function Roll:OnSystem(msg)
   local canon = rollName(who, s)
   if s.rolls[canon] then return end   -- first roll counts
   s.rolls[canon] = { value = r.value, min = r.min, max = r.max }
+  self:QueuePlusOnes()
   PEL:Fire("ROLL")
 end
 
