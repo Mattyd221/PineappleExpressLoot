@@ -2980,4 +2980,95 @@ do
   end)
   if not okVer then realprint("version check: " .. tostring(errVer)) fail = fail + 1 end
 end
+
+-- WS5: RefreshAll() coalescing, event scoping, and retryQuality() visibility guard
+do
+  local okRef, errRef = pcall(function()
+    local UIx = PEL.UI
+    local savedFrame, savedDet, savedCur, savedViews = UIx.frame, UIx.detached, UIx.current, UIx.views
+    local savedRef, savedCT = UIx.RefreshAll, C_Timer
+
+    local mainShown = false
+    local fakeMain = { IsShown = function() return mainShown end }
+    UIx.frame = fakeMain
+    UIx.detached = {}
+    UIx.views = { reserves = { tab = "By player" }, dist = { tab = "Sync" }, trades = { tab = "Tradable now" } }
+    UIx.current = "reserves"
+
+    local refreshCount = 0
+    UIx.RefreshAll = function() refreshCount = refreshCount + 1 end
+    local timers = {}
+    C_Timer = { After = function(d, fn) timers[#timers + 1] = { d = d, fn = fn } end }
+    local function flushTimers()
+      local list = timers
+      timers = {}
+      for _, t in ipairs(list) do t.fn() end
+    end
+
+    -- Negative: hidden windows schedule zero UI refreshes and zero quality retries
+    UIx._resetRefresh()
+    check("redraw: ScheduleRefresh returns false when hidden",
+      not UIx:ScheduleRefresh(0.05) and not UIx:ScheduleRefresh(0.05, "dist", "Sync"))
+    PEL:Fire("DATA")
+    PEL:Fire("ITEMINFO")
+    UIx.retryQuality()
+    flushTimers()
+    check("redraw: hidden windows execute 0 RefreshAll calls", refreshCount == 0)
+
+    -- Positive: 20 rapid ITEMINFO bursts coalesce into a single RefreshAll
+    mainShown = true
+    UIx._resetRefresh()
+    timers, refreshCount = {}, 0
+    for _ = 1, 20 do PEL:Fire("ITEMINFO") end
+    check("redraw: 20 ITEMINFO events coalesce into 1 timer before firing", #timers == 1 and refreshCount == 0)
+    flushTimers()
+    check("redraw: coalesced ITEMINFO burst triggers 1 RefreshAll", refreshCount == 1)
+
+    -- Negative: ROLL, LIVE, BAGS, VERSION do NOT rebuild unrelated open tab (Reserves)
+    timers, refreshCount = {}, 0
+    PEL:Fire("ROLL")
+    PEL:Fire("LIVE")
+    PEL:Fire("BAGS")
+    PEL:Fire("VERSION")
+    flushTimers()
+    check("redraw: ROLL/LIVE/BAGS/VERSION do not redraw Reserves tab", refreshCount == 0)
+
+    -- Positive: LIVE refreshes when dist/Sync is open; VERSION refreshes when dist/Versions is open
+    UIx.current = "dist"
+    UIx.views.dist.tab = "Sync"
+    timers, refreshCount = {}, 0
+    PEL:Fire("LIVE")
+    flushTimers()
+    check("redraw: LIVE refreshes when dist/Sync is shown", refreshCount == 1)
+
+    UIx.views.dist.tab = "Versions"
+    timers, refreshCount = {}, 0
+    PEL:Fire("LIVE")
+    flushTimers()
+    check("redraw: LIVE skipped when dist/Versions (not Sync) is shown", refreshCount == 0)
+    PEL:Fire("VERSION")
+    flushTimers()
+    check("redraw: VERSION refreshes when dist/Versions is shown", refreshCount == 1)
+
+    -- Positive: ROLE always refreshes immediately and synchronously
+    timers, refreshCount = {}, 0
+    PEL:Fire("ROLE")
+    check("redraw: ROLE refreshes synchronously before timers flush", refreshCount == 1)
+    flushTimers()
+
+    -- Positive: retryQuality schedules and refreshes when window is visible
+    timers, refreshCount = {}, 0
+    UIx._resetRefresh()
+    UIx.retryQuality()
+    check("redraw: retryQuality schedules when window is visible", #timers == 1)
+    flushTimers()
+    check("redraw: retryQuality triggers RefreshAll when visible", refreshCount == 1)
+
+    UIx._resetRefresh()
+
+    UIx.frame, UIx.detached, UIx.current, UIx.views = savedFrame, savedDet, savedCur, savedViews
+    UIx.RefreshAll, C_Timer = savedRef, savedCT
+  end)
+  if not okRef then realprint("redraw churn: " .. tostring(errRef)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

@@ -586,17 +586,19 @@ local function qualityOf(id)
   return q
 end
 -- Redraw once a second (up to 15 times) while some item colour is still unknown.
+-- Skips background timers when no addon window is shown.
 local qualityTries, qualityPending = 0, false
 function UI.retryQuality()
   if qualityPending or qualityTries >= 15 or not (C_Timer and C_Timer.After) then return end
+  if UI.HasVisibleWindow and not UI:HasVisibleWindow() then return end
   qualityPending = true
   qualityTries = qualityTries + 1
   C_Timer.After(1, function()
     qualityPending = false
-    if UI.RefreshAll then UI:RefreshAll() end
+    if UI.RefreshAll and (not UI.HasVisibleWindow or UI:HasVisibleWindow()) then UI:RefreshAll() end
   end)
 end
-function UI.resetQualityRetry() qualityTries = 0 end
+function UI.resetQualityRetry() qualityTries = 0 qualityPending = false end
 local function qualityColor(id)
   return QUALITY_RGB[qualityOf(id) or -1] or C.text
 end
@@ -4846,15 +4848,67 @@ function UI:Build()
 
   self.views, self.detached = {}, {}
 
-  PEL:On("DATA", function() UI:RefreshAll() end)
-  PEL:On("ITEMINFO", function() UI:RefreshAll() end)
+  PEL:On("DATA", function() UI:ScheduleRefresh(0.05) end)
+  PEL:On("ITEMINFO", function() UI:ScheduleRefresh(0.15) end)
   PEL:On("ROLE", function() UI:RefreshAll() end)
-  PEL:On("ROLL", function() UI:RefreshAll() end)
-  PEL:On("BAGS", function() UI:RefreshAll() end)
-  PEL:On("TRADE", function() UI:RefreshAll() end)
-  PEL:On("LIVE", function() UI:RefreshAll() end)
-  PEL:On("VERSION", function() UI:RefreshAll() end)
+  PEL:On("ROLL", function() UI:UpdateRollPill() end)
+  PEL:On("BAGS", function() UI:ScheduleRefresh(0.05, "trades", "Tradable now") end)
+  PEL:On("TRADE", function() UI:ScheduleRefresh(0.05, "trades") end)
+  PEL:On("LIVE", function() UI:ScheduleRefresh(0.05, "dist", "Sync") end)
+  PEL:On("VERSION", function() UI:ScheduleRefresh(0.05, "dist", "Versions") end)
   f:Hide()
+end
+
+function UI:HasVisibleWindow()
+  if self.frame and self.frame:IsShown() then return true end
+  for _, d in pairs(self.detached or {}) do
+    if d.frame and d.frame:IsShown() then return true end
+  end
+  return false
+end
+
+function UI:IsTabVisible(secKey, tabName)
+  if self.frame and self.frame:IsShown() and self.current == secKey then
+    local v = self.views and self.views[secKey]
+    if not tabName or (v and v.tab == tabName) then return true end
+  end
+  local d = self.detached and self.detached[secKey]
+  if d and d.frame and d.frame:IsShown() then
+    if not tabName or (d.view and d.view.tab == tabName) then return true end
+  end
+  return false
+end
+
+local refreshQueued = false
+function UI._resetRefresh() refreshQueued = false qualityPending = false qualityTries = 0 end
+function UI:ScheduleRefresh(delay, secKey, tabName)
+  if secKey then
+    if not self:IsTabVisible(secKey, tabName) then return false end
+  elseif not self:HasVisibleWindow() then
+    return false
+  end
+  if not (C_Timer and C_Timer.After) then
+    self:RefreshAll()
+    return true
+  end
+  if refreshQueued then return true end
+  refreshQueued = true
+  C_Timer.After(delay or 0.05, function()
+    refreshQueued = false
+    if UI:HasVisibleWindow() then UI:RefreshAll() end
+  end)
+  return true
+end
+
+function UI:UpdateRollPill()
+  if not (self.frame and self.frame:IsShown() and self.nav and self.nav.roll) then return end
+  local b = self.nav.roll
+  if not allowed(byKey.roll) then return end
+  if PEL.Roll and PEL.Roll.session and not PEL.Roll.session.closed then
+    b.pill:Set("Live", "red") b.pill:Show()
+  else
+    b.pill:Hide()
+  end
 end
 
 -- Who sees what. Raiders see reserves, weeks and wins; everything that runs or
