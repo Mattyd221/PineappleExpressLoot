@@ -235,6 +235,7 @@ function T:Finish()
   if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
   PEL:Fire("TRADE")
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
 end
 
 function T:OnTradeClosed()
@@ -276,6 +277,7 @@ function T:Reported(from, itemId, to)
   end
   PEL:Fire("TRADE")
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return true
 end
 

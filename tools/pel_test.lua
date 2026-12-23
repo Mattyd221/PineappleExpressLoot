@@ -3338,4 +3338,50 @@ do
   end)
   if not okWk then realprint("weekId utc: " .. tostring(errWk)) fail = fail + 1 end
 end
+
+-- WS10: Multi-step liveBackup ring buffer (3 snapshots) & fast flush on award/trade
+do
+  local okBk, errBk = pcall(function()
+    local L, R = PEL.Live, PEL.Rules
+    local savedState, savedBackups, savedBackup = PEL.state, PEL.db.liveBackups, PEL.db.liveBackup
+    local savedIG, savedIR, savedLM, savedUN, savedCT, savedGT = IsInGroup, IsInRaid, GetLootMethod, UnitName, C_Timer, GetTime
+
+    PEL.db.liveBackups, PEL.db.liveBackup = nil, nil
+    PEL.state = R.newState()
+    PEL.state.rev = 1
+    -- Mirror 4 consecutive snapshots (rev 2, 3, 4, 5): ring buffer caps at MAX_BACKUPS (3)
+    for rev = 2, 5 do
+      local doc = R.newState()
+      doc.rev = rev
+      L.mirror(doc, "MasterLooter")
+    end
+    check("backup ring: caps stored backups at 3", type(PEL.db.liveBackups) == "table" and #PEL.db.liveBackups == 3 and PEL.state.rev == 5)
+    check("backup ring: 1st undo restores rev 4", L.undo() == true and PEL.state.rev == 4 and PEL.db.liveBackup ~= nil)
+    check("backup ring: 2nd undo restores rev 3", L.undo() == true and PEL.state.rev == 3 and PEL.db.liveBackup ~= nil)
+    check("backup ring: 3rd undo restores rev 2", L.undo() == true and PEL.state.rev == 2 and PEL.db.liveBackup == nil)
+    check("backup ring: 4th undo returns false (empty)", L.undo() == false and PEL.state.rev == 2)
+
+    -- Fast flush on Awards:Add schedules short FAST_DEBOUNCE (0.5s) instead of 3s
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    UnitName = function(u) return "MasterLooter" end
+    GetLootMethod = function() return "master", 0, 1 end
+    local delays = {}
+    local fakeNow = 1000
+    GetTime = function() return fakeNow end
+    C_Timer = { After = function(d, fn) delays[#delays + 1] = { d = d, fn = fn } end }
+    PEL.state = R.newState()
+    R.addPlayer(PEL.state, "Seebo", { class = "SHAMAN" })
+    PEL:BuildNameIndex()
+    PEL.Awards:Add("Seebo", 8888, "MS", "armor")
+    local hasFast = false
+    for _, x in ipairs(delays) do if x.d <= L.FAST_DEBOUNCE + 0.1 then hasFast = true end end
+    check("fast flush: Awards:Add schedules short fast-debounce live sync", hasFast)
+
+    PEL.state, PEL.db.liveBackups, PEL.db.liveBackup = savedState, savedBackups, savedBackup
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, C_Timer, GetTime = savedIG, savedIR, savedLM, savedUN, savedCT, savedGT
+    PEL:BuildNameIndex()
+  end)
+  if not okBk then realprint("backup ring: " .. tostring(errBk)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

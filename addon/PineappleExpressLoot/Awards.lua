@@ -77,6 +77,7 @@ function A:Add(name, itemId, kind, category, note)
   e.category, e.field, e.winsWeek = category, winField(kind, category), state.winsWeek
   PEL:Audit("award", { id = e.id, player = canon, item = itemId, kind = kind })
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return e
 end
 
@@ -121,6 +122,7 @@ function A:Void(e)
   e.void = true
   PEL:Audit("void", { id = e.id, player = e.name })
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return true
 end
 

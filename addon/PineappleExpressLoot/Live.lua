@@ -36,6 +36,8 @@ L.staleHold = nil          -- { peer, peerInfo, mine, at } when login probe sees
 L.staleBlocked = nil       -- { from, incoming, mine, at } when receiver rejects an older snapshot
 L.recoveringFrom = nil     -- officer name the ML explicitly asked for a recovery backup
 L.PROBE_SECONDS = 2.5
+L.MAX_BACKUPS = 3
+L.FAST_DEBOUNCE = 0.5
 L._mirroring = false
 L._suppressRev = false
 
@@ -208,8 +210,8 @@ end
 -- Wait for changes to settle, then send once.
 -- Only the real ML in a group (or solo edits outside a group) advance state.rev,
 -- and only when shared loot state actually changed (personal prefs also fire DATA).
-local dirtyAt, lastRevPrint
-function L.changed()
+local dirtyAt, dirtyDelay, lastRevPrint
+function L.changed(delay)
   if L._mirroring then return end
   if not L._suppressRev and PEL.state and (not inGroup() or PEL:RealMasterLooter()) then
     local fp = select(2, encoded())
@@ -220,16 +222,24 @@ function L.changed()
     end
   end
   if not inGroup() or not PEL:RealMasterLooter() or L.staleHold then return end
+  local wait = delay or DEBOUNCE
   dirtyAt = now()
+  dirtyDelay = wait
   if C_Timer and C_Timer.After then
-    C_Timer.After(DEBOUNCE + 0.1, function()
-      if dirtyAt and now() - dirtyAt >= DEBOUNCE then
+    C_Timer.After(wait + 0.05, function()
+      if dirtyAt and now() - dirtyAt >= (dirtyDelay or wait) then
         dirtyAt = nil
+        dirtyDelay = nil
         local ok, err = pcall(L.send)
         if not ok then PEL:Print("Live update could not be sent: " .. tostring(err)) end
       end
     end)
   end
+end
+
+-- Shorter debounce after high-value raid events (awards, voids, completed trades).
+function L.flushSoon()
+  L.changed(L.FAST_DEBOUNCE)
 end
 
 -- Probe authorized officers in the group before auto-broadcasting on login,
@@ -317,7 +327,12 @@ function L.mirror(doc, from, take)
   local st = PEL.state
   local backup = {}
   for _, k in ipairs(KEYS) do backup[k] = st[k] end
-  db().liveBackup = { at = time(), data = backup }
+  local snap = { at = time(), data = backup }
+  local stack = db().liveBackups
+  if type(stack) ~= "table" then stack = {} db().liveBackups = stack end
+  stack[#stack + 1] = snap
+  while #stack > L.MAX_BACKUPS do table.remove(stack, 1) end
+  db().liveBackup = snap
   local theirs = partPrints(doc)
   for _, k in ipairs(KEYS) do
     if not take or take[k] then
@@ -358,10 +373,17 @@ function L.mirror(doc, from, take)
 end
 
 function L.undo()
-  local b = db().liveBackup
+  local stack = db().liveBackups
+  local b
+  if type(stack) == "table" and #stack > 0 then
+    b = table.remove(stack)
+    db().liveBackup = stack[#stack]
+  else
+    b = db().liveBackup
+    db().liveBackup = nil
+  end
   if not b then return false end
   for k, v in pairs(b.data) do PEL.state[k] = v end
-  db().liveBackup = nil
   db().liveFingerprint = nil
   L._mirroring = true
   PEL:Fire("DATA")
