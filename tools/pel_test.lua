@@ -16,7 +16,7 @@ _G.date = os.date; _G.time = os.time
 local printed = {}
 local realprint = print
 print = function(...) printed[#printed+1] = table.concat({...}, " ") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -2649,5 +2649,415 @@ do
     PEL:CheckGroupOverride(true)
   end)
   if not okSec then realprint("role gates: " .. tostring(errSec)) fail = fail + 1 end
+end
+
+-- Raid Drops Tracker: positive and negative tests
+do
+  local okDr, errDr = pcall(function()
+    local D, B, R, L, S = PEL.Drops, PEL.Bags, PEL.Rules, PEL.Live, PEL.Sync
+    local savedState = PEL.state
+    local savedSeen = PEL.db.dropSeen
+    local savedDropCfg = PEL.db.settings.drops
+    local savedRole = PEL.db.roleOverride
+    local savedGlobals = {
+      IsInGroup = IsInGroup, IsInRaid = IsInRaid, GetLootMethod = GetLootMethod,
+      GetInstanceInfo = GetInstanceInfo, GetRealZoneText = GetRealZoneText,
+      GetNumSavedInstances = GetNumSavedInstances, GetSavedInstanceInfo = GetSavedInstanceInfo,
+      RequestRaidInfo = RequestRaidInfo, InCombatLockdown = InCombatLockdown,
+      GetNumLootItems = GetNumLootItems, LootSlotHasItem = LootSlotHasItem,
+      GetLootSlotLink = GetLootSlotLink, GetLootSlotInfo = GetLootSlotInfo,
+      GetLootSourceInfo = GetLootSourceInfo, GetMasterLootCandidate = GetMasterLootCandidate,
+      GiveMasterLoot = GiveMasterLoot, UnitName = UnitName, UnitExists = UnitExists,
+      UnitClassification = UnitClassification, UnitIsDead = UnitIsDead,
+      issecretvalue = _G.issecretvalue,
+    }
+
+    local function freshState()
+      PEL.state = R.newState()
+      PEL.db.state = PEL.state
+      PEL.db.dropSeen = {}
+      PEL.db.settings.drops = nil
+      D._reset()
+      R.addPlayer(PEL.state, "Alice", { class = "MAGE" })
+      R.addPlayer(PEL.state, "Bob", { class = "PRIEST" })
+      R.addPlayer(PEL.state, "Banker", { class = "WARRIOR" })
+      PEL:BuildNameIndex()
+    end
+
+    freshState()
+    local t0 = 1797811200  -- 2026-12-21 00:00:00 UTC
+
+    -- 1. Positive: 2 identical epic items off one boss -> 2 distinct drop entries
+    local bossGuid = "Creature-0-1-409-1-11502-0001"
+    local map1, added1 = D:RecordCorpse({
+      { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { bossGuid, 1 } },
+      { slot = 2, itemId = 18803, quality = 4, qty = 1, sources = { bossGuid, 1 } },
+      { slot = 3, itemId = 18814, quality = 4, qty = 1, sources = { bossGuid, 1 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "481920", boss = "Ragnaros", now = t0, day = "2026-12-21" })
+    check("drops: 2 identical boss epics record 2 distinct entries + 3rd item",
+      added1 == 3 and #PEL.state.drops == 3
+      and map1[1] and map1[2] and map1[1].id ~= map1[2].id
+      and map1[1].item == 18803 and map1[2].item == 18803 and map1[3].item == 18814)
+
+    -- 2. Negative: corpse re-open after looting slot 1 (remaining items shift to slots 1 and 2) -> 0 new drops
+    local _, addedReopen = D:RecordCorpse({
+      { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { bossGuid, 1 } },
+      { slot = 2, itemId = 18814, quality = 4, qty = 1, sources = { bossGuid, 1 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "481920", boss = "Ragnaros", now = t0 + 15, day = "2026-12-21" })
+    check("drops: re-opening corpse with shifted slots adds 0 duplicates", addedReopen == 0 and #PEL.state.drops == 3)
+
+    -- 3. Positive & Negative: stacked drop (3x) records qty=3; re-open with 1x remaining adds 0
+    local stackGuid = "Creature-0-1-409-1-11502-0002"
+    local _, addedStack = D:RecordCorpse({
+      { slot = 1, itemId = 18562, quality = 4, qty = 3, sources = { stackGuid, 3 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "481920", boss = "Trash", now = t0 + 30, day = "2026-12-21" })
+    local _, addedStackRe = D:RecordCorpse({
+      { slot = 1, itemId = 18562, quality = 4, qty = 1, sources = { stackGuid, 1 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "481920", boss = "Trash", now = t0 + 40, day = "2026-12-21" })
+    check("drops: stacked 3x item records qty=3 and re-open with 1x adds 0",
+      addedStack == 1 and addedStackRe == 0 and PEL.state.drops[4].qty == 3 and PEL.state.drops[4].boss == "Trash")
+
+    -- 4. Positive: AoE multi-corpse loot (2 different mob GUIDs dropping same itemId) -> both recorded
+    local _, addedAoe = D:RecordCorpse({
+      { slot = 1, itemId = 17076, quality = 4, qty = 1, sources = { "Creature-trash-1", 1 } },
+      { slot = 2, itemId = 17076, quality = 4, qty = 1, sources = { "Creature-trash-2", 1 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "481920", boss = "Trash", now = t0 + 60, day = "2026-12-21" })
+    check("drops: AoE loot from 2 distinct corpse GUIDs records both drops", addedAoe == 2 and #PEL.state.drops == 6)
+
+    -- 5. Positive & Negative: 1-to-1 outcome matching for duplicate boss drops + voided awards
+    local d1, d2 = PEL.state.drops[1], PEL.state.drops[2]
+    local awards = {
+      { id = 1, t = t0 + 50, name = "Alice", item = 18803, kind = "MS", type = "win", void = true }, -- voided: must not match
+      { id = 2, t = t0 + 60, name = "Alice", item = 18803, kind = "MS", type = "win" },
+    }
+    local held = { { itemId = 18803, left = 3600, by = "MasterLooter" } }
+    local out1 = D.resolveOutcomes({ d1, d2 }, awards, held, t0 + 120)
+    check("drops outcomes: 1st copy awarded to Alice (void ignored), 2nd copy in ML bags",
+      out1[d1.id].status == "awarded" and out1[d1.id].who == "Alice"
+      and out1[d2.id].status == "held" and out1[d2.id].by == "MasterLooter")
+    awards[#awards + 1] = { id = 3, t = t0 + 180, name = "Bob", item = 18803, kind = "RESERVE", type = "win" }
+    local out2 = D.resolveOutcomes({ d1, d2 }, awards, {}, t0 + 200)
+    check("drops outcomes: 2nd award maps 1-to-1 to 2nd copy (Bob)",
+      out2[d1.id].who == "Alice" and out2[d2.id].status == "awarded" and out2[d2.id].who == "Bob")
+
+    -- 6. Positive & Negative: quality (Epic+ default), soft-reserved exception, trash toggle, non-raid dungeon ignored
+    freshState()
+    PEL.state.active["Alice"] = { [9001] = true }  -- Alice soft-reserved Rare item 9001
+    local _, addedFilter = D:RecordCorpse({
+      { slot = 1, itemId = 9001, quality = 3, qty = 1, sources = { "C-q-1", 1 } }, -- Rare but reserved -> KEEP
+      { slot = 2, itemId = 9002, quality = 3, qty = 1, sources = { "C-q-1", 1 } }, -- Rare not reserved -> SKIP
+      { slot = 3, itemId = 9003, quality = 2, qty = 1, sources = { "C-q-1", 1 } }, -- Uncommon not reserved -> SKIP
+      { slot = 4, itemId = 9004, quality = 4, qty = 1, sources = { "C-q-1", 1 } }, -- Epic -> KEEP
+    }, { zone = "Blackwing Lair", instType = "raid", lockout = "99001", boss = "Razorgore", now = t0, day = "2026-12-21" })
+    check("drops filter: default Epic+ keeps Epic and reserved Rare, skips unreserved Rare/Green",
+      addedFilter == 2 and PEL.state.drops[1].item == 9001 and PEL.state.drops[2].item == 9004)
+
+    -- Negative: non-raid dungeon ignored
+    local _, addedDung = D:RecordCorpse({
+      { slot = 1, itemId = 9005, quality = 4, qty = 1, sources = { "C-d-1", 1 } },
+    }, { zone = "Stratholme", instType = "party", boss = "Baron Rivendare", now = t0, day = "2026-12-21" })
+    check("drops filter: 5-man dungeon drops ignored", addedDung == 0)
+
+    -- Negative: includeTrash=false skips non-reserved trash epics
+    D.set("includeTrash", false)
+    local _, addedNoTrash = D:RecordCorpse({
+      { slot = 1, itemId = 9006, quality = 4, qty = 1, sources = { "C-t-1", 1 } },
+    }, { zone = "Blackwing Lair", instType = "raid", lockout = "99001", boss = "Trash", now = t0 + 10, day = "2026-12-21" })
+    check("drops filter: includeTrash=false skips non-reserved trash epics", addedNoTrash == 0)
+    D.set("includeTrash", true)
+
+    -- 7. Positive & Negative: auto-loot tagging out of combat + combat-lockdown taint protection
+    freshState()
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    GetLootMethod = function() return "master", 0, 1 end
+    UnitName = function(u) return u == "player" and "MasterLooter" or "Lucifron" end
+    UnitExists = function() return true end
+    UnitClassification = function() return "worldboss" end
+    UnitIsDead = function() return true end
+    GetInstanceInfo = function() return "Molten Core", "raid" end
+    GetNumSavedInstances = function() return 1 end
+    GetSavedInstanceInfo = function() return "Molten Core", 777111, 86400, 1, true, false, 0, true end
+    GetNumLootItems = function() return 2 end
+    LootSlotHasItem = function() return true end
+    GetLootSlotLink = function(i)
+      return i == 1 and "|cffa335ee|Hitem:18803::::::::|h[Finkle's Lava Dredger]|h|r"
+                   or "|cffa335ee|Hitem:18814::::::::|h[Choker of the Fire Lord]|h|r"
+    end
+    GetLootSlotInfo = function() return nil, "Item", 1, nil, 4 end
+    GetLootSourceInfo = function() return "Creature-boss-combat-1", 1 end
+    GetMasterLootCandidate = function(_, idx) if idx == 1 then return "Banker" end end
+    local gaveCalls = 0
+    GiveMasterLoot = function() gaveCalls = gaveCalls + 1 end
+    local raidInfoCalls = 0
+    RequestRaidInfo = function() raidInfoCalls = raidInfoCalls + 1 end
+    local dropEvents = 0
+    PEL:On("DROPS", function() dropEvents = dropEvents + 1 end)
+
+    B.settings().autoEnabled = true
+    B.settings().autoRules = { { id = 1, enabled = true, itemId = 18803, target = "Banker" } }
+    B.settings().prefs.postLoot = false
+
+    -- Negative (in combat): GiveMasterLoot skipped, RequestRaidInfo and DROPS flush deferred until PLAYER_REGEN_ENABLED
+    InCombatLockdown = function() return true end
+    D:OnEncounterEnd("Lucifron", 1)
+    B:OnLootOpened()
+    local stInCombat = D._state()
+    check("drops combat: in combat skips GiveMasterLoot, defers RequestRaidInfo and DROPS flush",
+      gaveCalls == 0 and raidInfoCalls == 0 and dropEvents == 0
+      and stInCombat.pendingRaidInfo == true and stInCombat.pendingFlush == true
+      and #PEL.state.drops == 2 and PEL.state.drops[1].auto == nil)
+
+    -- Positive: leaving combat flushes deferred RequestRaidInfo and DROPS event
+    InCombatLockdown = function() return false end
+    D:OnCombatEnd()
+    check("drops combat: PLAYER_REGEN_ENABLED flushes deferred raidInfo and DROPS event",
+      raidInfoCalls == 1 and dropEvents >= 1 and not D._state().pendingFlush and not D._state().pendingRaidInfo)
+
+    -- Positive (out of combat): auto-loot runs and tags drop.auto = "Banker"
+    GetLootSourceInfo = function() return "Creature-boss-ooc-2", 1 end
+    B:OnLootOpened()
+    local taggedDrop = PEL.state.drops[3]
+    local untaggedDrop = PEL.state.drops[4]
+    local oAuto = D.resolveOutcomes({ taggedDrop, untaggedDrop }, {}, {}, time())
+    check("drops auto-loot: out of combat auto-loots and tags drop.auto = Banker",
+      gaveCalls == 1 and taggedDrop.auto == "Banker" and untaggedDrop.auto == nil
+      and oAuto[taggedDrop.id].status == "auto" and oAuto[untaggedDrop.id].status == "unclaimed")
+
+    -- 8. Negative: secret values from WoW 1.60/12.0+ skipped cleanly without error
+    local beforeSecret = #PEL.state.drops
+    _G.issecretvalue = function() return true end
+    local okSecLoot = pcall(function()
+      D:OnEncounterEnd("SecretBoss", 1)
+      B:OnLootOpened()
+    end)
+    _G.issecretvalue = savedGlobals.issecretvalue
+    check("drops secret guard: secret values skipped with zero errors and 0 corrupted drops",
+      okSecLoot and #PEL.state.drops == beforeSecret)
+
+    -- 9. Positive: UPDATE_INSTANCE_INFO backfill + multi-day lockout grouping + byBoss chronological order with Trash last
+    freshState()
+    local nowB = 1797811200
+    GetInstanceInfo = function() return "Molten Core", "raid" end
+    GetNumSavedInstances = function() return 0 end -- not assigned yet on first boss kill
+    D:RecordCorpse({
+      { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { "C-bf-1", 1 } },
+    }, { zone = "Molten Core", instType = "raid", boss = "Lucifron", now = nowB, day = "2026-12-21" })
+    check("drops backfill: initial first-boss drop starts with lockout=nil", PEL.state.drops[1].lockout == nil)
+
+    GetNumSavedInstances = function() return 1 end
+    GetSavedInstanceInfo = function() return "Molten Core", 555001, 604800, 1, true, false, 0, true end
+    local backfilled = D:BackfillLockout(nowB + 5)
+    check("drops backfill: UPDATE_INSTANCE_INFO backfills lockoutId onto recent drop",
+      backfilled == 1 and PEL.state.drops[1].lockout == "555001")
+
+    -- Add Trash drop earlier + Magmadar drop on next calendar day within same lockout + older BWL lockout
+    D:RecordCorpse({
+      { slot = 1, itemId = 17076, quality = 4, qty = 1, sources = { "C-bf-t", 1 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "555001", boss = "Trash", now = nowB + 10, day = "2026-12-21" })
+    D:RecordCorpse({
+      { slot = 1, itemId = 18814, quality = 4, qty = 1, sources = { "C-bf-2", 1 } },
+    }, { zone = "Molten Core", instType = "raid", lockout = "555001", boss = "Magmadar", now = nowB + 90000, day = "2026-12-22" })
+    D:RecordCorpse({
+      { slot = 1, itemId = 19364, quality = 4, qty = 1, sources = { "C-bf-3", 1 } },
+    }, { zone = "Blackwing Lair", instType = "raid", lockout = "444001", boss = "Nefarian", now = nowB - 86400, day = "2026-12-20" })
+
+    local lockouts = D.lockouts(PEL.state.drops)
+    check("drops lockouts: groups newest-first with multi-day dateText",
+      #lockouts == 2 and lockouts[1].lockout == "555001" and #lockouts[1].days == 2
+      and lockouts[1].dateText == "Dec 21-22" and lockouts[1].count == 3 and lockouts[2].lockout == "444001")
+
+    local bosses = D.byBoss(lockouts[1].drops)
+    check("drops byBoss: orders bosses chronologically (Lucifron -> Magmadar) with Trash last",
+      #bosses == 3 and bosses[1].boss == "Lucifron" and bosses[2].boss == "Magmadar" and bosses[3].boss == "Trash")
+
+    -- 10. Positive: Raider visibility + Live.lua mirror + PXL1 Sync round-trip + headless UI render
+    PEL.db.roleOverride = "raider"
+    IsInGroup = function() return false end
+    local dropSec = PEL.UI.section("drops")
+    check("drops access: Raid Drops top-level section and Lockouts tab visible to raiders",
+      dropSec ~= nil and PEL.UI.allowed(dropSec) == true and PEL.UI.tabAllowed(dropSec, "Lockouts") == true)
+
+    -- Live sync payload includes drops
+    local exported = S.export()
+    local parsed, pErr = S.parse(exported)
+    check("drops sync: PXL1 export/parse preserves all drops", parsed ~= nil and #(parsed.drops or {}) == 4, tostring(pErr))
+
+    -- Re-importing identical export produces 0 dropAdds; clearing local drops and importing restores all 4
+    PEL.db.roleOverride = "officer"
+    local dSame = S.diff(parsed)
+    check("drops sync: diff against self reports 0 dropAdds", dSame.dropAdds == 0)
+    PEL.state.drops = {}
+    local dAdd = S.diff(parsed)
+    S.resolveAll(dAdd, "mine")
+    local okImp = S.apply(parsed, dAdd)
+    check("drops sync: import restores all 4 drops without loss", okImp and dAdd.dropAdds == 4 and #PEL.state.drops == 4)
+
+    -- Live mirror copies drops to raider
+    local mlDoc = S.snapshot()
+    PEL.state.drops = {}
+    L.mirror(mlDoc, "MasterLooter")
+    check("drops live: Live.mirror replicates state.drops to raider", #PEL.state.drops == 4)
+
+    -- Headless UI builds & renders Raid Drops two-panel view cleanly
+    local okUi, errUi = pcall(function()
+      PEL.UI:Select("drops", "Lockouts")
+      PEL.UI:RefreshAll()
+    end)
+    check("drops ui: two-panel Raid Drops view builds and refreshes cleanly", okUi, tostring(errUi))
+
+    -- ClearLockout restricted to ML (negative for raider, positive for ML)
+    PEL.db.roleOverride = "raider"
+    local okClR = D:ClearLockout(lockouts[2].key)
+    check("drops clear: plain raider cannot clear lockout", okClR == false and #PEL.state.drops == 4)
+    PEL.db.roleOverride = "officer"
+    local okClM, nCl = D:ClearLockout(lockouts[2].key)
+    check("drops clear: master looter can clear selected lockout", okClM == true and nCl == 1 and #PEL.state.drops == 3)
+
+    -- 11. Positive: Pruning cap enforces MAX_DROPS
+    local big = { drops = {} }
+    local nowP = time()
+    for i = 1, D.MAX_DROPS + 25 do
+      big.drops[i] = { id = i, t = nowP - (D.MAX_DROPS + 25 - i), item = 18803, zone = "MC", boss = "Rag" }
+    end
+    local pruned = D.prune(big, nowP)
+    check("drops prune: caps stored drops at MAX_DROPS keeping newest",
+      pruned == 25 and #big.drops == D.MAX_DROPS and big.drops[#big.drops].id == D.MAX_DROPS + 25)
+
+    -- 12. Mid-corpse ML swap + instant PXLD broadcast + officer catch-up + Live union-merge + tombstones
+    do
+      local savedSend = D.send
+      local savedNGM, savedRRI = GetNumGroupMembers, GetRaidRosterInfo
+      local savedIGuild, savedGGI = IsInGuild, GetGuildInfo
+      local wire = {}
+      D.send = function(msg) wire[#wire + 1] = msg return true end
+
+      IsInGroup = function() return true end
+      IsInRaid = function() return true end
+      IsInGuild = function() return true end
+      GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      GetNumGroupMembers = function() return 3 end
+      local curML = "MLOne"
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "MLOne", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", curML == "MLOne" end
+        if i == 2 then return "MLTwo", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", curML == "MLTwo" end
+        return "PlainRaider", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+      end
+
+      -- ML #1 opens boss corpse with 2x 18803 + 1x 18814 and broadcasts instant PXLD D; messages
+      freshState()
+      UnitName = function() return "MLOne" end
+      GetLootMethod = function() return "master", 0, 1 end
+      local swapGuid = "Creature-0-1-409-1-11502-SWAP"
+      local swapT = time() - 30
+      local _, nSwap, entriesSwap = D:RecordCorpse({
+        { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+        { slot = 2, itemId = 18803, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+        { slot = 3, itemId = 18814, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+      }, { zone = "Molten Core", instType = "raid", lockout = "600001", boss = "Ragnaros", now = swapT, day = "2026-12-22" })
+      wire = {}
+      local nSent = D:Broadcast(entriesSwap)
+      check("drops swap: ML1 broadcasts 3 instant PXLD D; messages with deterministic uid/src",
+        nSwap == 3 and nSent == 3 and #wire == 3 and entriesSwap[1].src ~= nil and entriesSwap[1].uid ~= entriesSwap[2].uid)
+
+      -- Switch perspective to ML #2 (currently officer with empty state & empty local dropSeen)
+      local ml1Msgs = wire
+      wire = {}
+      freshState()
+      UnitName = function() return "MLTwo" end
+      GetLootMethod = function() return "master", nil, 1 end -- MLOne is still ML
+
+      -- Negative: spoofed D; from PlainRaider is rejected
+      local okSpoofD = D:OnAddon(ml1Msgs[1], "PlainRaider")
+      check("drops pxld: spoofed D; from plain raider rejected", okSpoofD == false and #PEL.state.drops == 0)
+
+      -- Positive: real MLOne's D; messages populate MLTwo's state.drops immediately
+      for _, msg in ipairs(ml1Msgs) do D:OnAddon(msg, "MLOne") end
+      check("drops pxld: MLTwo receives all 3 drops instantly from MLOne", #PEL.state.drops == 3)
+
+      -- Now ML swaps mid-corpse to MLTwo; MLOne already looted 1x 18803, so corpse has [18803, 18814] left.
+      -- MLTwo's local PEL.db.dropSeen is EMPTY, yet state.drops src high-water count prevents duplicates!
+      curML = "MLTwo"
+      GetLootMethod = function() return "master", 0, 2 end
+      PEL.db.dropSeen = {}
+      local _, addedAfterSwap = D:RecordCorpse({
+        { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+        { slot = 2, itemId = 18814, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+      }, { zone = "Molten Core", instType = "raid", lockout = "600001", boss = "Ragnaros", now = swapT + 20, day = "2026-12-22" })
+      check("drops swap: mid-corpse ML2 re-open with empty local dropSeen adds 0 duplicates",
+        addedAfterSwap == 0 and #PEL.state.drops == 3)
+
+      -- Mid-raid ML catch-up (Q; -> B; / BC;):
+      -- Officer (MLOne) has the 3 drops + a clear tombstone; new ML (MLTwo) has empty drops and sends Q;
+      local officerDrops = PEL.state.drops
+      local officerClears = { ["Onyxia's Lair#123"] = swapT - 10 }
+      freshState()
+      -- MLTwo requests catch-up
+      wire = {}
+      check("drops catchup: newly promoted MLTwo sends Q; request", D:RequestCatchUp() == true and #wire == 1 and wire[1]:sub(1, 2) == "Q;")
+      local qMsg = wire[1]
+
+      -- Officer (MLOne) receives Q; (first verify spoofed Q from PlainRaider is ignored)
+      PEL.state.drops = officerDrops
+      PEL.state.dropClears = officerClears
+      UnitName = function() return "MLOne" end
+      GetLootMethod = function() return "master", nil, 2 end -- MLTwo is now ML
+      wire = {}
+      D:OnAddon(qMsg, "PlainRaider")
+      check("drops catchup: officer ignores spoofed Q; from plain raider", #wire == 0)
+      D:OnAddon(qMsg, "MLTwo")
+      check("drops catchup: officer replies with B; drops and BC; clear tombstones", #wire == 4)
+      local bMsgs = wire
+
+      -- MLTwo receives officer's B;/BC; (first verify spoofed B; from PlainRaider is rejected)
+      freshState()
+      UnitName = function() return "MLTwo" end
+      GetLootMethod = function() return "master", 0, 2 end
+      check("drops catchup: MLTwo rejects spoofed B; from plain raider", D:OnAddon(bMsgs[1], "PlainRaider") == false and #PEL.state.drops == 0)
+      for _, msg in ipairs(bMsgs) do D:OnAddon(msg, "MLOne") end
+      check("drops catchup: MLTwo recovers all 3 drops and clear tombstone from officer",
+        #PEL.state.drops == 3 and PEL.state.dropClears["Onyxia's Lair#123"] == swapT - 10)
+
+      -- Union-merge in Live.mirror: stale ML snapshot missing 2 drops does NOT wipe local drops
+      local staleDoc = S.snapshot()
+      staleDoc.drops = { staleDoc.drops[1] } -- stale ML only has 1 of the 3 drops
+      L.mirror(staleDoc, "MLTwo")
+      check("drops union-merge: Live.mirror with stale 1-drop snapshot preserves all 3 local drops",
+        #PEL.state.drops == 3)
+
+      -- ClearLockout tombstone propagates via Live.mirror and prevents resurrection, while undo restores cleanly
+      local clearedDoc = S.snapshot()
+      clearedDoc.drops = {}
+      clearedDoc.dropClears = { ["Molten Core#600001"] = swapT + 100 }
+      L.mirror(clearedDoc, "MLTwo")
+      check("drops tombstone: Live.mirror with dropClears removes cleared lockout drops", #PEL.state.drops == 0)
+      -- Re-receiving an older snapshot with those drops does NOT resurrect them
+      L.mirror(staleDoc, "MLTwo")
+      check("drops tombstone: older snapshot does not resurrect cleared lockout", #PEL.state.drops == 0)
+      -- Live.undo restores pre-mirror state cleanly
+      check("drops undo: Live.undo restores pre-clear drops", L.undo() == true)
+
+      -- Secret PXLD message skipped safely
+      _G.issecretvalue = function() return true end
+      local okSecMsg = pcall(D.OnAddon, D, ml1Msgs[1], "MLOne")
+      _G.issecretvalue = savedGlobals.issecretvalue
+      check("drops pxld: secret addon message skipped without error", okSecMsg)
+
+      D.send = savedSend
+      GetNumGroupMembers, GetRaidRosterInfo = savedNGM, savedRRI
+      IsInGuild, GetGuildInfo = savedIGuild, savedGGI
+    end
+
+    -- Restore globals & state
+    PEL.state = savedState
+    PEL.db.state = savedState
+    PEL.db.dropSeen = savedSeen
+    PEL.db.settings.drops = savedDropCfg
+    PEL.db.roleOverride = savedRole
+    for k, v in pairs(savedGlobals) do _G[k] = v end
+    D._reset()
+    PEL:BuildNameIndex()
+  end)
+  if not okDr then realprint("raid drops: " .. tostring(errDr)) fail = fail + 1 end
 end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

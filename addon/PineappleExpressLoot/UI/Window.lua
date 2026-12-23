@@ -610,10 +610,10 @@ local function itemTexture(id)
   return (info and info.icon) or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 -- Item tooltip on hover. Takes an item id or an item link.
-local function showItemTip(owner, ref)
+local function showItemTip(owner, ref, anchor)
   if not ref or not GameTooltip then return end
   local link = type(ref) == "string" and ref:find("|H", 1, true) and ref or ("item:" .. tostring(ref))
-  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
   local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link)
   if ok then GameTooltip:Show() else GameTooltip:Hide() end
 end
@@ -721,7 +721,7 @@ local function newList(parent, cols, bottom, opts)
     hit:SetScript("OnClick", function() if list.onClick then list.onClick(i, list.rowsData and list.rowsData[i]) end end)
     hit:SetScript("OnEnter", function(self)
       if r.kind == "row" and list.onClick then setColor(r.bg, { 0.110, 0.114, 0.110, 1 }) end
-      if r.itemRef then showItemTip(self, r.itemRef) end
+      if r.itemRef then showItemTip(self, r.itemRef, opts.tipAnchor) end
     end)
     hit:SetScript("OnLeave", function() setColor(r.bg, r.base or { 0, 0, 0, 0 }) hideTip() end)
     r.hit = hit
@@ -2493,6 +2493,7 @@ local function faqBlocks()
   qa("What if two people roll the same number?", "The master looter settles it with a re-roll between the tied players.")
   qa("I won an item but didn't get it.", "If it wasn't handed to you from the loot window, the master looter trades it to you. Loot can only be traded for 4 hours after it drops, so stay nearby or whisper the master looter.")
   qa("Where can I see who won what?", "Distribution > Last Wins, All Awards and Roll History.")
+  qa("Where can I see what dropped during a raid?", "Open Raid Drops in the sidebar, pick a raid lockout on the left, and browse every tracked drop broken out by boss on the right.")
   qa("Who decides the rules?", "The officers. Only the master looter can change them in the addon, and every change is logged.")
   qa("I have an idea to improve this.", "Talk to an officer. Bring evidence, and be willing to hear them out too.")
   return o
@@ -2501,6 +2502,235 @@ end
 UI.rulesBlocks, UI.faqBlocks = rulesBlocks, faqBlocks
 B["rules/Loot rules"] = function(p) return docPage(p, rulesBlocks) end
 B["rules/FAQ"] = function(p) return docPage(p, faqBlocks) end
+
+-- Raid Drops: two-panel master-detail view for all raiders.
+-- Left panel lists raid lockouts (instance, lockout ID, date, drop count);
+-- right panel shows every tracked drop for that lockout broken out by boss.
+B["drops/Lockouts"] = function(p)
+  local Drops = PEL.Drops
+  local left = CreateFrame("Frame", nil, p)
+  left:SetPoint("TOPLEFT", 0, 0)
+  left:SetPoint("BOTTOMLEFT", 0, 30)
+  left:SetWidth(280)
+  local lockoutList = newList(left, {
+    { "Raid / Lockout", 0, 152 },
+    { "Date", 156, 72 },
+    { "#", 230, 22, "RIGHT" },
+  }, 0, { rowH = 42 })
+
+  local right = CreateFrame("Frame", nil, p)
+  right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
+  right:SetPoint("BOTTOMRIGHT", 0, 30)
+
+  local topBar = CreateFrame("Frame", nil, right)
+  topBar:SetPoint("TOPLEFT", 0, 0)
+  topBar:SetPoint("TOPRIGHT", 0, 0)
+  topBar:SetHeight(30)
+
+  local title = label(topBar, 13, C.text)
+  setFont(title, 13, true)
+  title:SetPoint("LEFT", 0, 0)
+  title:SetWidth(235)
+  title:SetWordWrap(false)
+
+  local selectedKey = nil
+  local selectedDay = "ALL"
+  local shownLockouts = {}
+  local searchText = ""
+
+  local refresh
+
+  local dayDrop = dropdown(topBar, 98, 24, function()
+    local opts = { { value = "ALL", text = "All days" } }
+    local cur
+    for _, lo in ipairs(shownLockouts) do if lo.key == selectedKey then cur = lo break end end
+    for _, day in ipairs(cur and cur.days or {}) do
+      opts[#opts + 1] = { value = day, text = Drops.formatDay(day) }
+    end
+    return opts
+  end, function(v)
+    selectedDay = v or "ALL"
+    if refresh then refresh() end
+  end)
+  dayDrop:SetValue("ALL")
+  dayDrop:Hide()
+
+  local search = inputBox(topBar, 132)
+  search:SetPoint("RIGHT", 0, 0)
+  local searchHint = label(search, 12, C.muted)
+  searchHint:SetPoint("LEFT", 8, 0)
+  searchHint:SetText("Search...")
+  search:SetScript("OnTextChanged", function(self)
+    local raw = self:GetText() or ""
+    if raw == "" then searchHint:Show() else searchHint:Hide() end
+    searchText = raw:lower():gsub("^%s+", ""):gsub("%s+$", "")
+    if refresh then refresh() end
+  end)
+  dayDrop:SetPoint("RIGHT", search, "LEFT", -8, 0)
+
+  local clearBtn = confirmButton(p, "Clear lockout...", 112, 24, function()
+    if not selectedKey or not Drops then return end
+    local ok, n = Drops:ClearLockout(selectedKey)
+    if ok then
+      PEL:Print("Cleared " .. n .. (n == 1 and " raid drop." or " raid drops."))
+      selectedKey = nil
+      selectedDay = "ALL"
+    end
+  end)
+  clearBtn:SetPoint("BOTTOMRIGHT", 0, 2)
+  clearBtn.text:SetTextColor(C.red[1], C.red[2], C.red[3])
+
+  local lootHolder = CreateFrame("Frame", nil, right)
+  lootHolder:SetPoint("TOPLEFT", 0, -34)
+  lootHolder:SetPoint("BOTTOMRIGHT", 0, 0)
+  local lootList = newList(lootHolder, {
+    { "Item", 0, 265 },
+    { "Status / Winner", 272, 200 },
+  }, 0, { rowH = 40, icon = true, tipAnchor = "ANCHOR_CURSOR" })
+
+  local foot = label(p, 12, C.muted)
+  foot:SetPoint("BOTTOMLEFT", 0, 6)
+  foot:SetText("Recorded automatically when the master looter opens raid loot and synced live to the raid.")
+
+  lockoutList.onClick = function(i)
+    local lo = shownLockouts[i]
+    if lo then
+      selectedKey = lo.key
+      selectedDay = "ALL"
+      dayDrop:SetValue("ALL")
+      if refresh then refresh() end
+    end
+  end
+
+  local function formatOutcome(o)
+    if not o then return hex(C.muted) .. "Not awarded|r" end
+    if o.status == "awarded" then
+      local pl = PEL.state and PEL.state.players and PEL.state.players[o.who]
+      return classColor(pl and pl.class) .. tostring(o.who) .. "|r  " .. hex(C.muted) .. kindText(o.kind) .. "|r"
+    elseif o.status == "auto" then
+      return hex(C.muted) .. "Auto-looted to " .. tostring(o.who) .. "|r"
+    elseif o.status == "held" then
+      local tText = (PEL.Bags and PEL.Bags.timeText) and PEL.Bags.timeText(math.floor(o.left or 0)) or ""
+      return hex(C.gold) .. "In ML bags" .. (tText ~= "" and (" (" .. tText .. ")") or "") .. "|r"
+    end
+    return hex(C.muted) .. "Not awarded|r"
+  end
+
+  local function matchesSearch(d, o)
+    if searchText == "" then return true end
+    local boss = tostring(d.boss or "Trash"):lower()
+    if boss:find(searchText, 1, true) then return true end
+    local who = o and o.who and tostring(o.who):lower() or ""
+    if who ~= "" and who:find(searchText, 1, true) then return true end
+    local itemTxt = tostring(itemLabel(d.item) or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+    if itemTxt:find(searchText, 1, true) then return true end
+    if tostring(d.item or ""):find(searchText, 1, true) then return true end
+    return false
+  end
+
+  refresh = function()
+    if not Drops then return end
+    shownLockouts = Drops.lockouts(PEL.state and PEL.state.drops or {})
+    local loRows = {}
+    local cur = nil
+    for _, lo in ipairs(shownLockouts) do
+      if selectedKey == lo.key then cur = lo end
+    end
+    if not cur and shownLockouts[1] then
+      cur = shownLockouts[1]
+      selectedKey = cur.key
+      selectedDay = "ALL"
+    end
+    for _, lo in ipairs(shownLockouts) do
+      local nameCell = lo.zone .. (lo.lockout and (" " .. hex(C.muted) .. "#" .. lo.lockout .. "|r") or "")
+      loRows[#loRows + 1] = {
+        nameCell,
+        hex(C.muted) .. (lo.dateText or "") .. "|r",
+        tostring(lo.count),
+        selected = (cur and lo.key == cur.key) or false,
+      }
+    end
+    if #loRows == 0 then
+      loRows[1] = { hex(C.muted) .. "No raid drops yet.|r" }
+    end
+    lockoutList:Set(loRows)
+
+    local canClear = PEL:CanEditRules() and cur ~= nil
+    if canClear then clearBtn:Show() else clearBtn:Hide() end
+
+    if not cur then
+      title:SetText(hex(C.muted) .. "Select a raid lockout|r")
+      dayDrop:Hide()
+      lootList:Set({ { hex(C.muted) .. "Epic+ and reserved raid drops will appear here automatically.|r" } })
+      foot:SetText("Recorded automatically when the master looter opens raid loot and synced live to the raid.")
+      return
+    end
+
+    local multiDay = #(cur.days or {}) > 1
+    if multiDay then
+      dayDrop:SetValue(selectedDay)
+      dayDrop:Show()
+    else
+      selectedDay = "ALL"
+      dayDrop:Hide()
+    end
+
+    title:SetText(cur.zone .. (cur.lockout and (" " .. hex(C.muted) .. "#" .. cur.lockout .. "|r") or ""))
+
+    local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
+    local awards = PEL.state and PEL.state.log or {}
+    local outcomes = Drops.resolveOutcomes(cur.drops, awards, held, time())
+
+    local filtered = {}
+    local nAw, nAuto, nHeld, nUn = 0, 0, 0, 0
+    for _, d in ipairs(cur.drops) do
+      if selectedDay == "ALL" or d.day == selectedDay then
+        local o = outcomes[d.id or d]
+        if matchesSearch(d, o) then
+          filtered[#filtered + 1] = d
+          if o and o.status == "awarded" then nAw = nAw + 1
+          elseif o and o.status == "auto" then nAuto = nAuto + 1
+          elseif o and o.status == "held" then nHeld = nHeld + 1
+          else nUn = nUn + 1 end
+        end
+      end
+    end
+
+    local bossGroups = Drops.byBoss(filtered)
+    local rows = {}
+    for _, grp in ipairs(bossGroups) do
+      rows[#rows + 1] = {
+        stage = true,
+        hex({ 0.85, 0.72, 0.38 }) .. grp.boss .. "|r",
+        hex(C.muted) .. #grp.drops .. (#grp.drops == 1 and " drop|r" or " drops|r"),
+      }
+      for _, d in ipairs(grp.drops) do
+        local o = outcomes[d.id or d]
+        local qtyTxt = (d.qty and d.qty > 1) and (" " .. hex(C.muted) .. "x" .. d.qty .. "|r") or ""
+        rows[#rows + 1] = {
+          itemLabel(d.item) .. qtyTxt,
+          formatOutcome(o),
+          item = d.item,
+        }
+      end
+    end
+    if #rows == 0 then
+      rows[1] = { hex(C.muted) .. "No drops match the current filter.|r" }
+    end
+    lootList:Set(rows)
+
+    local parts = { #filtered .. (#filtered == 1 and " drop" or " drops") }
+    if nAw > 0 then parts[#parts + 1] = nAw .. " awarded" end
+    if nAuto > 0 then parts[#parts + 1] = nAuto .. " auto-looted" end
+    if nHeld > 0 then parts[#parts + 1] = nHeld .. " in bags" end
+    if nUn > 0 then parts[#parts + 1] = nUn .. " unclaimed" end
+    foot:SetText(table.concat(parts, " \194\183 "))
+  end
+
+  PEL:On("DROPS", function() if UI.frame and UI.frame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then refresh() end end)
+  PEL:On("AWARDS", function() if UI.frame and UI.frame:IsShown() and not (InCombatLockdown and InCombatLockdown()) then refresh() end end)
+  return refresh
+end
 
 -- Roster (Dec 21): add, rename, change class and remove players (someone who
 -- left the guild), or clear everyone. Master looter, or an officer outside a
@@ -3825,6 +4055,34 @@ local function masterLooterGroups()
           end
         end },
     } },
+    { title = "Raid drop tracking", rows = {
+      { label = "Track raid drops", desc = "Record dropped items when you open raid loot as master looter", make = function(h)
+          local t = toggle(h, function(self)
+            if PEL.Drops then PEL.Drops.set("enabled", self:GetChecked() and true or false) end
+          end)
+          t:SetPoint("RIGHT", -16, 0)
+          return function() t:SetChecked(PEL.Drops and PEL.Drops.settings().enabled ~= false) end
+        end },
+      { label = "Minimum drop quality", desc = "Soft-reserved items are always tracked regardless of quality", make = function(h)
+          local OPTS = {
+            { value = 4, text = "Epic (Purple)" },
+            { value = 3, text = "Rare (Blue)" },
+            { value = 2, text = "Uncommon (Green)" },
+          }
+          local dd = dropdown(h, 145, 22, function() return OPTS end, function(v)
+            if PEL.Drops then PEL.Drops.set("minQuality", tonumber(v) or 4) end
+          end)
+          dd:SetPoint("RIGHT", -16, 0)
+          return function() dd:SetValue(PEL.Drops and PEL.Drops.settings().minQuality or 4) end
+        end },
+      { label = "Include raid trash", desc = "Also record qualifying drops from raid trash mobs", make = function(h)
+          local t = toggle(h, function(self)
+            if PEL.Drops then PEL.Drops.set("includeTrash", self:GetChecked() and true or false) end
+          end)
+          t:SetPoint("RIGHT", -16, 0)
+          return function() t:SetChecked(PEL.Drops and PEL.Drops.settings().includeTrash ~= false) end
+        end },
+    } },
   }
 end
 
@@ -3835,7 +4093,7 @@ end
 
 B["prefs/Master looter"] = function(p)
   local g = masterLooterGroups()
-  return customSettings(p, { g[4], g[5] }, { banner = "Used when you're master looter. Set them any time; they only change your own addon." })
+  return customSettings(p, { g[4], g[5], g[6] }, { banner = "Used when you're master looter. Set them any time; they only change your own addon." })
 end
 
 B["prefs/Keybindings"] = function(p)
@@ -4092,6 +4350,7 @@ local SECTIONS = {
   -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
   { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
+  { key = "drops", label = "Raid Drops", tabs = { "Lockouts" } },
   -- everyone: the guild's loot rules and common questions (Dec 22)
   { key = "rules", label = "Loot Rules", tabs = { "Loot rules", "FAQ" } },
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
@@ -4112,7 +4371,7 @@ local COMING = {
 -- A section view: a tab bar plus one panel per tab. The main window and
 -- every detached window each build their own, so they work independently.
 ----------------------------------------------------------------------
-local GROUP_OF = { roll = "LOOT", reserves = "LOOT", prio = "LOOT", dist = "LOOT", rules = "LOOT", trades = "LOOT", bags = "MASTER LOOTER", auto = "MASTER LOOTER", prefs = "SETTINGS" }
+local GROUP_OF = { roll = "LOOT", reserves = "LOOT", prio = "LOOT", dist = "LOOT", drops = "LOOT", rules = "LOOT", trades = "LOOT", bags = "MASTER LOOTER", auto = "MASTER LOOTER", prefs = "SETTINGS" }
 
 -- A screen that fails to build or refresh says so once in chat, instead of
 -- taking the rest of the window down with it.
@@ -4783,6 +5042,7 @@ function UI:Build()
   PEL:On("ROLE", function() UI:RefreshAll() end)
   PEL:On("ROLL", function() UI:RefreshAll() end)
   PEL:On("BAGS", function() UI:RefreshAll() end)
+  PEL:On("DROPS", function() if not (InCombatLockdown and InCombatLockdown()) then UI:RefreshAll() end end)
   PEL:On("TRADE", function() UI:RefreshAll() end)
   PEL:On("LIVE", function() UI:RefreshAll() end)
   f:Hide()

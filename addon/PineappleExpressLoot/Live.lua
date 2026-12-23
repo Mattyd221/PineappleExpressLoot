@@ -24,11 +24,11 @@ local DEBOUNCE = 3         -- seconds to wait after a change before sending
 -- in game, and raiders never use them. They still move with the Sync export string.
 -- held: the master looter's tradable loot (Trades > Tradable now); dismissed: mismatches set aside.
 local KEYS = { "cfg", "currentWeek", "winsWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
-               "nextId", "log", "archive", "trades", "prio", "bisCfg", "held", "dismissed" }
+               "nextId", "log", "archive", "trades", "drops", "nextDropId", "dropClears", "prio", "bisCfg", "held", "dismissed" }
 L.KEYS = KEYS
 local LABELS = { players = "roster", wins = "wins and plus ones", weeks = "reserve weeks", spent = "reserve weeks",
                  active = "this week's reserves", counted = "this week's reserves", log = "awards", archive = "reset history",
-                 trades = "trades", prio = "prio", bisCfg = "BiS settings", cfg = "loot rules", dismissed = "dismissed mismatches" }
+                 trades = "trades", drops = "raid drops", dropClears = "raid drops", prio = "prio", bisCfg = "BiS settings", cfg = "loot rules", dismissed = "dismissed mismatches" }
 
 L.pending = nil            -- { doc, from, at } waiting for an officer's review
 L.status = { sent = nil, sentTo = nil, got = nil, gotFrom = nil, progress = nil }
@@ -54,14 +54,16 @@ local function payload(src)
   local d = { format = 1 }
   for _, k in ipairs(KEYS) do d[k] = st[k] end
   -- a table that doesn't exist yet and an empty one must look the same
-  for _, k in ipairs({ "cfg", "players", "wins", "weeks", "spent", "active", "counted", "applied", "prio", "bisCfg", "held", "dismissed" }) do
+  for _, k in ipairs({ "cfg", "players", "wins", "weeks", "spent", "active", "counted", "applied", "dropClears", "prio", "bisCfg", "held", "dismissed" }) do
     if d[k] == nil or d[k] == U.null then d[k] = {} end
   end
   if d.currentWeek == U.null then d.currentWeek = nil end
   d.nextId = d.nextId or 0
+  d.nextDropId = d.nextDropId or 0
   d.log = U.array(st.log or {})
   d.archive = U.array(st.archive or {})
   d.trades = U.array(st.trades or {})
+  d.drops = U.array(st.drops or {})
   if type(d.held) == "table" and type(d.held.items) == "table" then U.array(d.held.items) end
   return d
 end
@@ -212,10 +214,17 @@ function L.mirror(doc, from, take)
   local theirs = partPrints(doc)
   for _, k in ipairs(KEYS) do
     if not take or take[k] then
-      local v = doc[k]
-      if v == U.null then v = nil end
-      if v ~= nil or k == "held" or k == "currentWeek" then st[k] = v end
+      if k == "drops" or k == "nextDropId" or k == "dropClears" then
+        -- merged below so a stale ML snapshot never wipes earlier raid drops
+      else
+        local v = doc[k]
+        if v == U.null then v = nil end
+        if v ~= nil or k == "held" or k == "currentWeek" then st[k] = v end
+      end
     end
+  end
+  if (not take or take.drops or take.dropClears) and PEL.Drops and PEL.Drops.merge then
+    PEL.Drops.merge(st, doc)
   end
   st.wins, st.weeks, st.spent, st.active, st.counted = st.wins or {}, st.weeks or {}, st.spent or {}, st.active or {}, st.counted or {}
   st.log, st.archive = st.log or {}, st.archive or {}
@@ -367,6 +376,9 @@ if f then
     local grouped = inGroup()
     if event == "PARTY_LOOT_METHOD_CHANGED" or (grouped and not wasGrouped) or event == "PLAYER_ENTERING_WORLD" then
       local fresh = event == "PARTY_LOOT_METHOD_CHANGED" or (grouped and not wasGrouped)
+      if PEL:RealMasterLooter() and PEL.Drops and PEL.Drops.RequestCatchUp then
+        pcall(PEL.Drops.RequestCatchUp, PEL.Drops)
+      end
       if C_Timer and C_Timer.After then
         C_Timer.After(2, function()
           local ok, err

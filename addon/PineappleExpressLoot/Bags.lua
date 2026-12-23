@@ -202,17 +202,21 @@ end
 -- GetLootSlotInfo, older ones don't, so read whichever is there, then fall back
 -- to the item itself and finally to the link's colour.
 function Bags.slotQuality(i, link)
-  local _, _, _, a4, a5 = GetLootSlotInfo(i)
-  if type(a5) == "number" then return a5 end
-  if type(a4) == "number" and type(a5) ~= "number" and a4 <= 8 and (a5 == nil or type(a5) == "boolean") then
-    -- old order: a4 is quality, a5 is "locked"; new order with no currency: a4 nil
-    return a4
+  if GetLootSlotInfo then
+    local ok, _, _, _, a4, a5 = pcall(GetLootSlotInfo, i)
+    if ok and not (U.hidden and U.hidden(a4, a5)) then
+      if type(a5) == "number" then return a5 end
+      if type(a4) == "number" and type(a5) ~= "number" and a4 <= 8 and (a5 == nil or type(a5) == "boolean") then
+        -- old order: a4 is quality, a5 is "locked"; new order with no currency: a4 nil
+        return a4
+      end
+    end
   end
-  if link then
+  if link and not (U.hidden and U.hidden(link)) then
     local q = select(3, GetItemInfo(link)) or Bags.linkQuality(link)
-    if q then return q end
+    if q and not (U.hidden and U.hidden(q)) then return q end
   end
-  if link and PEL.Roll and PEL.Roll.info then
+  if link and not (U.hidden and U.hidden(link)) and PEL.Roll and PEL.Roll.info then
     local ok, info = pcall(PEL.Roll.info, link, true)
     if ok and info and info.quality then return info.quality end
   end
@@ -222,11 +226,33 @@ end
 local function lootItems()
   local out = {}
   local n = GetNumLootItems and GetNumLootItems() or 0
+  if U.hidden and U.hidden(n) then return out end
   for i = 1, n do
     local isItem = (not LootSlotHasItem) or LootSlotHasItem(i)
-    local link = isItem and GetLootSlotLink and GetLootSlotLink(i)
-    if link then
-      out[#out + 1] = { slot = i, link = link, itemId = tonumber(link:match("item:(%d+)")), quality = Bags.slotQuality(i, link) }
+    if not (U.hidden and U.hidden(isItem)) and isItem then
+      local link = GetLootSlotLink and GetLootSlotLink(i)
+      if link and not (U.hidden and U.hidden(link)) then
+        local qty = 1
+        if GetLootSlotInfo then
+          local okQ, _, _, qv = pcall(GetLootSlotInfo, i)
+          if okQ and not (U.hidden and U.hidden(qv)) and type(qv) == "number" and qv > 0 then qty = qv end
+        end
+        local sources
+        if GetLootSourceInfo then
+          local okS, s1, c1, s2, c2, s3, c3, s4, c4 = pcall(GetLootSourceInfo, i)
+          if okS and s1 ~= nil then
+            sources = { s1, c1, s2, c2, s3, c3, s4, c4 }
+          end
+        end
+        out[#out + 1] = {
+          slot = i,
+          link = link,
+          itemId = tonumber(link:match("item:(%d+)")),
+          quality = Bags.slotQuality(i, link),
+          qty = qty,
+          sources = sources,
+        }
+      end
     end
   end
   return out
@@ -237,7 +263,7 @@ local function candidateIndex(slot, name)
   for i = 1, 40 do
     local c = GetMasterLootCandidate(slot, i)
     if not c then break end
-    if U.key(c) == U.key(name) then return i end
+    if not (U.hidden and U.hidden(c)) and U.key(c) == U.key(name) then return i end
   end
 end
 
@@ -249,7 +275,7 @@ end
 local posted = {}
 local function sourceKey(items)
   local guid = GetLootSourceInfo and GetLootSourceInfo(1)
-  if guid then return guid end
+  if guid and not (U.hidden and U.hidden(guid)) then return guid end
   local ids = {}
   for _, it in ipairs(items) do ids[#ids + 1] = it.itemId end
   return table.concat(ids, ",")
@@ -274,6 +300,12 @@ function Bags:OnLootOpened()
   local threshold = GetLootThreshold and GetLootThreshold() or 2
   if s.prefs.postGreens ~= true then threshold = math.max(threshold, 3) end
 
+  -- Record raid drops before auto-loot removes anything from the corpse.
+  local slotDrops, dropsAdded, newDrops, dropsTagged = {}, 0, {}, false
+  if PEL.Drops and PEL.Drops.RecordCorpse then
+    slotDrops, dropsAdded, newDrops = PEL.Drops:RecordCorpse(items)
+  end
+
   -- tell every raider's addon what dropped, for their own reserves and lists
   if PEL.MyRolls then
     local ids = {}
@@ -283,10 +315,12 @@ function Bags:OnLootOpened()
     PEL.MyRolls.sendDrops(ids, sourceKey(items))
   end
 
-  -- auto-loot first, so the post only lists what is left
+  -- auto-loot first (skipped during combat lockdown to avoid protected action taint),
+  -- so the post only lists what is left
+  local inCombat = InCombatLockdown and InCombatLockdown()
   local left, given, byTarget, sent = {}, {}, {}, 0
   for _, it in ipairs(items) do
-    local rule = s.autoEnabled and Bags:RuleFor(it.itemId, it.quality)
+    local rule = (not inCombat) and s.autoEnabled and Bags:RuleFor(it.itemId, it.quality)
     local idx = rule and candidateIndex(it.slot, rule.target)
     if rule and not idx then
       -- the target can't take it: follow the fallback choice
@@ -305,6 +339,9 @@ function Bags:OnLootOpened()
         given[#given + 1] = it.link .. " -> " .. rule.target
         sent = sent + 1
         byTarget[rule.target] = (byTarget[rule.target] or 0) + 1
+        if slotDrops[it.slot] and PEL.Drops and PEL.Drops.TagAutoLoot then
+          if PEL.Drops:TagAutoLoot(slotDrops[it.slot], rule.target) then dropsTagged = true end
+        end
       else left[#left + 1] = it end
     else
       left[#left + 1] = it
@@ -312,6 +349,10 @@ function Bags:OnLootOpened()
   end
   for _, g in ipairs(given) do PEL:Print("Auto-loot: " .. g) end
   if sent > 0 then s.lastRun = { n = sent, by = byTarget, t = time() } end
+  if (dropsAdded > 0 or dropsTagged) and PEL.Drops then
+    if PEL.Drops.Broadcast and #newDrops > 0 then PEL.Drops:Broadcast(newDrops) end
+    if PEL.Drops.NotifyChanged then PEL.Drops:NotifyChanged() end
+  end
 
   if s.prefs.postLoot ~= false and IsInRaid and IsInRaid() then
     local key = sourceKey(items)
