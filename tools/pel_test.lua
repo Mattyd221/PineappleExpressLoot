@@ -2650,4 +2650,69 @@ do
   end)
   if not okSec then realprint("role gates: " .. tostring(errSec)) fail = fail + 1 end
 end
+
+-- WS1: Post-roll choice-switching lock (client + ML + live list, positive & negative)
+do
+  local okLock, errLock = pcall(function()
+    local Roll = PEL.Roll
+    local savedInc, savedSess, savedCan = Roll.incoming, Roll.session, Roll.canRun
+    local savedMR, savedUN, savedRR = Roll.myRanges, UnitName, RandomRoll
+    Roll.canRun = function() return true end
+    UnitName = function() return "Zzlock" end
+    local rolled = {}
+    RandomRoll = function(a, b) rolled[#rolled + 1] = a .. "-" .. b end
+
+    -- Negative (client): manual /roll 100 before clicking cannot retroactively claim 1-week Reserve
+    Roll.myRanges = function() return { res = { 1, 100 }, ms = { 1, 100 }, by = { MS = { 1, 100 }, OS = { 1, 69 }, TM = { 320, 420 } }, weeks = 1, reserved = true } end
+    Roll.incoming = { id = "901", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, lockedChoice = {} }
+    Roll:OnSystem("Zzlock rolls 99 (1-100)")
+    check("choice lock: manual 1-100 cannot claim 1-week RES", not Roll.canSwitch("RES"))
+    check("choice lock: manual 1-100 still matches MS and PASS", Roll.canSwitch("MS") and Roll.canSwitch("PASS") and not Roll.canSwitch("OS"))
+    Roll:Choose("MS")
+    check("choice lock: choosing MS after manual roll locks rolledKind=MS without re-rolling",
+      Roll.incoming.chosen == "MS" and Roll.incoming.rolledKind == "MS" and #rolled == 0 and not Roll.canSwitch("RES"))
+
+    -- Positive (client): weighted manual roll (50-150) DOES still match RES
+    Roll.myRanges = function() return { res = { 50, 150 }, ms = { 1, 100 }, by = { MS = { 1, 100 }, OS = { 1, 69 } }, weeks = 3, reserved = true } end
+    Roll.incoming = { id = "902", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, lockedChoice = {} }
+    Roll:OnSystem("Zzlock rolls 130 (50-150)")
+    check("choice lock: weighted manual 50-150 matches RES, not MS", Roll.canSwitch("RES") and not Roll.canSwitch("MS"))
+
+    -- ML & live list authoritative enforcement (raw PXLR I; messages)
+    Roll.session = { id = 903, item = { id = 9001 }, interest = {}, rolls = {}, lockedChoice = {} }
+    Roll.incoming = { id = "903", itemId = 9001, seconds = 30, startedAt = 0, interest = {}, rolls = {}, lockedChoice = {} }
+
+    -- Positive: pre-roll choice switching is allowed (PASS -> MS -> RES before rolling)
+    Roll:OnAddon("I;903;PASS", "Zzpre")
+    Roll:OnAddon("I;903;MS", "Zzpre")
+    Roll:OnAddon("I;903;RES", "Zzpre")
+    check("choice lock: pre-roll switching allowed on ML and live list",
+      Roll.session.interest["Zzpre"] == "RES" and Roll.incoming.interest["Zzpre"] == "RES")
+
+    -- Once rolled as RES, raw I;903;MS is rejected; PASS and returning to RES are allowed
+    Roll:OnSystem("Zzpre rolls 42 (1-100)")
+    check("choice lock: ML locks choice to RES on roll", Roll.session.lockedChoice["Zzpre"] == "RES")
+    Roll:OnAddon("I;903;MS", "Zzpre")
+    check("choice lock: post-roll switch RES -> MS rejected on ML and live list",
+      Roll.session.interest["Zzpre"] == "RES" and Roll.incoming.interest["Zzpre"] == "RES")
+    Roll:OnAddon("I;903;OS", "Zzpre")
+    check("choice lock: post-roll switch RES -> OS rejected", Roll.session.interest["Zzpre"] == "RES")
+    Roll:OnAddon("I;903;PASS", "Zzpre")
+    check("choice lock: post-roll switch to PASS allowed", Roll.session.interest["Zzpre"] == "PASS")
+    Roll:OnAddon("I;903;MS", "Zzpre")
+    check("choice lock: cannot switch PASS -> MS after rolling RES", Roll.session.interest["Zzpre"] == "PASS")
+    Roll:OnAddon("I;903;RES", "Zzpre")
+    check("choice lock: returning PASS -> original locked RES allowed", Roll.session.interest["Zzpre"] == "RES")
+
+    -- Manual /roll 100 without prior I; locks to MS on ML, blocking subsequent I;903;RES
+    Roll:OnSystem("Zzmanual rolls 98 (1-100)")
+    Roll:OnAddon("I;903;RES", "Zzmanual")
+    check("choice lock: manual 1-100 locked to MS, raw I;RES rejected",
+      Roll.session.lockedChoice["Zzmanual"] == "MS" and Roll.session.interest["Zzmanual"] == nil)
+
+    Roll.incoming, Roll.session, Roll.canRun = savedInc, savedSess, savedCan
+    Roll.myRanges, UnitName, RandomRoll = savedMR, savedUN, savedRR
+  end)
+  if not okLock then realprint("choice lock: " .. tostring(errLock)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

@@ -269,7 +269,7 @@ function Roll:Start(itemOrLink, seconds)
   nextId = nextId + 1
   seconds = seconds or (PEL.db.settings.rollTimer or 30)
   self.session = {
-    id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {},
+    id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {}, lockedChoice = {},
     startedAt = time(), startedAtT = GetTime and GetTime() or time(), seconds = seconds, closed = false, selected = nil, present = Roll.group(),
   }
   local s = self.session
@@ -694,7 +694,8 @@ end
 -- Can I switch to this choice? Pass always; anything else only before I roll.
 -- Once I've rolled with a choice I'm locked to it (Pass, then back to it, is
 -- fine): a 1-week Reserve rolls 1-100 like MS, but they count differently
--- (Dec 22). A plain /roll made before picking matches a choice with that range.
+-- (Dec 22). A plain /roll made before picking matches a non-Reserve button
+-- with that range, or Reserve only if it used a weighted (min > 1) range.
 function Roll.canSwitch(kind, inc)
   inc = inc or Roll.incoming
   if not inc or inc.chosen == kind then return false end
@@ -704,6 +705,7 @@ function Roll.canSwitch(kind, inc)
   local done = Roll.myRoll(inc)
   if not done then return true end
   if inc.rolledKind then return kind == inc.rolledKind end
+  if kind == "RES" and done[1] == 1 then return false end
   return done[1] == range[1] and done[2] == range[2]
 end
 
@@ -717,13 +719,18 @@ function Roll:Choose(kind)
   end
   inc.chosen = kind
   local range = rangeFor(kind, Roll.myRanges(inc.itemId))
-  if range and not Roll.myRoll(inc) then
-    inc.rolled = { range[1], range[2] }
-    inc.rolledKind = kind
-    if RandomRoll then RandomRoll(range[1], range[2]) end
+  local needRoll = false
+  if range and kind ~= "PASS" then
+    if not Roll.myRoll(inc) then
+      inc.rolled = { range[1], range[2] }
+      needRoll = true
+    end
+    if not inc.rolledKind then inc.rolledKind = kind end
   end
+  -- send the choice before RandomRoll so the ML receives I; before CHAT_MSG_SYSTEM
   local msg = table.concat({ "I", inc.id, kind }, ";")
   if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
+  if needRoll and RandomRoll then RandomRoll(range[1], range[2]) end
   PEL:Fire("ROLL_POPUP")
 end
 
@@ -772,7 +779,7 @@ function Roll:OnAddon(text, sender)
     -- our own roll: share its clock, so the window and the popup always agree
     local own = self.session and tostring(self.session.id) == a and self.session.startedAtT
     self.incoming = { id = a, itemId = tonumber(b), seconds = tonumber(c) or 30, startedAt = own or (GetTime and GetTime() or time()),
-                      interest = {}, rolls = {}, starter = sender }
+                      interest = {}, rolls = {}, lockedChoice = {}, starter = sender }
     if PEL.MyRolls then PEL.MyRolls.onStart(self.incoming) end
     PEL:Fire("ROLL_POPUP")
   elseif op == "D" then
@@ -788,20 +795,37 @@ function Roll:OnAddon(text, sender)
     -- a trade of loot, reported by whoever made it: T;itemId;to
     if PEL.Trade and PEL.Trade.Reported then PEL.Trade:Reported(sender, a, b) end
   elseif op == "I" then
+    local function acceptChoice(tbl, who, choice)
+      if not tbl then return false end
+      if choice == "PASS" then tbl.interest[who] = choice return true end
+      if tbl.rolls and tbl.rolls[who] then
+        local locked = tbl.lockedChoice and tbl.lockedChoice[who]
+        if locked and choice ~= locked then return false end
+      end
+      tbl.interest[who] = choice
+      return true
+    end
     local inc = self.incoming
     if inc and tostring(inc.id) == a and R.isChoice(PEL.state.cfg, b) then
-      inc.interest[rollName(sender, inc)] = b
-      PEL:Fire("ROLL_LIST")
+      if acceptChoice(inc, rollName(sender, inc), b) then PEL:Fire("ROLL_LIST") end
     end
     local s = self.session
     if s and tostring(s.id) == a and Roll.canRun() then
       local canon = rollName(sender, s)
       if R.isChoice(PEL.state.cfg, b) then
-        s.interest[canon] = b
-        PEL:Fire("ROLL")
+        if acceptChoice(s, canon, b) then PEL:Fire("ROLL") end
       end
     end
   end
+end
+
+-- Lock a player's choice once their first roll lands, so post-roll I; messages
+-- can only switch to PASS or return to that exact locked choice.
+local function lockRoll(tbl, who, r)
+  tbl.lockedChoice = tbl.lockedChoice or {}
+  local cur = tbl.interest and tbl.interest[who]
+  if cur == "PASS" then cur = nil end
+  tbl.lockedChoice[who] = cur or R.kindForRange(PEL.state.cfg, r.min, r.max) or "MS"
 end
 
 -- "Name rolls 109 (50-150)"
@@ -825,13 +849,18 @@ function Roll:OnSystem(msg)
   local inc = self.incoming
   if inc and inc.rolls then
     local cn = rollName(who, inc)
-    if not inc.rolls[cn] then inc.rolls[cn] = r PEL:Fire("ROLL_LIST") end
+    if not inc.rolls[cn] then
+      inc.rolls[cn] = r
+      lockRoll(inc, cn, r)
+      PEL:Fire("ROLL_LIST")
+    end
   end
   local s = self.session
   if not s or s.closed then return end
   local canon = rollName(who, s)
   if s.rolls[canon] then return end   -- first roll counts
   s.rolls[canon] = { value = r.value, min = r.min, max = r.max }
+  lockRoll(s, canon, r)
   PEL:Fire("ROLL")
 end
 
