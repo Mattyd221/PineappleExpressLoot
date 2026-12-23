@@ -19,7 +19,7 @@ Hobby project, built for one guild's rules. It works with master loot only.
 
 ## Install
 
-1. Download `PineappleExpressLoot.zip` from the [latest release](https://github.com/spyhunt3d-cyber/PineappleExpressLoot/releases/latest).
+1. Download the `PineappleExpressLoot-v…zip` file from the [latest release](https://github.com/spyhunt3d-cyber/PineappleExpressLoot/releases/latest).
 2. Extract it into `World of Warcraft\_forever_\Interface\AddOns\`. You should end up with
    `AddOns\PineappleExpressLoot\PineappleExpressLoot.toc`.
 3. Start the game (or restart it fully if it was running; a `/reload` won't load a new addon) and
@@ -37,14 +37,26 @@ sharing all talk to each other over addon messages.
   slot, and one button per choice.
 - **Roll buttons are configurable** (Settings > Roll): name, `/roll` number, and whether a win
   counts as MS, OS or Transmog. The list order is the rank order. Defaults are MS (`/roll 100`),
-  OS (`/roll 99`) and TMog (`/roll 98`); an optional **BiS** button ranks above MS and counts as an
-  MS win. Up to 6 buttons, plus Reserve and Pass.
+  OS (`/roll 69`), Biome (`/roll 50`) and TMog (`/roll 69-420`). An optional **BiS** button ranks above
+  MS and counts as an MS win. Up to 6 buttons, plus Reserve and Pass.
+- **Biome** is for an item that's an upgrade in certain biomes. It ranks right after OS and counts as
+  an off spec win.
 - **Raiders without the addon** can still roll: the number they type tells the addon what they
   chose.
 - A **live roll list** shows everyone's choice and roll, grouped and ordered the way the loot is
   decided, so raiders can see where they stand.
 - The master looter's **Roll window** suggests the winner, lets them pick someone else (logged as an
   override), and awards by master loot or by trade. The winner gets the game's "You won" toast.
+- **+1 in raid chat**: when someone rolls with a +1 that applies to that roll, the addon says so.
+- **Personal options** (Settings > General and Auto roll): hide items your class can't use, drop
+  alerts and sounds, and a list of items to roll on by themselves.
+
+### Raid Drops
+- **Up next**: what dropped and hasn't been given out yet. Click an item to copy its name or Wowhead
+  link and sim it before the roll.
+- **Lockouts**: every tracked raid drop by raid and boss, with who won it. Everyone can see it.
+- Tracks epics and reserved items by default, recorded when the master looter opens the loot. Blues
+  and greens can be added in Settings > Master looter.
 
 ### Reserves and weeks
 - Imports soft reserves from **Softres.it**. Re-importing the same week replaces that week's
@@ -56,10 +68,12 @@ sharing all talk to each other over addon messages.
   players who reserved that item.
 
 ### Loot rules ("Pineapple Style")
-- Roll order: Reserve > (BiS) > MS > OS > TMog. Prio stages exist but are switched off by default
+- Roll order: Reserve > (BiS) > MS > OS > Biome > MS with a +1 > OS or Biome with a +1 > TMog. Prio stages exist but are switched off by default
   (Settings > Roll > Use prio).
-- Caps: 1 main spec armor win and 1 main spec weapon or trinket win, then the player has a **+1**
-  and waits behind everyone else, OS included. 2 reserve wins. OS and transmog are unlimited.
+- Caps per raid week: 1 main spec armor win and 1 main spec weapon or trinket win, then the player
+  has a **+1** and waits behind everyone else, OS included, for that kind of item. After 1 off spec
+  win (OS or Biome) they roll off spec behind everyone else. 2 reserve wins. Transmog is unlimited.
+- Wins and +1s reset every raid week. Reserve weeks carry over.
 - Only the master looter (the real one, in a group) can change guild rules. Every change is
   logged and shared with the group.
 
@@ -68,7 +82,7 @@ sharing all talk to each other over addon messages.
   plus ones.
 - **Trades**: awarded items queue for trade, the trade window fills itself, and completed trades
   are detected, including manual ones and items passed on by the winner.
-- **Loot timers**: a compact window listing tradable loot with its 2-hour trade timer,
+- **Loot timers**: a compact window listing tradable loot with its trade time left (up to 4 hours),
   items still to roll first, then items awarded but not traded yet.
 
 ### Sharing data
@@ -79,7 +93,7 @@ sharing all talk to each other over addon messages.
 
 ### Other
 - Boss loot announcements to raid chat, `!sr` and `!plusone` whispers to the master looter.
-- Auto-loot rules, keybindings, settings profiles, and a scale grip on every window.
+- Auto-loot rules (paused while the master looter is in combat), keybindings, settings profiles, and a scale grip on every window.
 - BiS lists from WoWSims data (bundled) and OneForAll (read at runtime if you have it installed).
 
 ## Commands
@@ -91,12 +105,16 @@ list.
 |---|---|
 | `/pxl` | Open or close the window |
 | `/pxl roll` | Roll window |
+| `/pxl popup` | Bring back the current roll's popup after it closed |
+| `/pxl autoroll` | Your auto roll list |
 | `/pxl reserves` | Reserves |
 | `/pxl loot` | Distribution (awards, roll history, plus ones, sync) |
 | `/pxl trades` | Trades |
 | `/pxl timers` | Loot timers: loot in your bags with its trade time left |
 | `/pxl settings` | Settings |
 | `/pxl missing` | Post in raid who hasn't reserved yet |
+| `/pxl minimap` | Hide or show the minimap button |
+| `/pxl news` | What's new in each version |
 
 Raiders can whisper the master looter `!sr` (their reserves and weeks) or `!plusone`.
 

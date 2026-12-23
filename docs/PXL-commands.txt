@@ -1,9 +1,11 @@
-Pineapple Express Loot - commands (Dec 19, 2026)
+Pineapple Express Loot - commands (Dec 23, 2026)
 ================================================
 
 Everyday
   /pxl  (or /pl)          Open or close the window.
   /pxl roll               Roll window (pop-out).
+  /pxl popup              Bring back the current roll's popup after it closed.
+  /pxl autoroll           Your auto roll list.
   /pxl reserves           Reserves (alias: sr).
   /pxl loot               Distribution (aliases: dist, distribution).
   /pxl trades             Trades.
@@ -11,6 +13,10 @@ Everyday
                           and "Announce to raid".
   /pxl autoloot           Auto-loot rules (alias: auto).
   /pxl settings           Settings (alias: prefs).
+  /pxl minimap            Hide or show the minimap button.
+  /pxl news               What's new in each version (alias: whatsnew).
+
+  Raid Drops has no command: open it from the menu in /pxl.
 
 Master looter / officers
   /pxl class <player> <class>   Fix a player's class.
@@ -18,7 +24,7 @@ Master looter / officers
   /pxl trade [player] [itemId]  Open a trade with your target or a player.
 
 Testing
-  /pxl test role officer|raider|auto   Pretend to be another role.
+  /pxl test role officer|raider|auto   Pretend to be another role (officer: not in a group).
   /pxl test toast [itemId]             Show the "You won" toast.
 
 Whispers to the master looter
