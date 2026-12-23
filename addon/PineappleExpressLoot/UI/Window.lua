@@ -2850,6 +2850,7 @@ local RULE_DEFS = {
       { key = "minimap", label = "Show minimap button", desc = "The round badge on the minimap edge. /pxl minimap does the same.",
         get = function() return PEL.MinimapButton and PEL.MinimapButton.isShown() end,
         set = function(on) if PEL.MinimapButton then PEL.MinimapButton.setShown(on) end end },
+      { key = "closeAfterRoll", label = "Close after roll", desc = "The roll window closes once you pick. /pxl popup brings it back." },
     },
   },
   reserves = {

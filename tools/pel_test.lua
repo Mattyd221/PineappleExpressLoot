@@ -1396,6 +1396,37 @@ do
 end
 
 
+-- Popup: closes once you pick (Settings > General > Close after roll)
+do
+  local Roll, P = PEL.Roll, PEL.Popup
+  local savedRR, savedGT, prefs = RandomRoll, GetTime, PEL.db.settings.prefs
+  local rolls = 0
+  RandomRoll = function() rolls = rolls + 1 end
+  GetTime = function() return 100 end
+  local function start() Roll.incoming = { id = "91", itemId = 9001, seconds = 30, startedAt = 95, interest = {}, rolls = {} } P:Refresh() end
+  prefs.closeAfterRoll = nil
+  start()
+  P:Pick("MS")
+  check("closes after a pick, roll still on", rolls == 1 and Roll.incoming and Roll.incoming.chosen == "MS" and Roll.incoming.hidden == true)
+  P:Refresh()
+  check("other rolls don't bring it back", Roll.incoming.hidden == true)
+  check("/pxl popup does", P:Reopen() == true and not Roll.incoming.hidden)
+  P:Pick("OS")
+  check("a refused pick keeps it open", Roll.incoming.chosen == "MS" and not Roll.incoming.hidden and rolls == 1)
+  P:Pick("PASS")
+  check("pass closes it too", Roll.incoming.chosen == "PASS" and Roll.incoming.hidden == true)
+  start()
+  check("the next roll opens", not Roll.incoming.hidden)
+  prefs.closeAfterRoll = false
+  P:Pick("MS")
+  check("turned off: stays open", Roll.incoming.chosen == "MS" and not Roll.incoming.hidden)
+  GetTime = function() return 200 end
+  check("no roll to reopen", P:Reopen() == false)
+  prefs.closeAfterRoll = nil
+  Roll.incoming = nil
+  RandomRoll, GetTime = savedRR, savedGT
+end
+
 -- Popup: change your choice; roll history saved on the award; trades reported
 do
   local Roll = PEL.Roll

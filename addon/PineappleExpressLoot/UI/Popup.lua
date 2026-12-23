@@ -195,7 +195,7 @@ local function build()
     b:SetScript("OnLeave", function(self) self.hover, self.down = false, false self:Paint() end)
     b:SetScript("OnMouseDown", function(self) if live(self) then self.down = true self:Paint() end end)
     b:SetScript("OnMouseUp", function(self) self.down = false self:Paint() end)
-    b:SetScript("OnClick", function(self) if live(self) then Roll:Choose(kind) end end)
+    b:SetScript("OnClick", function(self) if live(self) then Popup:Pick(kind) end end)
     b.label = text
     b.state = "normal"
     b:Paint()
@@ -386,6 +386,25 @@ function Popup.getFrame() return frame end
 function Popup:Close()
   if Roll.incoming then Roll.incoming.hidden = true end
   if frame then frame:Hide() end
+end
+
+-- A click on Reserve, MS, OS, Transmog or Pass. The window then goes away, even
+-- though others are still rolling (Settings > General > Close after roll).
+function Popup:Pick(kind)
+  local inc = Roll.incoming
+  Roll:Choose(kind)
+  local prefs = PEL.db and PEL.db.settings and PEL.db.settings.prefs
+  if inc and inc.chosen == kind and not (prefs and prefs.closeAfterRoll == false) then Popup:Close() end
+end
+
+-- /pxl popup: the current roll's window again, to watch the rolls or to pass.
+function Popup:Reopen()
+  local inc = Roll.incoming
+  local left = inc and inc.seconds - ((GetTime and GetTime() or time()) - inc.startedAt) or 0
+  if left <= 0 then PEL:Print("No roll is going on.") return false end
+  inc.hidden = nil
+  Popup:Refresh()
+  return true
 end
 
 function Popup:Refresh()

@@ -274,6 +274,7 @@ local HELP = {
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
   "/pxl minimap   hide or show the minimap button",
+  "/pxl popup   show the current roll's window again after it closed",
   "/pxl news   what changed in the latest updates",
   "/pxl trade [player]   open a trade with your target or a player",
 }
@@ -294,6 +295,8 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     if who then PEL:SetClass(who, cl) else PEL:Print("/pxl class <player> <class>   e.g. /pxl class Seebo shaman") end
   elseif cmd == "minimap" then
     PEL.MinimapButton.toggle()
+  elseif cmd == "popup" then
+    PEL.Popup:Reopen()
   elseif cmd == "news" or cmd == "whatsnew" then
     if not (PEL.UI and PEL.UI:ShowNews(true)) then PEL:Print("No update notes found.") end
   elseif cmd == "missing" then

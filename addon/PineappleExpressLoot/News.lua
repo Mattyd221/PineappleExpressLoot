@@ -2,6 +2,9 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.23", date = "December 2026", items = {
+    "|cffffffffClose after roll:|r the roll window closes as soon as you pick Reserve, MS, OS, Transmog or Pass, even while others are still rolling. Turn it off in Settings > General to keep the window up and watch the rolls. |cffd8b25a/pxl popup|r brings the current roll's window back, for example to pass after all.",
+  } },
   { version = "1.0.22", date = "December 2026", items = {
     "|cffffffffMinimap button drawers:|r the minimap button now goes into the button bag of Leatrix Plus and other addons that collect LibDBIcon buttons. Its position and hidden setting carry over.",
   } },

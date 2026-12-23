@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.23 (December 2026)
+
+- **Close after roll:** the roll window closes as soon as you pick Reserve, MS, OS, Transmog or Pass, even while others are still rolling. Turn it off in Settings > General to keep the window up and watch the rolls. `/pxl popup` brings the current roll's window back, for example to pass after all.
+
 ## 1.0.22 (December 2026)
 
 - **Minimap button drawers:** the minimap button now goes into the button bag of Leatrix Plus and other addons that collect LibDBIcon buttons. Its position and hidden setting carry over.
