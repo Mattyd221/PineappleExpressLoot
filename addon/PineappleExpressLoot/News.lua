@@ -3,12 +3,16 @@ local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
   { version = "1.0.27", date = "December 2026", items = {
-    "|cffffffffRaid Drops|r, by Mattyd221: a new page everyone can open. It keeps every tracked raid drop by raid and boss, with who got it. Epics and reserved items are tracked. The master looter can add blues and greens in Settings > Master looter.",
-    "|cffffffffUp next:|r Raid Drops also lists what dropped and hasn't been given out yet. Click an item to copy its name or Wowhead link, so you can sim it before the roll.",
-    "|cffffffffBiome button:|r for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1.",
-    "|cffffffffTMog|r now rolls 69-420. If you set your own range, it stays.",
+    "|cffffffffRaid Drops|r, by Mattyd221: a new page everyone can open. Lockouts keeps every tracked raid drop by raid and boss, with who won it, a search box and a day filter.",
+    "|cffffffffWhat gets tracked:|r epics and reserved items, from raid bosses, raid trash and world bosses. The master looter can add blues and greens, leave out trash or turn it off in Settings > Master looter.",
+    "|cffffffffChanging master looter mid-raid:|r the drop list carries over to the new master looter, and nothing is counted twice.",
+    "|cffffffffUp next:|r Raid Drops also lists what dropped and hasn't been given out yet, with your reserve weeks. Click an item to copy its name or Wowhead link, so you can sim it before the roll. Shift+Click links it in chat.",
+    "|cffffffffBiome button:|r for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1. The master looter can change or remove it in Settings > Roll.",
+    "|cffffffffTMog|r now rolls 69-420 instead of 320-420. If you set your own range, it stays.",
     "|cffffffff+1 in raid chat:|r when someone rolls with a +1 that applies to that roll, the master looter's addon says so. You can turn it off in Settings > Announcements.",
-    "|cffffffffFaster live updates:|r raiders get awards and reserves quickly even with months of drops saved.",
+    "|cffffffffAward messages|r name the button when it isn't MS, OS or TMog, such as \"Biome, counts as OS\".",
+    "|cffffffffAuto-loot waits for combat to end:|r loot opened while the master looter is in combat isn't handed out automatically, to avoid blocked action errors.",
+    "|cffffffffLoot Rules and FAQ|r cover the Biome button, the new TMog roll and Raid Drops.",
   } },
   { version = "1.0.26", date = "December 2026", items = {
     "|cffffffffRogues and one-handed axes, druids and polearms:|r both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.",

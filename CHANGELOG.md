@@ -2,12 +2,18 @@
 
 ## 1.0.27 (December 2026)
 
-- **Raid Drops**, by Mattyd221: a new page everyone can open. It keeps every tracked raid drop by raid and boss, with who got it. Epics and reserved items are tracked. The master looter can add blues and greens in Settings > Master looter.
-- **Up next:** Raid Drops also lists what dropped and hasn't been given out yet. Click an item to copy its name or Wowhead link, so you can sim it before the roll.
-- **Biome button:** for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1.
-- **TMog** now rolls 69-420. If you set your own range, it stays.
+Restart the game fully after this update. A /reload isn't enough, because it adds a new file.
+
+- **Raid Drops**, by Mattyd221: a new page everyone can open. Lockouts keeps every tracked raid drop by raid and boss, with who won it, a search box and a day filter.
+- **What gets tracked:** epics and reserved items, from raid bosses, raid trash and world bosses. The master looter can add blues and greens, leave out trash or turn it off in Settings > Master looter.
+- **Changing master looter mid-raid:** the drop list carries over to the new master looter, and nothing is counted twice.
+- **Up next:** Raid Drops also lists what dropped and hasn't been given out yet, with your reserve weeks. Click an item to copy its name or Wowhead link, so you can sim it before the roll. Shift+Click links it in chat.
+- **Biome button:** for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1. The master looter can change or remove it in Settings > Roll.
+- **TMog** now rolls 69-420 instead of 320-420. If you set your own range, it stays.
 - **+1 in raid chat:** when someone rolls with a +1 that applies to that roll, the master looter's addon says so. You can turn it off in Settings > Announcements.
-- **Faster live updates:** raiders get awards and reserves quickly even with months of drops saved.
+- **Award messages** name the button when it isn't MS, OS or TMog, such as "Biome, counts as OS".
+- **Auto-loot waits for combat to end:** loot opened while the master looter is in combat isn't handed out automatically, to avoid blocked action errors.
+- **Loot Rules and FAQ** cover the Biome button, the new TMog roll and Raid Drops.
 
 ## 1.0.26 (December 2026)
 
