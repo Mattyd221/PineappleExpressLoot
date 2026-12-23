@@ -25,6 +25,7 @@ end
 local lastBoss = nil          -- { name, zone, t }
 local pendingRaidInfo = false
 local pendingFlush = false
+local pendingFlushHasReal = false
 local pendingDropsUI = false
 local lastRaidInfoReq = 0
 local lastCatchUpReq = 0
@@ -105,13 +106,21 @@ function D.requestRaidInfo()
   return true
 end
 
-function D:NotifyChanged()
+function D:NotifyChanged(suppressRev)
   if inCombat() then
     pendingFlush = true
+    if not suppressRev then pendingFlushHasReal = true end
     return false
   end
   if PEL.Fire then
-    PEL:Fire("DATA")
+    if suppressRev and PEL.Live then
+      local prev = PEL.Live._suppressRev
+      PEL.Live._suppressRev = true
+      PEL:Fire("DATA")
+      PEL.Live._suppressRev = prev
+    else
+      PEL:Fire("DATA")
+    end
     PEL:Fire("DROPS")
   end
   return true
@@ -132,10 +141,19 @@ function D:OnCombatEnd()
     D.requestRaidInfo()
   end
   if pendingFlush then
+    local suppressRev = not pendingFlushHasReal
     pendingFlush = false
+    pendingFlushHasReal = false
     pendingDropsUI = false
     if PEL.Fire then
-      PEL:Fire("DATA")
+      if suppressRev and PEL.Live then
+        local prev = PEL.Live._suppressRev
+        PEL.Live._suppressRev = true
+        PEL:Fire("DATA")
+        PEL.Live._suppressRev = prev
+      else
+        PEL:Fire("DATA")
+      end
       PEL:Fire("DROPS")
     end
   elseif pendingDropsUI then
@@ -153,6 +171,7 @@ function D._reset()
   lastBoss = nil
   pendingRaidInfo = false
   pendingFlush = false
+  pendingFlushHasReal = false
   pendingDropsUI = false
   lastRaidInfoReq = 0
   lastCatchUpReq = 0
@@ -807,10 +826,8 @@ function D:ClearLockout(lockoutKey)
   PEL.state.dropClears = PEL.state.dropClears or {}
   PEL.state.dropClears[lockoutKey] = math.max(PEL.state.dropClears[lockoutKey] or 0, now)
   local extraClears = {}
-  local kept, removed = {}, 0
   for _, d in ipairs(PEL.state.drops) do
     if D.lockoutKey(d) == lockoutKey then
-      removed = removed + 1
       local dt = tonumber(d.t) or 0
       local day = d.day or fmtDate("!%Y-%m-%d", dt > 0 and dt or now)
       if day ~= "" then
@@ -819,12 +836,18 @@ function D:ClearLockout(lockoutKey)
           extraClears[dayKey] = true
         end
       end
-    else
-      kept[#kept + 1] = d
     end
   end
   for dk in pairs(extraClears) do
     PEL.state.dropClears[dk] = math.max(PEL.state.dropClears[dk] or 0, now)
+  end
+  local kept, removed = {}, 0
+  for _, d in ipairs(PEL.state.drops) do
+    if D.lockoutKey(d) == lockoutKey or D.isCleared(d, PEL.state.dropClears) then
+      removed = removed + 1
+    else
+      kept[#kept + 1] = d
+    end
   end
   PEL.state.drops = kept
   if PEL.Audit then PEL:Audit("drops_clear", { lockout = lockoutKey, count = removed }) end
@@ -1200,10 +1223,7 @@ function D:OnAddon(text, sender)
     if not entry then return false end
     if D.upsertDrop(PEL.state, entry) then
       D.prune(PEL.state)
-      local prev = PEL.Live and PEL.Live._suppressRev
-      if PEL.Live then PEL.Live._suppressRev = true end
-      self:NotifyChanged()
-      if PEL.Live then PEL.Live._suppressRev = prev end
+      self:NotifyChanged(true)
       return true
     end
     return false
@@ -1223,10 +1243,7 @@ function D:OnAddon(text, sender)
         if not D.isCleared(d, PEL.state.dropClears) then kept[#kept + 1] = d end
       end
       PEL.state.drops = kept
-      local prev = PEL.Live and PEL.Live._suppressRev
-      if PEL.Live then PEL.Live._suppressRev = true end
-      self:NotifyChanged()
-      if PEL.Live then PEL.Live._suppressRev = prev end
+      self:NotifyChanged(true)
       return true
     end
     return false

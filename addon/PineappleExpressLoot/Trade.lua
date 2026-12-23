@@ -328,7 +328,7 @@ function T:Reported(from, itemId, to)
   for _, x in ipairs(st.trades) do
     if x.itemId == itemId and U.samePlayer(x.from or "", from) and U.samePlayer(x.to or "", to) and now - (x.t or 0) < 300 then return false end
   end
-  table.insert(st.trades, { t = now, from = PEL:Canonical(from), to = PEL:Canonical(to), itemId = itemId, reported = true })
+  table.insert(st.trades, { t = now, from = PEL:Canonical(U.stripRealm(from)), to = PEL:Canonical(U.stripRealm(to)), itemId = itemId, reported = true })
   -- someone else handing an award to its winner (an officer holding loot) counts as handed over
   for _, w in ipairs(st.log or {}) do
     if w.type == "win" and not w.void and not w.given and w.item == itemId and U.samePlayer(w.name or "", to) then

@@ -3585,7 +3585,7 @@ B["bags/Bags"] = function(p)
         waitRows[#waitRows + 1] = { it.link, classColor(pl and pl.class) .. e.name .. "|r", cell, item = it.itemId,
           btn = { act = { text = "Trade", fn = function()
             PEL.Trade:Award(e.name, it.itemId, it.link)
-            if not e.waiting then e.waiting = true PEL:Fire("DATA") end
+            if not e.waiting and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then e.waiting = true PEL:Fire("DATA") end
           end } } }
       end
     end
@@ -3736,54 +3736,56 @@ B["auto/Rules"] = function(p)
   end
 end
 
+function UI.tonightCards()
+  local cards = {}
+  for _, e in ipairs(tonight()) do
+    local status = awardStatus(e)
+    local steps = {
+      { text = "Dropped", kind = "dark" },
+      { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = (e.kind == "MS" and "ms") or (e.kind == "OS" and "os") or (e.kind == "TM" and "tm") or "reserve" },
+    }
+    local bad = false
+    -- every trade of this item that involves the winner: the hand-over, then
+    -- anything they passed it on to
+    local chain = {}
+    for _, x in ipairs(PEL.Trade.chain(e.item, (e.t or 0) - 60)) do
+      if U.samePlayer(x.to or "", e.name) or U.samePlayer(x.from or "", e.name) then chain[#chain + 1] = x end
+    end
+    for _, x in ipairs(chain) do
+      local toWinner = U.samePlayer(x.to or "", e.name)
+      local passed = (not toWinner) and U.samePlayer(x.from or "", e.name)
+      steps[#steps + 1] = {
+        text = (passed and ("Passed on to " .. tostring(x.to)) or ("Traded to " .. tostring(x.to)))
+               .. ((not passed and x.from and x.from ~= PEL:Me()) and (" by " .. x.from) or "")
+               .. " \194\183 " .. (date and date("%H:%M", x.t or 0) or ""),
+        kind = toWinner and "green" or "gold" }
+    end
+    if #chain > 0 then
+      -- shown above
+    elseif e.given == "trade" then
+      steps[#steps + 1] = { text = "Traded to " .. e.name, kind = "green" }
+    elseif e.given then
+      steps[#steps + 1] = { text = (e.given == "manual" and "Marked handed over") or (e.given == "dismissed" and "Dismissed") or ("Given (" .. tostring(e.given) .. ")"), kind = "green" }
+    else
+      steps[#steps + 1] = { text = "Not handed over yet", kind = (time() - (e.t or 0)) > 300 and "red" or "gray" }
+      bad = (time() - (e.t or 0)) > 300
+    end
+    local card = { item = e.item, steps = steps, note = tostring(status or ""), bad = bad,
+                   right = { text = (date and date("%H:%M", e.t or 0) or ""), kind = "gray" } }
+    if not e.given and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then
+      card.buttons = { { text = "Mark handed over", fn = function() PEL.Trade:MarkGiven(e, "manual") end } }
+      if bad then card.buttons[2] = { text = "Dismiss", ghost = true, fn = function() PEL.Trade:MarkGiven(e, "dismissed") end } end
+    end
+    cards[#cards + 1] = card
+  end
+  if #cards == 0 then cards[1] = { title = hex(C.muted) .. "No awards in the last 14 hours.|r" } end
+  return cards
+end
+
 B["trades/Tonight"] = function(p)
   local list = cardList(p, 0)
   return function()
-    local cards = {}
-    local officer = PEL:IsOfficer()
-    for _, e in ipairs(tonight()) do
-      local status, kind = awardStatus(e)
-      local pl = PEL.state.players[e.name]
-      local steps = {
-        { text = "Dropped", kind = "dark" },
-        { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = (e.kind == "MS" and "ms") or (e.kind == "OS" and "os") or (e.kind == "TM" and "tm") or "reserve" },
-      }
-      local bad = false
-      -- every trade of this item that involves the winner: the hand-over, then
-      -- anything they passed it on to
-      local chain = {}
-      for _, x in ipairs(PEL.Trade.chain(e.item, (e.t or 0) - 60)) do
-        if U.key(x.to or "") == U.key(e.name) or U.key(x.from or "") == U.key(e.name) then chain[#chain + 1] = x end
-      end
-      for _, x in ipairs(chain) do
-        local toWinner = U.key(x.to or "") == U.key(e.name)
-        local passed = (not toWinner) and U.key(x.from or "") == U.key(e.name)
-        steps[#steps + 1] = {
-          text = (passed and ("Passed on to " .. tostring(x.to)) or ("Traded to " .. tostring(x.to)))
-                 .. ((not passed and x.from and x.from ~= PEL:Me()) and (" by " .. x.from) or "")
-                 .. " \194\183 " .. (date and date("%H:%M", x.t or 0) or ""),
-          kind = toWinner and "green" or "gold" }
-      end
-      if #chain > 0 then
-        -- shown above
-      elseif e.given == "trade" then
-        steps[#steps + 1] = { text = "Traded to " .. e.name, kind = "green" }
-      elseif e.given then
-        steps[#steps + 1] = { text = (e.given == "manual" and "Marked handed over") or (e.given == "dismissed" and "Dismissed") or ("Given (" .. tostring(e.given) .. ")"), kind = "green" }
-      else
-        steps[#steps + 1] = { text = "Not handed over yet", kind = (time() - (e.t or 0)) > 300 and "red" or "gray" }
-        bad = (time() - (e.t or 0)) > 300
-      end
-      local card = { item = e.item, steps = steps, note = tostring(status or ""), bad = bad,
-                     right = { text = (date and date("%H:%M", e.t or 0) or ""), kind = "gray" } }
-      if not e.given and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then
-        card.buttons = { { text = "Mark handed over", fn = function() PEL.Trade:MarkGiven(e, "manual") end } }
-        if bad then card.buttons[2] = { text = "Dismiss", ghost = true, fn = function() PEL.Trade:MarkGiven(e, "dismissed") end } end
-      end
-      cards[#cards + 1] = card
-    end
-    if #cards == 0 then cards[1] = { title = hex(C.muted) .. "No awards in the last 14 hours.|r" } end
-    list:Set(cards)
+    list:Set(UI.tonightCards())
   end
 end
 
@@ -5838,7 +5840,7 @@ function UI:BuildBags()
       if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then ChatEdit_InsertLink(d.link) return end
       if d.award then
         PEL.Trade:Award(d.winner, d.itemId, d.link)
-        if not d.award.waiting then d.award.waiting = true PEL:Fire("DATA") end
+        if not d.award.waiting and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then d.award.waiting = true PEL:Fire("DATA") end
       else
         if PEL.Roll:Stage(d.link) then PEL.UI:OpenRoll() end
       end

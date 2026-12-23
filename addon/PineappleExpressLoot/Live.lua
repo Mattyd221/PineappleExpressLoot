@@ -755,7 +755,7 @@ if f then
       L.staleBlocked = nil
       lastBlockedFp = nil
     end
-    if not isML and (L.staleHold or L.recoveringFrom or probeActive or L.probeState ~= "idle") then
+    if not isML and (wasML or L.staleHold or L.recoveringFrom or probeActive or L.probeState ~= "idle") then
       probeSeq = probeSeq + 1
       delaySeq = delaySeq + 1
       probeActive = false
@@ -764,6 +764,7 @@ if f then
       L.probeState = "idle"
       L.staleHold = nil
       L.recoveringFrom = nil
+      if wasML then L._resetQueue() end
     end
     local isRealLogin = (event == "PLAYER_ENTERING_WORLD") and (a1 or a2 or (a1 == nil and a2 == nil))
     local mlTrigger = (event == "PARTY_LOOT_METHOD_CHANGED") or (grouped and not wasGrouped) or (isML and not wasML)

@@ -6053,5 +6053,308 @@ do
   if not okN9 then realprint("N9 phase6: " .. tostring(errN9)) fail = fail + 1 end
 end
 
-realprint("negative & boundary suite (N1-N9): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
+-- N10: Phase 7 paired positive + negative tests (Review v3 Medium #1-#2, Low #1-#5, and UI button enable/disable parity)
+do
+  local okN10, errN10 = pcall(function()
+    local A, R, T, D, L, U = PEL.Awards, PEL.Rules, PEL.Trade, PEL.Drops, PEL.Live, PEL.Util
+    local savedState, savedRole, savedML, savedPend = PEL.state, PEL.db.roleOverride, PEL.IsMasterLooter, T.pending
+    local savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM = IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers
+    local savedCT, savedSendD, savedCC, savedSAM, savedICL = C_Timer, D.send, C_ChatInfo, SendAddonMessage, InCombatLockdown
+    C_ChatInfo = C_ChatInfo or {}
+    local savedSendL = C_ChatInfo.SendAddonMessage
+
+    -- (Med #1) Already-given Awards:Void / Awards:Change / ClearAwards must NOT steal a second untraded copy from Trade.pending
+    do
+      local st = R.newState()
+      R.addPlayer(st, "Alice", { class = "MAGE" })
+      R.addPlayer(st, "Bob", { class = "WARRIOR" })
+      PEL.state = st; PEL.db.state = st; PEL.db.roleOverride = nil; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      T.pending = {}
+      local oldT = time() - 15 * 3600
+      local eGiven1 = A:Add("Alice", 18803, "MS", "weapon", nil, { t = oldT, given = "trade" })
+      local eGiven2 = A:Add("Alice", 18803, "MS", "weapon", nil, { t = oldT, given = "trade" })
+      local eUntraded = A:Add("Alice", 18803, "MS", "weapon", nil, { waiting = true })
+      T:Queue("Alice", 18803, "live-copy")
+
+      -- Negative: Voiding already-given eGiven1 leaves eUntraded's pending trade untouched
+      A:Void(eGiven1)
+      check("N10 Med1 Void given negative: voiding already-given award does not steal untraded copy from Trade.pending",
+        T.pending["alice"] ~= nil and #T.pending["alice"].items == 1)
+
+      -- Negative: Changing already-given old eGiven2 to Bob leaves eUntraded's pending trade on Alice, does not queue Bob, keeps given='manual'
+      local eEdited = A:Change(eGiven2, "Bob", "MS")
+      check("N10 Med1 Change given negative: moving old given award does not steal untraded copy or mark edited award waiting",
+        eEdited ~= nil and eEdited.given == "manual" and eEdited.waiting == nil
+        and T.pending["alice"] ~= nil and #T.pending["alice"].items == 1 and T.pending["bob"] == nil,
+        "given=" .. tostring(eEdited and eEdited.given) .. " wait=" .. tostring(eEdited and eEdited.waiting) .. " bob=" .. tostring(T.pending["bob"]))
+
+      -- Positive: Voiding the untraded award DOES unqueue Alice's pending trade
+      A:Void(eUntraded)
+      check("N10 Med1 Void untraded positive: voiding untraded award unqueues Trade.pending",
+        T.pending["alice"] == nil)
+
+      -- Mixed ClearAwards: 1 given + 1 untraded + 1 extra queued item -> ClearAwards only unqueues once (not twice!)
+      T.pending = {}
+      A:Add("Alice", 18814, "MS", "weapon", nil, { given = "trade" })
+      A:Add("Alice", 18814, "MS", "weapon", nil, { waiting = true })
+      T:Queue("Alice", 18814, "q1")
+      T:Queue("Alice", 18814, "q2")
+      A:ClearAwards()
+      check("N10 Med1 ClearAwards mixed: only unqueues for untraded awards, leaving already-given awards untouched",
+        T.pending["alice"] ~= nil and #T.pending["alice"].items == 1,
+        "left=" .. tostring(T.pending["alice"] and #T.pending["alice"].items or 0))
+    end
+
+    -- (Med #2 + Coverage gap #3) Trades > Tonight uses U.samePlayer (not U.key) and respects Awards.canEdit() for buttons
+    do
+      local st = R.newState()
+      R.addPlayer(st, "John Doe", { class = "MAGE" })
+      R.addPlayer(st, "John Smith", { class = "WARRIOR" })
+      local now = time()
+      st.log = {
+        { type = "win", id = 1, name = "John Doe", item = 7777, kind = "MS", t = now - 600 },
+        { type = "win", id = 2, name = "John Smith", item = 8888, kind = "MS", t = now - 500 },
+      }
+      st.trades = {
+        { t = now - 300, from = "RealML", to = "John Smith", itemId = 7777 }, -- mis-traded to John Smith, NOT John Doe!
+        { t = now - 200, from = "RealML", to = "John Smith", itemId = 8888 }, -- correctly traded to John Smith!
+      }
+      PEL.state = st; PEL.db.state = st; PEL.db.roleOverride = nil; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      UnitName = function() return "NonMLOfficer" end; GetLootMethod = function() return "master", nil, 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "NonMLOfficer", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+
+      local cardsOff = PEL.UI.tonightCards()
+      local doeCard, smithCard
+      for _, c in ipairs(cardsOff) do
+        if c.item == 7777 then doeCard = c elseif c.item == 8888 then smithCard = c end
+      end
+      local doeStep = doeCard and doeCard.steps[3] and doeCard.steps[3].text or ""
+      local smithStep = smithCard and smithCard.steps[3] and smithCard.steps[3].text or ""
+      check("N10 Med2 Tonight two-word negative: mis-trade to 'John Smith' does NOT mark 'John Doe' handed over, and non-ML officer gets no buttons",
+        doeStep == "Not handed over yet" and doeCard.buttons == nil,
+        "doeStep=" .. tostring(doeStep) .. " btns=" .. tostring(doeCard and doeCard.buttons ~= nil))
+      check("N10 Med2 Tonight two-word positive: real trade to 'John Smith' renders green Traded step on his card",
+        smithStep:find("Traded to John Smith", 1, true) ~= nil and smithCard.steps[3].kind == "green",
+        "smithStep=" .. tostring(smithStep))
+
+      -- Positive: Real ML gets Mark handed over / Dismiss buttons on John Doe's un-traded card
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      local cardsML = PEL.UI.tonightCards()
+      local doeCardML
+      for _, c in ipairs(cardsML) do if c.item == 7777 then doeCardML = c end end
+      check("N10 Med2 Tonight ML positive: active ML gets Mark handed over and Dismiss buttons",
+        doeCardML and doeCardML.buttons and #doeCardML.buttons == 2)
+    end
+
+    -- (Coverage gap #3) Assert actual disabled/enabled UI button states on Reserves > Import, Prio > BiS, Prio > Manual
+    do
+      local savedCF = _G.CreateFrame
+      local createdBtns = {}
+      _G.CreateFrame = function(kind, name, parent, ...)
+        local f = savedCF(kind, name, parent, ...)
+        if kind == "Button" then
+          local origCFS = f.CreateFontString
+          f.CreateFontString = function(self, ...)
+            local fs = origCFS(self, ...)
+            local txt
+            fs.SetText = function(_, t) txt = t end
+            fs.GetText = function() return txt end
+            return fs
+          end
+          createdBtns[#createdBtns + 1] = f
+        end
+        return f
+      end
+      -- Rebuild fresh UI frames for Reserves/Prio under non-ML officer vs real ML
+      PEL.UI:Build()
+      local wasShown = PEL.UI.frame:IsShown()
+      local savedViews = PEL.UI.views
+      PEL.UI.views = {}
+      PEL.UI.frame:Show()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      UnitName = function() return "NonMLOfficer" end; GetLootMethod = function() return "master", nil, 1 end
+      PEL.db.roleOverride = nil
+      local savedPrioOn = PEL.state.cfg.prioEnabled
+      PEL.state.cfg.prioEnabled = true
+      PEL.UI:Select("reserves", "Import")
+      PEL.UI:Select("prio", "BiS")
+      PEL.UI:Select("prio", "Manual")
+      _G.CreateFrame = savedCF
+      local function findBtn(labelTxt)
+        for _, b in ipairs(createdBtns) do
+          if b.GetText and b:GetText() == labelTxt then return b end
+        end
+      end
+      local impBtn = findBtn("Import and count this week")
+      local bisRepBtn = findBtn("Replace all BiS")
+      local simsBtn = findBtn("Add WoWSims Forever sets")
+      local prioRepBtn = findBtn("Replace all prio")
+      check("N10 UI parity negative: non-ML officer in group has Import/BiS/Prio edit buttons disabled",
+        impBtn ~= nil and impBtn:IsEnabled() == false
+        and bisRepBtn ~= nil and bisRepBtn:IsEnabled() == false
+        and simsBtn ~= nil and simsBtn:IsEnabled() == false
+        and prioRepBtn ~= nil and prioRepBtn:IsEnabled() == false,
+        "imp=" .. tostring(impBtn and impBtn:IsEnabled()) .. " bis=" .. tostring(bisRepBtn and bisRepBtn:IsEnabled())
+        .. " sims=" .. tostring(simsBtn and simsBtn:IsEnabled()) .. " prio=" .. tostring(prioRepBtn and prioRepBtn:IsEnabled()))
+
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      PEL.UI:Select("reserves", "Import")
+      PEL.UI:Select("prio", "BiS")
+      PEL.UI:Select("prio", "Manual")
+      check("N10 UI parity positive: real ML in group has Import/BiS/Prio edit buttons enabled",
+        impBtn and impBtn:IsEnabled() == true
+        and bisRepBtn and bisRepBtn:IsEnabled() == true
+        and simsBtn and simsBtn:IsEnabled() == true
+        and prioRepBtn and prioRepBtn:IsEnabled() == true)
+      PEL.state.cfg.prioEnabled = savedPrioOn
+      PEL.UI.views = savedViews
+      if not wasShown then PEL.UI.frame:Hide() end
+    end
+
+    -- (Low #1) Drops:ClearLockout removes local un-backfilled drop on ML while preserving same-day split lockout
+    do
+      D._reset()
+      local now = time()
+      local utcDay = (date or os.date)("!%Y-%m-%d", now)
+      local st = R.newState()
+      st.drops = {
+        { id = 1, uid = "ml1", item = 18803, t = now - 200, day = utcDay, zone = "Molten Core", lockout = "1001", boss = "Lucifron", qty = 1, q = 4 },
+        { id = 2, uid = "ml-ub", item = 18814, t = now - 100, day = utcDay, zone = "Molten Core", lockout = nil, boss = "Magmadar", qty = 1, q = 4 },
+        { id = 3, uid = "ml-split", item = 19364, t = now - 50, day = utcDay, zone = "Molten Core", lockout = "2002", boss = "Lucifron", qty = 1, q = 4 },
+      }
+      PEL.state = st; PEL.db.state = st
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      D.send = function() return true end
+      local okCl, nRem = D:ClearLockout("Molten Core#1001")
+      check("N10 Low1 Drops ClearLockout local parity: clears both MC#1001 and local un-backfilled drop while keeping split MC#2002",
+        okCl == true and nRem == 2 and #PEL.state.drops == 1 and PEL.state.drops[1].lockout == "2002",
+        "rem=" .. tostring(nRem) .. " left=" .. #PEL.state.drops)
+    end
+
+    -- (Low #3) Live.lua ML demotion mid-transfer aborts in-flight D| queue immediately
+    do
+      local savedCF = _G.CreateFrame
+      local capturedOnEvent
+      _G.CreateFrame = function(...)
+        local f = savedCF(...)
+        local origSetScript = f.SetScript
+        f.SetScript = function(self, ev, fn)
+          if ev == "OnEvent" then capturedOnEvent = fn end
+          return origSetScript(self, ev, fn)
+        end
+        return f
+      end
+      local iso = {
+        Util = PEL.Util, Rules = PEL.Rules, Sync = PEL.Sync, Drops = PEL.Drops, Bags = PEL.Bags,
+        state = R.newState(), db = { settings = { prefs = {} } },
+        On = function() end, Fire = function() end, Print = function() end,
+        ApplyMyRollButtons = function() end,
+        IsOfficer = function() return true end,
+        RealOfficer = function() return true end,
+      }
+      local isoML = true
+      iso.RealMasterLooter = function() return isoML end
+      local evTimers, wire = {}, {}
+      C_Timer = { After = function(sec, fn) evTimers[#evTimers + 1] = { sec = sec, fn = fn } end }
+      local allowWire = false
+      C_ChatInfo.SendAddonMessage = function(p, text)
+        if not allowWire then return false end
+        if p == "PXLS" then wire[#wire + 1] = text end
+        return true
+      end
+      assert(loadfile("../addon/PineappleExpressLoot/Live.lua"))("PineappleExpressLoot", iso)
+      _G.CreateFrame = savedCF
+      local IL = iso.Live
+
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      capturedOnEvent(nil, "GROUP_ROSTER_UPDATE") -- seeds wasGrouped=true, wasML=true
+      IL.probeState = "ready"; IL.staleHold = nil; evTimers = {}
+      IL.send(true) -- throttled, queues D| chunk and schedules 1.1s retry
+      check("N10 Low3 Live demotion setup: throttled D| queued retry timer while ML", #evTimers == 1)
+      -- Demote ML while staying in group -> queue must be cleared immediately!
+      isoML = false
+      capturedOnEvent(nil, "PARTY_LOOT_METHOD_CHANGED")
+      allowWire = true
+      -- Run the stale pump retry timer (evTimers[1]) and confirm 0 D| chunks leak!
+      local leakedD = 0
+      evTimers[1].fn()
+      for _, m in ipairs(wire) do if m:sub(1, 2) == "D|" or m:sub(1, 3) == "DF|" then leakedD = leakedD + 1 end end
+      check("N10 Low3 Live demotion queue abort: demoting ML cancels in-flight D| chunks and clears progress",
+        leakedD == 0 and IL.status.progress == nil,
+        "leakedD=" .. leakedD .. " prog=" .. tostring(IL.status.progress))
+    end
+
+    -- (Low #4) Trade:Reported strips -Realm on non-roster pugs and still deduplicates
+    do
+      local st = R.newState(); PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      local okRep = T:Reported("OfficerA-Forever", 18803, "PugTank-Forever")
+      local dupRep = T:Reported("OfficerA-Forever", 18803, "PugTank-Forever")
+      check("N10 Low4 Trade:Reported realm strip: strips -Realm on pugs (positive) and deduplicates repeat within 300s (negative)",
+        okRep == true and dupRep == false and #st.trades == 1
+        and st.trades[1].from == "OfficerA" and st.trades[1].to == "PugTank",
+        "from=" .. tostring(st.trades[1] and st.trades[1].from) .. " to=" .. tostring(st.trades[1] and st.trades[1].to))
+    end
+
+    -- (Low #5) Drops combat-deferred NotifyChanged preserves _suppressRev for B; catch-up, while real drops still bump rev
+    do
+      D._reset()
+      local st = R.newState(); st.rev = 10
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "OfficerB", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+      C_Timer = nil; D.send = function() return true end
+      L._resetQueue(); L.probeState = "ready"; L.staleHold = nil; L.bumpRev()
+      -- Rebase revPrint on clean state via mirror/empty fire
+      L._suppressRev = true; PEL:Fire("DATA"); L._suppressRev = false
+      local revBefore = PEL.state.rev
+
+      -- Negative: B; catch-up during combat -> OnCombatEnd must NOT bump rev!
+      D:RequestCatchUp()
+      InCombatLockdown = function() return true end
+      D:OnAddon("B;cbt-rev1;" .. tostring(time()) .. ";2026-12-21;MC;1001;Rag;18803;1;4;;", "OfficerB")
+      InCombatLockdown = function() return false end
+      D:OnCombatEnd()
+      check("N10 Low5 Drops combat B; negative: combat-deferred B; catch-up preserves _suppressRev (no rev bump)",
+        PEL.state.rev == revBefore, "rev=" .. tostring(PEL.state.rev) .. " expected=" .. tostring(revBefore))
+
+      -- Positive: real drop recorded during combat -> OnCombatEnd DOES bump rev!
+      InCombatLockdown = function() return true end
+      D:RecordCorpse({ { slot = 1, itemId = 18814, quality = 4, qty = 1, sources = { "C-cbt-real", 1 } } },
+        { zone = "MC", instType = "raid", lockout = "1001", boss = "Rag", now = time() })
+      D:NotifyChanged()
+      InCombatLockdown = function() return false end
+      D:OnCombatEnd()
+      check("N10 Low5 Drops combat real positive: real drop recorded during combat bumps rev on OnCombatEnd",
+        PEL.state.rev == revBefore + 1, "rev=" .. tostring(PEL.state.rev) .. " expected=" .. tostring(revBefore + 1))
+    end
+
+    C_Timer, D.send, InCombatLockdown = savedCT, savedSendD, savedICL
+    if savedCC then savedCC.SendAddonMessage = savedSendL end
+    C_ChatInfo, SendAddonMessage = savedCC, savedSAM
+    PEL.state = savedState; PEL.db.state = savedState; PEL.db.roleOverride = savedRole
+    PEL.IsMasterLooter = savedML; T.pending = savedPend
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers = savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM
+    PEL:BuildNameIndex()
+  end)
+  if not okN10 then realprint("N10 phase7: " .. tostring(errN10)) fail = fail + 1 end
+end
+
+realprint("negative & boundary suite (N1-N10): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
