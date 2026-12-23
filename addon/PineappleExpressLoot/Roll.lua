@@ -257,6 +257,92 @@ function Roll.group()
   return names
 end
 
+-- An item picked but not rolled yet: the roll window shows it with a Start Roll
+-- button. A roll already going on is left alone; this one waits behind it.
+Roll.staged = nil   -- { item = Roll.info(...), seconds = nil or a number }
+function Roll:Stage(itemOrLink)
+  if not Roll.canRun() then PEL:Print("Only the master looter or an officer can start a roll.") return false end
+  local item = Roll.info(itemOrLink)
+  if not item.id then PEL:Print("Could not read that item.") return false end
+  Roll.links = Roll.links or {}
+  if item.link then Roll.links[item.id] = item.link end
+  self.staged = { item = item }
+  if self.session and not self.session.awarded then
+    PEL:Print((item.link or item.name or "That item") .. " is next, once this roll is awarded or cancelled.")
+  end
+  PEL:Fire("ROLL")
+  return true
+end
+
+function Roll:Unstage()
+  self.staged = nil
+  PEL:Fire("ROLL")
+end
+
+function Roll:StartStaged()
+  local st = self.staged
+  if not st then return false end
+  if self.session and not self.session.closed then PEL:Print("Finish the current roll first.") return false end
+  self.staged = nil
+  if self:Start(st.item.link or st.item.id, st.seconds) then return true end
+  self.staged = st
+  return false
+end
+
+-- Give the picked item to someone without rolling. kind: "MS", "OS", "TM", "DE" or
+-- nil to work it out (a reserve win if they reserved it, otherwise main spec).
+function Roll:GiveStaged(name, kind)
+  local st = self.staged
+  if not st or not name or name == "" then return false end
+  if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
+  if self.session and not self.session.awarded then PEL:Print("Finish the current roll first.") return false end
+  local before = self.session
+  nextId = nextId + 1
+  self.session = { id = (time() % 100000) * 10 + (nextId % 10), item = st.item, interest = {}, rolls = {}, worn = {}, present = {},
+                   startedAt = time(), seconds = 0, closed = true, direct = true, selected = name, kind = kind ~= "DE" and kind or nil }
+  local ok, entry, how = self:Award(name, kind == "DE" and "DE" or nil)
+  if not ok then self.session = before return false end
+  self.staged = nil
+  PEL:Fire("ROLL")
+  return true, entry, how
+end
+
+-- Present players who haven't answered or rolled: { { name, offline }, ... }.
+-- Anyone whose class can't use the item isn't waited for.
+function Roll:Waiting(s)
+  s = s or self.session
+  local out, answered = {}, {}
+  if not s then return out end
+  for name in pairs(s.interest) do answered[U.key(name)] = true end
+  for name in pairs(s.rolls) do answered[U.key(name)] = true end
+  for _, name in ipairs(s.present or {}) do
+    if not answered[U.key(name)] and playerCanUse(s, name) then
+      local unit = PEL.Trade and PEL.Trade.UnitFor and PEL.Trade:UnitFor(name)
+      local on = not (unit and UnitIsConnected) or UnitIsConnected(unit)
+      out[#out + 1] = { name = name, offline = not on }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.offline ~= b.offline then return not a.offline end
+    return a.name < b.name
+  end)
+  return out
+end
+
+-- "Won before", for the raiders' popups: W;session;Name:time,Name:time (newest first).
+local function sendWinners(sid, itemId)
+  local parts, len = {}, 0
+  for i, w in ipairs(PEL.Awards and PEL.Awards.winners and PEL.Awards.winners(itemId) or {}) do
+    local p = tostring(w.name):gsub("[;:,]", "") .. ":" .. (w.t or 0)
+    len = len + #p + 1
+    if i > 8 or len > 200 then break end
+    parts[#parts + 1] = p
+  end
+  if #parts == 0 then return end
+  local msg = "W;" .. sid .. ";" .. table.concat(parts, ",")
+  if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
+end
+
 function Roll:Start(itemOrLink, seconds)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can start a roll.") return false end
   local item = Roll.info(itemOrLink)
@@ -269,7 +355,7 @@ function Roll:Start(itemOrLink, seconds)
   nextId = nextId + 1
   seconds = seconds or (PEL.db.settings.rollTimer or 30)
   self.session = {
-    id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {},
+    id = (time() % 100000) * 10 + (nextId % 10), item = item, interest = {}, rolls = {}, worn = {},
     startedAt = time(), startedAtT = GetTime and GetTime() or time(), seconds = seconds, closed = false, selected = nil, present = Roll.group(),
   }
   local s = self.session
@@ -277,6 +363,12 @@ function Roll:Start(itemOrLink, seconds)
   if not send(startMsg) then
     -- not in a group: loop back so a solo test shows the popup
     Roll:OnAddon(startMsg, PEL:Me())
+  end
+  sendWinners(s.id, item.id)
+  -- no raid warning from me (no lead or assist): everyone's addon shows one instead
+  if PEL.Announce.pref("announceStartInRW") and PEL.Announce.channel("group", true) ~= "RAID_WARNING" then
+    local note = "N;" .. s.id .. ";" .. item.id
+    if not send(note) then Roll:OnAddon(note, PEL:Me()) end
   end
   local label = item.link or ("item " .. item.id)
   local sid0 = s.id
@@ -625,7 +717,7 @@ function Roll:Award(name, asDE)
   if not PEL.state.players[name] then name = PEL.Awards.ensurePlayer(name) end
   if not name or not PEL.state.players[name] then PEL:Print("Pick a winner first.") return false end
   local winner, default = self:Winner()
-  local overridden = (not asDE) and (s.selected ~= nil and s.selected ~= default)
+  local overridden = (not asDE) and not s.direct and (s.selected ~= nil and s.selected ~= default)
 
   -- which kind of win
   local rows, result = self:Ranking()
@@ -634,6 +726,7 @@ function Roll:Award(name, asDE)
   for _, st in ipairs(rows or {}) do for _, e in ipairs(st.entries) do if e.name == name then counts = st.counts end end end
   local offspec = (counts == "OS" and "OS") or (counts == "TM" and "TM") or false
   local plainMS = counts == "MS"
+  if s.direct and s.kind == "MS" then plainMS = true end
   if s.kind == "OS" then offspec, plainMS = "OS", false elseif s.kind == "TM" then offspec, plainMS = "TM", false
   elseif s.kind == "MS" then offspec = false plainMS = plainMS or counts ~= nil end
   local kind
@@ -658,6 +751,7 @@ function Roll:Award(name, asDE)
   end
 
   local note = overridden and ("officer override (default was " .. tostring(default) .. ")") or nil
+  if s.direct then note = "given without a roll" end
   if s.reason and s.reason ~= "" then note = (note and (note .. ". ") or "") .. s.reason end
   local rollInfo = s.rolls[name]
   local entry = PEL.Awards:Add(name, s.item.id, kind, s.item.category, note)
@@ -760,7 +854,9 @@ function Roll:Choose(kind)
     inc.rolledKind = kind
     if RandomRoll then RandomRoll(range[1], range[2]) end
   end
-  local msg = table.concat({ "I", inc.id, kind }, ";")
+  -- what I wear in that slot goes with it, so the master looter sees it right away
+  local worn = PEL.Gear and PEL.Gear.myWorn and PEL.Gear.myWorn(Roll.info(inc.itemId, true).equipLoc)
+  local msg = table.concat({ "I", inc.id, kind, worn and (#worn > 0 and table.concat(worn, ",") or "0") or nil }, ";")
   if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
   PEL:Fire("ROLL_POPUP")
 end
@@ -810,7 +906,7 @@ function Roll:OnAddon(text, sender)
     -- our own roll: share its clock, so the window and the popup always agree
     local own = self.session and tostring(self.session.id) == a and self.session.startedAtT
     self.incoming = { id = a, itemId = tonumber(b), seconds = tonumber(c) or 30, startedAt = own or (GetTime and GetTime() or time()),
-                      interest = {}, rolls = {}, starter = sender }
+                      interest = {}, rolls = {}, worn = {}, starter = sender }
     if PEL.MyRolls then PEL.MyRolls.onStart(self.incoming) end
     PEL:Fire("ROLL_POPUP")
   elseif op == "D" then
@@ -822,11 +918,31 @@ function Roll:OnAddon(text, sender)
       Roll.toast(tonumber(c) or (self.incoming and self.incoming.itemId), a)
     end
     if self.incoming and self.incoming.id == a then self.incoming = nil PEL:Fire("ROLL_POPUP") end
+  elseif op == "W" then
+    if not Roll.isAuthorizedSender(sender) then return end
+    local inc = self.incoming
+    if inc and tostring(inc.id) == a then
+      inc.won = {}
+      for name, t in b:gmatch("([^,:]+):(%d+)") do inc.won[#inc.won + 1] = { name = name, t = tonumber(t) } end
+      PEL:Fire("ROLL_LIST")
+    end
+  elseif op == "N" then
+    if not Roll.isAuthorizedSender(sender) then return end
+    if PEL.MyRolls and PEL.MyRolls.startWarning then PEL.MyRolls.startWarning(tonumber(b), self.incoming and self.incoming.seconds) end
   elseif op == "T" then
     -- a trade of loot, reported by whoever made it: T;itemId;to
     if PEL.Trade and PEL.Trade.Reported then PEL.Trade:Reported(sender, a, b) end
   elseif op == "I" then
     local inc = self.incoming
+    -- 4th field (1.0.28): the sender's items in that slot, "0" for an empty slot
+    local worn
+    if c and c ~= "" then
+      worn = {}
+      for id in c:gmatch("%d+") do if id ~= "0" then worn[#worn + 1] = tonumber(id) end end
+    end
+    for _, x in ipairs({ inc or false, self.session or false }) do
+      if x and worn and tostring(x.id) == a then x.worn = x.worn or {} x.worn[U.key(sender)] = worn end
+    end
     if inc and tostring(inc.id) == a and R.isChoice(PEL.state.cfg, b) then
       inc.interest[rollName(sender, inc)] = b
       PEL:Fire("ROLL_LIST")
@@ -933,8 +1049,69 @@ function Roll.altClick(link, source)
     PEL:Print("Alt+Click: only the master looter or an officer can start a roll. (" .. PEL:RoleText() .. ")")
     return
   end
-  PEL:Print("Alt+Click: starting roll for " .. link)
-  if Roll:Start(link) and PEL.UI and PEL.UI.OpenRoll then PEL.UI:OpenRoll() end
+  -- opens the roll window with the item; the roll starts from its Start Roll button
+  if Roll:Stage(link) and PEL.UI and PEL.UI.OpenRoll then PEL.UI:OpenRoll() end
+end
+
+----------------------------------------------------------------------
+-- Keybindings: award without clicking
+----------------------------------------------------------------------
+-- The same key within 5 seconds, for anything that can't be taken back.
+local armed
+local function twice(what)
+  local now = GetTime and GetTime() or time()
+  if armed and armed.what == what and now - armed.at < 5 then armed = nil return true end
+  armed = { what = what, at = now }
+  return false
+end
+
+-- Award the current item to whoever is winning (or the player you picked).
+function Roll.keyAward()
+  local s = Roll.session
+  if not s or s.awarded then PEL:Print("No roll to award.") return false end
+  local name = Roll:Winner()
+  if not name then PEL:Print("Nobody to award it to yet.") return false end
+  if not s.closed and not twice("award" .. s.id .. name) then
+    PEL:Print("The roll is still going. Press the key again to award it to " .. name .. " now.")
+    return false
+  end
+  return Roll:Award(name)
+end
+
+function Roll.autoAwardTo()
+  local b = PEL.Bags and PEL.Bags.settings and PEL.Bags.settings()
+  local n = b and b.autoAwardTo
+  if n and n ~= "" then return n, b.autoAwardKind or "TM" end
+end
+
+-- Give an item to the player set in Settings > Master looter > Auto-award: the one
+-- in the roll window, or the one under the mouse. Always takes a second press.
+function Roll.keyGive()
+  if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
+  local to, kind = Roll.autoAwardTo()
+  if not to then PEL:Print("Pick a player first: Settings > Master looter > Auto-award to.") return false end
+  if IsInGroup and IsInGroup() and PEL.Trade and not PEL.Trade:UnitFor(to) then
+    PEL:Print(to .. " isn't in the group. Change it in Settings > Master looter > Auto-award to.")
+    return false
+  end
+  local s = Roll.session
+  if s and not s.awarded then PEL:Print("Finish the current roll first, or use the award key for its winner.") return false end
+  local link
+  if GameTooltip and GameTooltip.IsShown and GameTooltip:IsShown() and GameTooltip.GetItem then
+    local ok, _, l = pcall(GameTooltip.GetItem, GameTooltip)
+    if ok and type(l) == "string" and not U.hidden(l) and l:find("item:") then link = l end
+  end
+  local id = link and Roll.itemId(link) or (Roll.staged and Roll.staged.item.id)
+  if not id then PEL:Print("Point at an item in your bags or the loot window, then press the key.") return false end
+  local label = link or Roll.staged.item.link or Roll.staged.item.name or "it"
+  if not twice("give" .. id .. to) then
+    PEL:Print("Press the key again to give " .. label .. " to " .. to .. ".")
+    return false
+  end
+  if link and not (Roll.staged and Roll.staged.item.id == id) then
+    if not Roll:Stage(link) then return false end
+  end
+  return Roll:GiveStaged(to, kind)
 end
 
 function Roll.hookAltClick()

@@ -37,6 +37,21 @@ function T:Queue(winner, itemId, link)
   PEL:Fire("TRADE")
 end
 
+-- Take one queued item off a player's list. Returns it, or nil.
+function T:Unqueue(name, itemId)
+  local key = U.key(name or "")
+  local e = self.pending[key]
+  if not e then return nil end
+  for i, it in ipairs(e.items) do
+    if it.itemId == tonumber(itemId) then
+      table.remove(e.items, i)
+      if #e.items == 0 then self.pending[key] = nil end
+      PEL:Fire("TRADE")
+      return it
+    end
+  end
+end
+
 function T:Waiting(name)
   local e = self.pending[U.key(name)]
   return e and #e.items or 0

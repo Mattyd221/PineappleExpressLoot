@@ -305,7 +305,7 @@ local SECTION_ALIASES = {
 local MOVED = {
   award = "Distribution > All awards", void = "Distribution > All awards",
   plus = "Distribution > Plus ones", reset = "Distribution > Plus ones",
-  live = "Distribution > Sync", sync = "Distribution > Sync", export = "Distribution > Sync",
+  live = "Distribution > Export & Sync", 
   import = "Reserves > Import", roster = "Reserves > Roster",
   prio = "Settings > Roll > Use prio", bis = "the Prio section (shown while prio is on)",
   scale = "the grip in the corner of each window",
@@ -320,6 +320,7 @@ local HELP = {
   "/pxl roll || reserves || loot || trades || timers || autoloot || settings   open that section in its own window",
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
+  "/pxl export   copy wins, reserve weeks and roster for the website (officers)",
   "/pxl minimap   hide or show the minimap button",
   "/pxl popup   show the current roll's window again after it closed",
   "/pxl autoroll   your auto roll list",
@@ -343,6 +344,8 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     if who then PEL:SetClass(who, cl) else PEL:Print("/pxl class <player> <class>   e.g. /pxl class Seebo shaman") end
   elseif cmd == "minimap" then
     PEL.MinimapButton.toggle()
+  elseif cmd == "export" or cmd == "sync" then
+    PEL.UI:OpenExport()
   elseif cmd == "popup" then
     PEL.Popup:Reopen()
   elseif cmd == "autoroll" then

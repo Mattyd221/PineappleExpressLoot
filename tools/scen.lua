@@ -188,6 +188,44 @@ if screen:match("^popup") then
     end
   end
   PEL:Fire("ROLL_POPUP")
+elseif sec == "ready" or sec == "rollfull" then
+  -- 1.0.28: the item picked with Alt+Click, and a full roll with worn gear and who's left
+  local grp = { "Form Issues", "Kalaena", "Seebo", "Tempo", "Gorn", "Rhea", "Siid", "Moonie", "Zoid", "Guy", "Pip", "Mochi", "Dabber", "Mossy", "Haze", "Ember" }
+  GetNumGroupMembers = function() return #grp end
+  IsInRaid = function() return true end IsInGroup = function() return true end
+  GetLootMethod = function() return "master", 0, 1 end
+  PEL.RealOfficer = function() return true end
+  UnitName = function(u) local i = u and tonumber(tostring(u):match("raid(%d+)")) if i then return grp[i] end return "Form" end
+  UnitIsConnected = function(u) return u ~= "raid16" end
+  local id = idl[1]
+  local link = "|cffa335ee|Hitem:"..id.."::::::::|h["..(NM[id] or "Item").."]|h|r"
+  PEL.db.history = { { name = "Kalaena", item = id, t = time() - 8 * 86400, kind = "MS" }, { name = "Zoid", item = id, t = time() - 23 * 86400, kind = "RESERVE" }, { name = "Mossy", item = id, t = time() - 40 * 86400, kind = "OS" } }
+  PEL.state.log = {}
+  if sec == "ready" then
+    PEL.Roll:Stage(link)
+    PEL.UI:OpenRoll()
+    if tab == "menu" then local st = PEL.UI.rollStrip PEL.UI.openMenu(st, PEL.UI.playerOptions(), nil, function() end) end
+  else
+    PEL.Roll:Start(link)
+    local s = PEL.Roll.session
+    local W = { Kalaena = { 9003 }, Seebo = { 9004 }, Gorn = { 9005 }, Rhea = { 9002 }, Tempo = {} }
+    for n, w in pairs(W) do s.worn[PEL.Util.key(n)] = w end
+    for n, k in pairs({ Kalaena = "MS", Seebo = "MS", Tempo = "MS", Gorn = "MS", Rhea = "OS", Siid = "TM", Moonie = "PASS" }) do s.interest[n] = k end
+    for n, v in pairs({ Kalaena = 88, Seebo = 77, Gorn = 92 }) do s.rolls[n] = { value = v, min = 1, max = 100 } end
+    s.rolls.Rhea = { value = 64, min = 1, max = 69 } s.rolls.Siid = { value = 241, min = 69, max = 420 }
+    PEL.Bags.settings().autoDisenchanter = "Guy"
+    if tab == "next" then PEL.Roll:Stage("|cffa335ee|Hitem:"..idl[2].."::::::::|h["..(NM[idl[2]] or "Item").."]|h|r") end
+    PEL.UI:OpenRoll()
+  end
+elseif sec == "timers" then
+  local function it(i, left) local id = idl[(i - 1) % #idl + 1] return { itemId = id, link = "|cffa335ee|Hitem:" .. id .. "::::::::|h[" .. (NM[id] or "Item") .. "]|h|r", left = left } end
+  PEL.state.log = {}
+  PEL.Awards:Add("Zoid", idl[2], "MS") PEL.Awards:Add("Seebo", idl[3], "MS")
+  local many = {}
+  for i = 1, 17 do many[i] = it(i, 14000 - i * 760) end
+  PEL.Bags.split = function() local w = {} for i, e in ipairs(PEL.Awards:Entries()) do w[i] = { it = it(i, 9000), award = e } end return many, w end
+  if tab == "big" then PEL.db.ui.bagsSize = { w = 470, h = 330 } end
+  PEL.UI:SetBagsOpen(true)
 elseif sec == "rollsession" or sec == "rollpop" then
   local link = "|cffa335ee|Hitem:"..idl[1].."::::::::|h[Riptide Pendant]|h|r"
   PEL.Roll:Start(link)

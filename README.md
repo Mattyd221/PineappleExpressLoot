@@ -83,13 +83,19 @@ sharing all talk to each other over addon messages.
 - **Trades**: awarded items queue for trade, the trade window fills itself, and completed trades
   are detected, including manual ones and items passed on by the winner.
 - **Loot timers**: a compact window listing tradable loot with its trade time left (up to 4 hours),
-  items still to roll first, then items awarded but not traded yet.
+  items still to roll first, then items awarded but not traded yet. It stays open, scrolls, and
+  can be any width and height.
+- **Fixing an award**: click the winner's name in All Awards and pick someone else.
+- **Award keys**: award to the winner, or give an item to a player you chose, from a keybinding.
+- **Won before**: every roll shows who already won that item, from the award log and from past
+  winners added from the website.
 
 ### Sharing data
 - **Live sharing**: the master looter's data streams to everyone in the group (compressed, paced to
   stay under the client's addon message limits). Officers merge it; raiders mirror it.
 - **Export string** (`PXL1:`) for the website and for officers, with a diff and conflict review on
-  import.
+  import. Any officer can export at any time (`/pxl export`). Importing is the master looter, or an
+  officer outside a group.
 
 ### Other
 - Boss loot announcements to raid chat, `!sr` and `!plusone` whispers to the master looter.
@@ -109,6 +115,7 @@ list.
 | `/pxl autoroll` | Your auto roll list |
 | `/pxl reserves` | Reserves |
 | `/pxl loot` | Distribution (awards, roll history, plus ones, sync) |
+| `/pxl export` | Copy wins, reserve weeks and roster for the website (officers) |
 | `/pxl trades` | Trades |
 | `/pxl timers` | Loot timers: loot in your bags with its trade time left |
 | `/pxl settings` | Settings |

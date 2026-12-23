@@ -116,15 +116,70 @@ function A:Void(e)
 end
 
 -- Change who won it, or the type. Done as void + new award so both are in history.
+-- The new award keeps the original date and rolls, and an item still waiting to be
+-- traded waits for the new winner instead.
 function A:Change(e, newName, newKind)
   if not needOfficer() then return nil end
   if not e or e.void then return nil, "already void" end
   local canon = PEL:Canonical(newName or e.name)
-  if not PEL.state.players[canon] then return nil, "unknown player" end
-  self:Void(e)
-  local n = self:Add(canon, e.item, newKind or e.kind, e.category, "edited from #" .. tostring(e.id))
-  if n then n.editedFrom = e.id end
+  if not PEL.state.players[canon] then canon = A.ensurePlayer(newName or e.name) end
+  if not canon or not PEL.state.players[canon] then return nil, "unknown player" end
+  local moved = canon ~= e.name
+  local kind = newKind or e.kind
+  -- a reserve win passed to someone who didn't reserve it is a main spec win for them
+  if not newKind and moved and kind == "RESERVE" and not (PEL.state.active[canon] and PEL.state.active[canon][e.item]) then kind = "MS" end
+  if not self:Void(e) then return nil, "could not change it" end
+  local n = self:Add(canon, e.item, kind, e.category, "edited from #" .. tostring(e.id))
+  if not n then return nil, "could not add it" end
+  n.editedFrom, n.t, n.rolls = e.id, e.t or n.t, e.rolls
+  if not moved then
+    n.given, n.waiting = e.given, e.waiting
+  else
+    local queued = PEL.Trade and PEL.Trade:Unqueue(e.name, e.item)
+    if e.waiting or queued then
+      n.waiting = true
+      if PEL.Trade then PEL.Trade:Queue(canon, e.item, queued and queued.link) end
+    elseif e.given and time() - (e.t or 0) > 14 * 3600 then
+      n.given = "manual"   -- an old award put right: nothing left to hand over
+    end
+  end
+  PEL:Fire("DATA")
   return n
+end
+
+-- Give an award to someone else in one step, keeping its type where it still fits.
+function A:ChangeWinner(e, name)
+  local from = e and e.name
+  local n, why = self:Change(e, name)
+  if n then PEL:Print((n.name == from and "Still " or "Changed the winner to ") .. n.name .. ".")
+  else PEL:Print("Could not change the winner: " .. tostring(why or "only the master looter can") .. ".") end
+  return n, why
+end
+
+-- Everyone who has won this item, newest first: { { name, t, kind }, ... }. Reads
+-- the award log and the history added from the website (Sync). Disenchants and
+-- removed awards don't count.
+function A.winners(itemId)
+  itemId = tonumber(itemId)
+  local out, seen, removed = {}, {}, {}
+  if not itemId then return out end
+  local function sig(e) return U.key(e.name or "") .. "|" .. tostring(e.t) end
+  local log = PEL.state and PEL.state.log or {}
+  for _, e in ipairs(log) do if e.type == "win" and e.void and e.item == itemId then removed[sig(e)] = true end end
+  local function add(e)
+    if e.void or e.kind == "DE" or tonumber(e.item) ~= itemId or not e.name then return end
+    local k = sig(e)
+    if seen[k] then return end
+    seen[k] = true
+    out[#out + 1] = { name = e.name, t = tonumber(e.t), kind = e.kind }
+  end
+  for _, e in ipairs(log) do if e.type == "win" then add(e) end end
+  for _, e in ipairs((PEL.db and PEL.db.history) or {}) do if not removed[sig(e)] then add(e) end end
+  table.sort(out, function(a, b)
+    if (a.t or 0) ~= (b.t or 0) then return (a.t or 0) > (b.t or 0) end
+    return a.name < b.name
+  end)
+  return out
 end
 
 -- Clear every award (Distribution > All awards). Each one is voided the same

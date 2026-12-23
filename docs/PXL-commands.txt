@@ -19,6 +19,7 @@ Everyday
   Raid Drops has no command: open it from the menu in /pxl.
 
 Master looter / officers
+  /pxl export                   Copy wins, reserve weeks and roster for the website (alias: sync).
   /pxl class <player> <class>   Fix a player's class.
   /pxl missing                  Post in raid who hasn't reserved yet.
   /pxl trade [player] [itemId]  Open a trade with your target or a player.
@@ -34,7 +35,7 @@ Whispers to the master looter
 Moved into the window (typing the old command tells you where)
   award, void      -> Distribution > All awards
   plus, reset      -> Distribution > Plus ones
-  live, sync, export -> Distribution > Sync
+  live             -> Distribution > Export & Sync
   import, roster   -> Reserves > Import / Roster
   prio             -> Settings > Roll > Use prio
   bis              -> Prio section (shown while prio is on)

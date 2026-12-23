@@ -3,7 +3,17 @@ local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
   { version = "1.0.28", date = "December 2026", items = {
-    "|cffffffffWebsite export for officers:|r Distribution > Sync now has the export box for every officer, in a group or not. Before, only the master looter saw it, and only while in the raid. Past raids are included.",
+    "|cffffffffStart Roll button:|r Alt+Click now opens the roll window with the item ready. Nothing is announced until you press Start Roll. Clicking an item in Loot timers does the same. You can pick the time there too, or give the item to someone without a roll.",
+    "|cffffffffRaid warning on every roll:|r if the master looter has no lead or assist, everyone's addon shows it on screen instead. Everyone in the raid needs this version for that.",
+    "|cffffffffWho's wearing what:|r the master looter's roll window shows what each player wears in that slot. Hover it for the tooltip.",
+    "|cffffffffWaiting to roll:|r the roll window lists who hasn't answered yet.",
+    "|cffffffffWon before:|r a roll shows who already won that item and when, for the master looter and on everyone's popup.",
+    "|cffffffffPast winners from the website:|r Distribution > Export & Sync has \"Add past winners only\". It adds who won what and changes nothing else.",
+    "|cffffffffChanging a winner:|r in Distribution > All Awards, click the winner's name and pick someone else. Right-click works in Loot timers. The date is kept, and an item still waiting to be traded goes to the new winner.",
+    "|cffffffffAward keys:|r Settings > Keybindings has a key for awarding to the winner, and one for giving an item to a player you choose in Settings > Master looter. Where it can't be undone, it asks for a second press.",
+    "|cffffffffLoot timers:|r the window stays open until you close it, also after a /reload. The list scrolls, and the corner changes its width and height.",
+    "|cffffffffItems you can't use:|r Settings > General has \"Show it for items I can't use\" if you want the roll window for those too.",
+    "|cffffffffExporting is easy to find:|r an Export button in All Awards, \"Export wins\" in the minimap menu, and /pxl export. Every officer can export, in a group or not, and past raids are included.",
     "|cffffffffWebsite import:|r an officer outside a group can bring website changes in too. In a group it's still the master looter only.",
   } },
   { version = "1.0.27", date = "December 2026", items = {

@@ -7,7 +7,7 @@ The addon stays the source of truth. No packages to install: it is Node 22 and S
 
 - **Public pages (no sign-in):** look up a raider, reserves by item or raider, awards, roster. Roll ranges and win caps use the same maths as the addon.
 - **Officers (Discord sign-in):**
-  - **Sync:** paste an addon export (`/pxl`, Distribution, Sync). The first import loads it. Later imports show every difference with Site / Export buttons. Nothing changes until every row has an answer. "Replace everything" mirrors the addon exactly.
+  - **Sync:** paste an addon export (`/pxl export`). The first import loads it. Later imports show every difference with Site / Export buttons. Nothing changes until every row has an answer. "Replace everything" mirrors the addon exactly.
   - **Softres.it import:** counts the week once per raider and item, two reserves per raider.
   - **Send to the addon:** creates a string you paste into the addon's Sync tab.
   - **Manage:** fix class, name items the addon has not named.

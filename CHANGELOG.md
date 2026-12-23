@@ -2,7 +2,17 @@
 
 ## 1.0.28 (December 2026)
 
-- **Website export for officers:** Distribution > Sync now has the export box for every officer, in a group or not. Before, only the master looter saw it, and only while in the raid. Past raids are included.
+- **Start Roll button:** Alt+Click now opens the roll window with the item ready. Nothing is announced until you press Start Roll. Clicking an item in Loot timers does the same. You can pick the time there too, or give the item to someone without a roll.
+- **Raid warning on every roll:** if the master looter has no lead or assist, everyone's addon shows it on screen instead. Everyone in the raid needs this version for that.
+- **Who's wearing what:** the master looter's roll window shows what each player wears in that slot. Hover it for the tooltip.
+- **Waiting to roll:** the roll window lists who hasn't answered yet.
+- **Won before:** a roll shows who already won that item and when, for the master looter and on everyone's popup.
+- **Past winners from the website:** Distribution > Export & Sync has "Add past winners only". It adds who won what and changes nothing else.
+- **Changing a winner:** in Distribution > All Awards, click the winner's name and pick someone else. Right-click works in Loot timers. The date is kept, and an item still waiting to be traded goes to the new winner.
+- **Award keys:** Settings > Keybindings has a key for awarding to the winner, and one for giving an item to a player you choose in Settings > Master looter. Where it can't be undone, it asks for a second press.
+- **Loot timers:** the window stays open until you close it, also after a /reload. The list scrolls, and the corner changes its width and height.
+- **Items you can't use:** Settings > General has "Show it for items I can't use" if you want the roll window for those too.
+- **Exporting is easy to find:** an Export button in All Awards, "Export wins" in the minimap menu, and /pxl export. Every officer can export, in a group or not, and past raids are included.
 - **Website import:** an officer outside a group can bring website changes in too. In a group it's still the master looter only.
 
 ## 1.0.27 (December 2026)

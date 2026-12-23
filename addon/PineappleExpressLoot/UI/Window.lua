@@ -245,6 +245,7 @@ end
 -- Tab names on screen: every word capitalised ("Roll history" -> "Roll History").
 -- Brenden, Dec 22. The internal tab keys stay as they are.
 function UI.tabLabel(tab)
+  if tab == "Sync" then return "Export & Sync" end
   return (tostring(tab or ""):gsub("^%l", string.upper):gsub("(%s)(%l)", function(s, c) return s .. c:upper() end))
 end
 
@@ -475,6 +476,10 @@ local function openMenu(anchor, options, current, onPick)
     cat:SetScript("OnClick", closeMenu)
     cat:Hide()
     menu.catcher = cat
+    menu.hint = label(menu, 10, C.muted, "CENTER")
+    menu.hint:SetPoint("BOTTOMLEFT", 0, 5) menu.hint:SetPoint("BOTTOMRIGHT", 0, 5)
+    menu:EnableMouseWheel(true)
+    menu:SetScript("OnMouseWheel", function(self, delta) if self.scrollBy then self.scrollBy(delta > 0 and -3 or 3) end end)
     UI.menu = menu
     if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootMenu") end
   end
@@ -498,9 +503,6 @@ local function openMenu(anchor, options, current, onPick)
       it:SetScript("OnLeave", function(self) self.hl:Hide() end)
       menu.items[i] = it
     end
-    it:ClearAllPoints()
-    it:SetPoint("TOPLEFT", 1, -1 - (i - 1) * ROW_H)
-    it:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * ROW_H)
     local on = (o.value == current)
     it.text:SetText(o.text)
     local tc = on and C.gold or C.text
@@ -508,10 +510,29 @@ local function openMenu(anchor, options, current, onPick)
     w = math.max(w, math.floor(textWidth(it.text, o.text) + 30))
     it.pick = function() closeMenu() onPick(o.value) end
     it:SetScript("OnClick", it.pick)
-    it:Show()
+    if on then menu.at = i end
   end
-  for i = #options + 1, #menu.items do menu.items[i]:Hide() end
-  menu:SetSize(w, #options * ROW_H + 2)
+  -- more than MENU_MAX choices: the mouse wheel scrolls the list
+  local MENU_MAX = 16
+  local n, vis = #options, math.min(#options, MENU_MAX)
+  local first = 0
+  local function place()
+    for i, it in ipairs(menu.items) do
+      it.hl:Hide()
+      if i <= n and i > first and i <= first + vis then
+        it:ClearAllPoints()
+        it:SetPoint("TOPLEFT", 1, -1 - (i - first - 1) * ROW_H)
+        it:SetPoint("TOPRIGHT", -1, -1 - (i - first - 1) * ROW_H)
+        it:Show()
+      else it:Hide() end
+    end
+    menu.hint:SetText(n > vis and ("Scroll for more (" .. (first + 1) .. "-" .. (first + vis) .. " of " .. n .. ")") or "")
+  end
+  menu.scrollBy = n > vis and function(d) first = math.max(0, math.min(n - vis, first + d)) place() end or nil
+  if menu.at and menu.at > vis then first = math.min(n - vis, menu.at - 3) end
+  menu.at = nil
+  place()
+  menu:SetSize(n > vis and math.max(w, 190) or w, vis * ROW_H + 2 + (n > vis and 20 or 0))
   menu:ClearAllPoints()
   menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
   menu.owner = anchor
@@ -1320,6 +1341,95 @@ local function dateText(t) return t and date("%b %d", t) or "—" end
 local function kindText(k)
   return ({ RESERVE = "Reserve", MS = "MS", OS = "OS", TM = "TM", DE = "Disenchant" })[k] or tostring(k)
 end
+-- Everyone an item can go to: the group first, then the rest of the roster.
+function UI.playerOptions(current)
+  local out, seen = {}, {}
+  local function add(n, note)
+    if not n or n == "" or seen[U.key(n)] then return end
+    seen[U.key(n)] = true
+    local pl = PEL.state.players[n]
+    out[#out + 1] = { value = n, text = classColor((pl and pl.class) or PEL.Roll.classOf(n)) .. n .. "|r" .. (note and ("  " .. hex(C.muted) .. note .. "|r") or "") }
+  end
+  local grouped = IsInGroup and IsInGroup()
+  local g = grouped and PEL.Roll.group() or {}
+  table.sort(g)
+  for _, n in ipairs(g) do add(n) end
+  local rest = {}
+  for n in pairs(PEL.state.players) do rest[#rest + 1] = n end
+  table.sort(rest)
+  for _, n in ipairs(rest) do add(n, grouped and "not in group" or nil) end
+  if current then add(current) end
+  return out
+end
+
+-- Open the player list under `anchor` and move an award to whoever is picked.
+function UI.pickWinner(anchor, e)
+  if not (e and PEL.Awards.canEdit()) then return end
+  openMenu(anchor, UI.playerOptions(e.name), e.name, function(v)
+    if v ~= e.name then PEL.Awards:ChangeWinner(e, v) PEL:Fire("AWARDS") end
+  end)
+end
+
+-- What a player wears where an item goes: coloured names, and the item ids.
+function UI.wearing(name, equipLoc, worn)
+  local G = PEL.Gear
+  if not (G and G.slotsFor(equipLoc)) then return hex(C.muted) .. "\226\128\148|r" end
+  local ids = G.worn(name, equipLoc, worn)
+  if not ids then return hex(C.muted) .. "Gear unknown|r" end
+  if #ids == 0 then return hex(C.muted) .. "Nothing in this slot|r" end
+  local parts = {}
+  for _, id in ipairs(ids) do
+    local n, _, q
+    if GetItemInfo then n, _, q = GetItemInfo(id) end
+    if not n then local info = PEL.Roll.info(id) n, q = info.name, info.quality end
+    parts[#parts + 1] = hex(QUALITY_RGB[q or -1] or C.text) .. (n or ("item " .. id)) .. "|r"
+  end
+  return table.concat(parts, ", "), ids
+end
+
+-- Tooltip for worn items: the second ring or trinket beside the first.
+function UI.wornTip(owner, ids)
+  if not ids or not ids[1] or not GameTooltip then return end
+  GameTooltip:SetOwner(owner, "ANCHOR_BOTTOMRIGHT")
+  if pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. ids[1]) then GameTooltip:Show() end
+  local second = ids[2] and _G.ShoppingTooltip1
+  if second then
+    second:SetOwner(GameTooltip, "ANCHOR_NONE")
+    second:ClearAllPoints()
+    second:SetPoint("TOPLEFT", GameTooltip, "TOPRIGHT", 4, 0)
+    if pcall(second.SetHyperlink, second, "item:" .. ids[2]) then second:Show() end
+  end
+end
+function UI.wornTipHide()
+  if GameTooltip then GameTooltip:Hide() end
+  if _G.ShoppingTooltip1 then _G.ShoppingTooltip1:Hide() end
+end
+
+-- Past winners of an item, mine plus any the master looter sent with the roll.
+function UI.wonList(itemId, extra)
+  local out, seen = {}, {}
+  for _, src in ipairs({ PEL.Awards.winners(itemId), extra or {} }) do
+    for _, w in ipairs(src) do
+      local k = U.key(w.name) .. "|" .. tostring(w.t or 0)
+      if not seen[k] then seen[k] = true out[#out + 1] = w end
+    end
+  end
+  table.sort(out, function(a, b) return (a.t or 0) > (b.t or 0) end)
+  return out
+end
+-- "Kalaena (Dec 15), Zoid (Nov 30) +2 more". Nil: nobody has won it.
+function UI.wonText(list, max)
+  if not list or #list == 0 then return nil end
+  local parts = {}
+  for i = 1, math.min(#list, max or 3) do
+    local w = list[i]
+    local pl = PEL.state.players[w.name]
+    local when = (w.t and w.t > 0) and date(time() - w.t > 300 * 86400 and "%b %d %Y" or "%b %d", w.t) or nil
+    parts[#parts + 1] = classColor(pl and pl.class) .. w.name .. "|r" .. (when and (hex(C.muted) .. " (" .. when .. ")|r") or "")
+  end
+  return table.concat(parts, ", ") .. (#list > #parts and (hex(C.muted) .. " +" .. (#list - #parts) .. " more|r") or "")
+end
+
 local function titleCase(s) return s and (s:sub(1, 1) .. s:sub(2):lower()) or "—" end
 
 -- A card behind the paste-and-buttons area at the top of a panel, so it matches the table cards.
@@ -1667,8 +1777,8 @@ B["dist/All awards"] = function(p)
   local editing, adding   -- the award being edited, or true when adding
   local holder = CreateFrame("Frame", nil, p)
   local list = newList(holder, { { "Item", 62, 250 }, { "Player", 320, 130 }, { "Type", 450, 90 }, { "Weeks used", 540, 90 }, { "Date", 640, 80 } }, 0,
-    { rowH = 52, icon = true, buttons = { { key = "edit", x = -16, w = 56, right = true } } })
-  -- All: one row per player, a column per win type (the full list is under each type)
+    { rowH = 52, icon = true, buttons = { { key = "edit", x = -16, w = 56, right = true }, { key = "who", x = 316, w = 126, dropdown = true } } })
+  -- Totals: one row per player, a column per win type (the full list is under each type)
   local SUM_KINDS = { { "RESERVE", "Reserve" }, { "MS", "MS" }, { "OS", "OS" }, { "TM", "TM" }, { "DE", "DE" } }
   local sumCols = { { "Player", 0, 200 } }
   for i, k in ipairs(SUM_KINDS) do sumCols[#sumCols + 1] = { k[2], 220 + (i - 1) * 90, 70, "CENTER" } end
@@ -1680,8 +1790,8 @@ B["dist/All awards"] = function(p)
   fl:SetPoint("TOPLEFT", 0, -8)
   fl:SetText("Filter")
   local chips, prev = {}, nil
-  for _, name in ipairs({ "All", "Reserve", "MS", "OS", "TM", "DE" }) do
-    local b = button(p, name, 70, 26, function() filter = name PEL:Fire("AWARDS") end)
+  for _, name in ipairs({ "All", "Reserve", "MS", "OS", "TM", "DE", "Totals" }) do
+    local b = button(p, name, name == "Reserve" and 70 or name == "Totals" and 66 or 46, 26, function() filter = name PEL:Fire("AWARDS") end)
     if prev then b:SetPoint("LEFT", prev, "RIGHT", 6, 0) else b:SetPoint("LEFT", fl, "RIGHT", 12, 0) end
     chips[name] = b
     prev = b
@@ -1696,10 +1806,12 @@ B["dist/All awards"] = function(p)
     PEL:Fire("AWARDS")
   end)
   clearAll:SetPoint("RIGHT", addBtn, "LEFT", -8, 0)
+  local exportBtn = button(p, "Export", 76, 26, function() UI:OpenExport() end)
+  exportBtn:SetPoint("RIGHT", clearAll, "LEFT", -8, 0)
   clearAll.text:SetTextColor(C.red[1], C.red[2], C.red[3])
 
   local foot = label(p, 12, C.muted)
-  foot:SetText("Winning a reserve uses up its weeks but keeps them in history. Every edit is logged with who changed it.")
+  foot:SetText("To change who won something, click the winner's name. Winning a reserve uses up its weeks but keeps them in history. Every edit is logged with who changed it.")
 
   -- editing card
   local card = box(p, C.bg, C.outer)
@@ -1719,8 +1831,12 @@ B["dist/All awards"] = function(p)
     box2:SetPoint("TOPLEFT", x, -56)
     return box2
   end
-  local fWho = field(18, 130, "Player")
-  local fItem = field(160, 150, "Item ID")
+  local pl0 = label(card, 12, C.muted)
+  pl0:SetPoint("TOPLEFT", 18, -38)
+  pl0:SetText("Winner")
+  local fWho = dropdown(card, 130, 24, function() return UI.playerOptions(editing and editing.name) end)
+  fWho:SetPoint("TOPLEFT", 18, -56)
+  local fItem = field(190, 120, "Item ID")
   local kindBtn = dropdown(card, 100, 24, function()
     local o = {}
     for _, k in ipairs(PEL.Awards.KINDS) do o[#o + 1] = { value = k, text = kindText(k) } end
@@ -1741,10 +1857,11 @@ B["dist/All awards"] = function(p)
     if adding then
       local id = tonumber(fItem:GetText())
       if not id then PEL:Print("Enter an item id.") return end
-      local e, err = PEL.Awards:Add(fWho:GetText(), id, kindBtn:GetValue())
+      if not fWho:GetValue() then PEL:Print("Pick a player.") return end
+      local e, err = PEL.Awards:Add(fWho:GetValue(), id, kindBtn:GetValue())
       if not e then PEL:Print("Could not add: " .. tostring(err)) return end
     elseif editing then
-      PEL.Awards:Change(editing, (fWho:GetText() ~= "" and fWho:GetText()) or editing.name, kindBtn:GetValue())
+      PEL.Awards:Change(editing, fWho:GetValue() or editing.name, kindBtn:GetValue())
     end
     editing, adding = nil, nil
     PEL:Fire("AWARDS")
@@ -1775,7 +1892,7 @@ B["dist/All awards"] = function(p)
     holder:SetPoint("BOTTOMRIGHT", 0, open and 166 or 34)
     foot:ClearAllPoints()
     foot:SetPoint("BOTTOMLEFT", 0, open and 166 - 24 or 6)
-    if open then card:Show() else card:Hide() end
+    if open then card:Show() foot:Hide() else card:Hide() foot:Show() end
     for name, b in pairs(chips) do
       b.primary = (name == filter)
       setColor(b.fillTex, b.primary and C.gold or C.btn)
@@ -1784,7 +1901,13 @@ B["dist/All awards"] = function(p)
       b.text:SetTextColor(c[1], c[2], c[3])
     end
     if officer then addBtn:Show() addBtn:Enable() else addBtn:Hide() end
-    clearAll:SetShown(officer and #PEL.Awards:Entries() > 0)
+    local canClear = officer and #PEL.Awards:Entries() > 0
+    clearAll:SetShown(canClear)
+    exportBtn:SetShown(PEL.Sync.canExport())
+    exportBtn:ClearAllPoints()
+    if canClear then exportBtn:SetPoint("RIGHT", clearAll, "LEFT", -8, 0)
+    elseif officer then exportBtn:SetPoint("RIGHT", addBtn, "LEFT", -8, 0)
+    else exportBtn:SetPoint("TOPRIGHT", 0, -2) end
     -- fill the card only when it opens, so an update arriving mid-edit keeps your choices
     local target = open and (adding and "add" or editing) or nil
     if open and target ~= shownFor then
@@ -1793,10 +1916,11 @@ B["dist/All awards"] = function(p)
         void:Hide()
         dateTxt:SetText("Today")
         kindBtn:SetValue("MS")
+        fWho:SetValue(nil)
       else
         ct:SetText("EDITING AWARD")
         void:Show()
-        fWho:SetText(editing.name)
+        fWho:SetValue(editing.name)
         fItem:SetText(tostring(editing.item or ""))
         kindBtn:SetValue(editing.kind or "MS")
         dateTxt:SetText(dateText(editing.t))
@@ -1804,7 +1928,7 @@ B["dist/All awards"] = function(p)
     end
     shownFor = target
     if not open then closeMenu() end
-    if filter == "All" then
+    if filter == "Totals" then
       list.card:Hide() sumList.card:Show()
       local by, names = {}, {}
       for _, e in ipairs(PEL.Awards:Entries()) do
@@ -1835,14 +1959,19 @@ B["dist/All awards"] = function(p)
     list.card:Show() sumList.card:Hide()
     local rows = {}
     for _, e in ipairs(PEL.Awards:Entries()) do
-      local kindOk = (filter == "Reserve" and e.kind == "RESERVE") or (filter == e.kind)
+      local kindOk = filter == "All" or (filter == "Reserve" and e.kind == "RESERVE") or (filter == e.kind)
       if kindOk then
         local pl = PEL.state.players[e.name]
         local ck = ({ RESERVE = "reserve", MS = "ms", OS = "os", TM = "tm" })[e.kind] or "gray"
         local row = { itemLabel(e.item), classColor(pl and pl.class) .. e.name .. "|r",
                       { chip = ck, text = kindText(e.kind) },
                       (e.weeks or 0) > 0 and (e.weeks .. " wks") or hex(C.muted) .. "\226\128\148|r", dateText(e.t), item = e.item }
-        if officer then row.btn = { edit = { text = "Edit", fn = function() editing = e adding = nil PEL:Fire("AWARDS") end } } end
+        if officer then
+          -- the winner is a dropdown: pick someone else and it's done
+          row[2] = ""
+          row.btn = { edit = { text = "Edit", fn = function() editing = e adding = nil PEL:Fire("AWARDS") end },
+                      who = { text = classColor(pl and pl.class) .. e.name .. "|r", fn = function(btn) UI.pickWinner(btn, e) end } }
+        end
         rows[#rows + 1] = row
       end
     end
@@ -1923,6 +2052,10 @@ B["dist/Sync"] = function(p)
   imp:SetAllPoints()
 
   -- GROUP ------------------------------------------------------------
+  -- below the export for those who have it, at the top for everyone else
+  local outer = p
+  p = CreateFrame("Frame", nil, outer)
+  p:SetSize(700, 90)
   local h0 = label(p, 12, C.gold)
   h0:SetPoint("TOPLEFT", 0, 0)
   h0:SetText("GROUP")
@@ -1950,21 +2083,22 @@ B["dist/Sync"] = function(p)
 
   -- WEBSITE ----------------------------------------------------------
   local h1 = label(web, 12, C.gold)
-  h1:SetPoint("TOPLEFT", 0, -104)
-  h1:SetText("WEBSITE")
+  h1:SetPoint("TOPLEFT", 0, 0)
+  h1:SetText("EXPORT WINS, RESERVE WEEKS AND ROSTER")
   local h1b = label(web, 12, C.muted)
-  h1b:SetPoint("TOPLEFT", 0, -122)
-  h1b:SetText("Export: copy this into the website's Sync page.")
-  local exportBox = multiline(web, 0, 140, 650, 44, "Press Make export string")
+  h1b:SetPoint("TOPLEFT", 0, -18)
+  h1b:SetText("Everything on record, past raids included. Copy it into the website's Sync page.")
+  local exportBox = multiline(web, 0, 36, 650, 44, "Press Make export string")
   local exportNote = label(web, 12, C.muted)
   local exportBtn = button(web, "Make export string", 150, 24, function(self)
     local s = PEL.Sync.export()
     exportBox:SetText(s)
     exportBox:HighlightText()
     exportBox:SetFocus()
-    exportNote:SetText("Press Ctrl+C to copy, then paste it into the website.")
-  end)
-  exportBtn:SetPoint("TOPLEFT", 0, -188)
+    local n = #PEL.Awards:Entries()
+    exportNote:SetText(hex(C.green) .. "Ready|r, with " .. n .. (n == 1 and " award" or " awards") .. ". Press Ctrl+C to copy.")
+  end, true)
+  exportBtn:SetPoint("TOPLEFT", 0, -84)
   exportNote:SetPoint("LEFT", exportBtn, "RIGHT", 10, 0)
   exportNote:SetWidth(480)
 
@@ -1981,8 +2115,32 @@ B["dist/Sync"] = function(p)
   check:SetPoint("TOPLEFT", 0, -288)
   local result = label(imp, 13, C.text)
   result:SetPoint("LEFT", check, "RIGHT", 10, 0)
-  result:SetWidth(560)
   result:SetWordWrap(true)
+  result:SetWidth(360)
+  -- past winners without touching anything else
+  local histBtn = button(imp, "Add past winners only", 160, 24, function()
+    local d, err = PEL.Sync.parse(importBox:GetText() or "")
+    if not d then result:SetText(hex(C.red) .. tostring(err) .. "|r") return end
+    local ok, n = PEL.Sync.addHistory(d)
+    if ok then result:SetText(hex(C.green) .. n .. " past wins added.|r Rolls now show who won an item before.") end
+  end)
+  histBtn:SetPoint("TOPRIGHT", imp, "TOPLEFT", 650, -288)
+  histBtn:HookScript("OnEnter", function(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Add past winners only")
+    GameTooltip:AddLine("Remembers who won what, so a roll can show \"Won before\". Weeks, +1s and the roster stay as they are.", 0.7, 0.7, 0.7, true)
+    local c = PEL.Sync.historyCount()
+    if c > 0 then GameTooltip:AddLine(c .. " past wins saved. Shift+Right-click to forget them.", 0.95, 0.77, 0.3, true) end
+    GameTooltip:Show()
+  end)
+  histBtn:HookScript("OnLeave", hideTip)
+  histBtn:SetScript("OnMouseUp", function(_, btn)
+    if btn == "RightButton" and IsShiftKeyDown and IsShiftKeyDown() and PEL.Sync.historyCount() > 0 then
+      PEL.Sync.clearHistory()
+      result:SetText("Past wins from the website forgotten.")
+    end
+  end)
 
   local box = CreateFrame("Frame", nil, imp)
   box:SetPoint("TOPLEFT", -14, -320)
@@ -2067,15 +2225,18 @@ B["dist/Sync"] = function(p)
       live:SetText("Updates arrive automatically from the master looter while you're in their group.")
     end
     local can = canImport()
-    web:SetShown(PEL.Sync.canExport())
+    local exp = PEL.Sync.canExport()
+    web:SetShown(exp)
+    p:ClearAllPoints()
+    p:SetPoint("TOPLEFT", 0, exp and -120 or 0)
     imp:SetShown(can)
     impOff:SetShown(not can)
     back:SetHeight(can and 322 or PEL.Sync.canExport() and 256 or 104)
     if can then
       check:Enable()
       if not diff then
-        result:SetText(hex(C.muted) .. (ml and "Nothing changes until you press Apply.|r"
-          or "Nothing changes until you press Apply. In a raid, the master looter's data replaces yours.|r"))
+        result:SetText(hex(C.muted) .. "Nothing changes until you press Apply.|r")
+        h2:SetText("Import: paste a string from the website to bring its changes in." .. (ml and "" or " In a raid, the master looter's data replaces yours."))
       end
     else
       check:Disable()
@@ -3201,7 +3362,7 @@ local RULE_DEFS = {
         set = function(on) PEL:SetPrioEnabled(on) end },
     },
     buttons = true,
-    prefs = { { key = "altClickRoll", staff = true, label = "Alt+Click starts a roll", desc = "Officers and the master looter: Alt+Click an item in bags or loot" } } },
+    prefs = { { key = "altClickRoll", staff = true, label = "Alt+Click opens a roll", desc = "Officers and the master looter: Alt+Click an item, then press Start Roll" } } },
     auto = { note = "Rules are on the Rules tab. Reserved items are never auto-looted unless a rule names that exact item." },
   trades = { note = "Trades are read from this character. Each raider's addon logs the trades they make." },
   prio = { note = "BiS settings (how far down the lists count, by class or by spec) are on the BiS tab. Officers change them there." },
@@ -3283,7 +3444,7 @@ B["bags/Bags"] = function(p)
       if left > 0 then
         nOpen = nOpen + 1
         out[#out + 1] = { it.link, hex(C.muted) .. "-|r", cell, item = it.itemId,
-          btn = { act = { text = "Roll", fn = function() PEL.Roll:Start(it.link) PEL.UI:OpenRoll() end } } }
+          btn = { act = { text = "Roll", fn = function() if PEL.Roll:Stage(it.link) then PEL.UI:OpenRoll() end end } } }
       end
     end
     if #out == 0 then out[1] = { hex(C.muted) .. "Nothing left to roll.|r" } end
@@ -3925,7 +4086,9 @@ B["prefs/General"] = function(p)
     { title = "Roll window", rows = {
       { label = "Show the roll window", desc = "Opens when a roll starts. Off: a chat line instead, and /pxl popup opens it.", make = mine("rollWindow") },
       { label = "Close after roll", desc = "The window closes once you pick. /pxl popup brings it back.", make = mine("closeAfterRoll") },
-      { label = "Hide items I can't use", desc = "No window for armor, weapons, class items or levels you can't use. You pass automatically.", make = mine("hideUnusable") },
+      { label = "Show it for items I can't use", desc = "Armor, weapons, class items or levels you can't use. Off: no window, and you pass automatically.",
+        make = onoff(function() return not M.get("hideUnusable") end, function(on) M.set("hideUnusable", not on) end) },
+      { label = "Big text when a roll starts", desc = "In the middle of the screen, when the master looter can't post a raid warning", make = mine("startWarning") },
       { label = "Show everyone's rolls", desc = "The live list under the buttons. Off: a small window with only the buttons.", make = mine("showRolls") },
     } },
     { title = "Items you want", rows = {
@@ -4114,7 +4277,7 @@ local function masterLooterGroups()
     { title = "Raid announcements", rows = {
       { label = "Announce when I become master looter", desc = "Once per raid, in raid or party chat", make = pref("announceMasterLooter", D.announceMasterLooter) },
       { label = "Announce when a roll starts", desc = "Item, time to roll and who reserved it", make = pref("announceStart", D.announceStart) },
-      { label = "Start message in raid warning", desc = "Needs raid lead or assist, otherwise raid chat", make = pref("announceStartInRW", D.announceStartInRW) },
+      { label = "Raid warning when a roll starts", desc = "Without lead or assist, everyone's addon shows it on screen instead", make = pref("announceStartInRW", D.announceStartInRW) },
       { label = "Show who reserved the item", desc = "Reserved by, most weeks first", make = pref("announceReserved", D.announceReserved) },
       { label = "Show prio for the item", desc = "Which classes have prio, from BiS or hand-set lists", make = pref("announcePrio", D.announcePrio), needsPrio = true },
       { label = "Countdown in chat", desc = "5 seconds to roll, 4, 3, 2, 1", make = pref("announceCountdown", D.announceCountdown) },
@@ -4166,6 +4329,25 @@ local function masterLooterGroups()
           end
         end },
     } },
+    { title = "Auto-award", rows = {
+      { label = "Auto-award to", desc = "Who the \"Auto-award\" key gives items to. Set the key in Settings > Keybindings.", make = function(h)
+          local function opts()
+            local o = { { value = "", text = "Nobody" } }
+            local cur = Bags.settings().autoAwardTo
+            for _, x in ipairs(UI.playerOptions(cur ~= "" and cur or nil)) do o[#o + 1] = x end
+            return o
+          end
+          local dd = dropdown(h, 170, 22, opts, function(v) Bags.settings().autoAwardTo = v PEL:Fire("AUTO") end)
+          dd:SetPoint("RIGHT", -16, 0)
+          return function() dd:SetValue(Bags.settings().autoAwardTo or "") end
+        end },
+      { label = "Counts as", desc = "Transmog and disenchant never give a +1", make = function(h)
+          local OPTS = { { value = "TM", text = "Transmog" }, { value = "DE", text = "Disenchant" }, { value = "OS", text = "Off spec" }, { value = "MS", text = "Main spec" } }
+          local dd = dropdown(h, 120, 22, function() return OPTS end, function(v) Bags.settings().autoAwardKind = v end)
+          dd:SetPoint("RIGHT", -16, 0)
+          return function() dd:SetValue(Bags.settings().autoAwardKind or "TM") end
+        end },
+    } },
     { title = "Raid drop tracking", rows = {
       { label = "Track raid drops", desc = "Record dropped items when you open raid loot as master looter", make = function(h)
           local t = toggle(h, function(self)
@@ -4204,7 +4386,7 @@ end
 
 B["prefs/Master looter"] = function(p)
   local g = masterLooterGroups()
-  return customSettings(p, { g[4], g[5], g[6] }, { banner = "Used when you're master looter. Set them any time; they only change your own addon." })
+  return customSettings(p, { g[4], g[5], g[6], g[7] }, { banner = "Used when you're master looter. Set them any time; they only change your own addon." })
 end
 
 B["prefs/Keybindings"] = function(p)
@@ -5216,9 +5398,7 @@ function UI:Select(secKey, tabName)
   end
   if secKey == "bags" then
     -- the compact trade-timer strip, never the old section window
-    local f = self.bags or self:BuildBags()
-    f:Show()
-    if f.Raise then f:Raise() end
+    self:SetBagsOpen(true)
     if self.frame and self.frame:IsShown() and not self.current then self.current = "reserves" self:RefreshAll() end
     return
   end
@@ -5311,9 +5491,8 @@ function UI:RefreshAll()
   if self.rollStrip and self.rollStrip:IsShown() and not allowed(byKey.roll) and not (PEL.Roll and PEL.Roll.canRun()) then
     self.rollStrip:Hide()
   end
-  if self.bags and self.bags:IsShown() and not allowed(byKey.bags) then
-    self.bags:Hide()
-  end
+  -- the timers window stays open until you close it: master looter changes and slow
+  -- guild data used to hide it mid-raid (it says "Master looter only." meanwhile)
 end
 
 function UI:Open(secKey, tab)
@@ -5411,8 +5590,11 @@ function UI:BuildBags()
   edged(f, { 0.06, 0.065, 0.06, 0.92 }, C.outer)
   outline(f, C.outer)
   applyScale(f, "bags")
-  scaleGrip(f, "bags")
-  if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow_bags") end
+  -- not in UISpecialFrames: the game closes those with Escape and whenever it
+  -- clears its panels, which shut this window all the time
+  local MIN_W, MIN_H, MAX_W, MAX_H = 220, 86, 900, 900
+  local function size() return PEL.db and PEL.db.ui and PEL.db.ui.bagsSize end
+  if size() then f:SetSize(size().w, size().h) end
 
   -- header: leaf, title, Announce, close
   local mark = leaf(f, 12, C.green)
@@ -5426,7 +5608,7 @@ function UI:BuildBags()
   close.x = label(close, 14, C.muted, "CENTER")
   close.x:SetAllPoints()
   close.x:SetText("x")
-  close:SetScript("OnClick", function() f:Hide() end)
+  close:SetScript("OnClick", function() UI:SetBagsOpen(false) end)
   hoverClose(close)
   local announce = button(f, "Announce", 72, 18, function() PEL.Bags:AnnounceUnrolled() end)
   setFont(announce.text, 11, true)
@@ -5441,7 +5623,7 @@ function UI:BuildBags()
     r:SetHeight(STRIP_ROW)
     r:SetPoint("TOPLEFT", 2, -(22 + (i - 1) * (STRIP_ROW + 1)))
     r:SetPoint("TOPRIGHT", -2, -(22 + (i - 1) * (STRIP_ROW + 1)))
-    r:RegisterForClicks("LeftButtonUp")
+    r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     r.bg = r:CreateTexture(nil, "BACKGROUND")
     r.bg:SetAllPoints()
     setColor(r.bg, { 0.10, 0.10, 0.10, 0.9 })
@@ -5462,22 +5644,24 @@ function UI:BuildBags()
     r:SetScript("OnEnter", function(self)
       if not (GameTooltip and self.data) then return end
       showItemTip(self, self.data.link or self.data.itemId)
-      local hint = self.data.winner and ("Click: trade to " .. self.data.winner) or "Click: start a roll"
+      local hint = self.data.winner and ("Click: trade to " .. self.data.winner) or "Click: open a roll"
       GameTooltip:AddLine(" ")
       GameTooltip:AddLine(hint, 0.95, 0.77, 0.3)
+      if self.data.award and PEL.Awards.canEdit() then GameTooltip:AddLine("Right-click: change the winner", 0.95, 0.77, 0.3) end
       GameTooltip:AddLine("Shift-click: link in chat", 0.6, 0.6, 0.6)
       GameTooltip:Show()
     end)
     r:SetScript("OnLeave", hideTip)
-    r:SetScript("OnClick", function(self)
+    r:SetScript("OnClick", function(self, btn)
       local d = self.data
       if not d then return end
+      if btn == "RightButton" then if d.award then UI.pickWinner(self, d.award) end return end
       if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then ChatEdit_InsertLink(d.link) return end
       if d.award then
         PEL.Trade:Award(d.winner, d.itemId, d.link)
         if not d.award.waiting then d.award.waiting = true PEL:Fire("DATA") end
       else
-        PEL.Roll:Start(d.link) PEL.UI:OpenRoll()
+        if PEL.Roll:Stage(d.link) then PEL.UI:OpenRoll() end
       end
     end)
     f.rows[i] = r
@@ -5486,6 +5670,86 @@ function UI:BuildBags()
   f.sep = label(f, 10, C.muted)
   f.foot = label(f, 10, C.muted)
 
+  -- scrolling: the wheel moves through the list; a thin bar on the right shows where
+  local first, hiddenRows = 0, 0
+  f:EnableMouseWheel(true)
+  f:SetScript("OnMouseWheel", function(self, delta)
+    first = math.max(0, math.min(hiddenRows, first + (delta > 0 and -2 or 2)))
+    self:Refresh()
+  end)
+  local track = f:CreateTexture(nil, "ARTWORK")
+  track:SetWidth(4) setColor(track, { 0.13, 0.14, 0.13, 1 })
+  local thumb = f:CreateTexture(nil, "OVERLAY")
+  thumb:SetWidth(4) setColor(thumb, C.muted)
+
+  -- corner grip: drag for any width and height, right-click to size itself again
+  local grip = CreateFrame("Button", nil, f)
+  grip:SetSize(18, 18)
+  grip:SetPoint("BOTTOMRIGHT", -1, 1)
+  if grip.SetFrameLevel and f.GetFrameLevel then grip:SetFrameLevel((tonumber(f:GetFrameLevel()) or 1) + 20) end
+  local dots = {}
+  for _, d in ipairs({ { 12, 3 }, { 8, 7 }, { 12, 7 }, { 4, 11 }, { 8, 11 }, { 12, 11 } }) do
+    local t = grip:CreateTexture(nil, "OVERLAY")
+    t:SetSize(2, 2) t:SetPoint("TOPLEFT", d[1], -d[2]) setColor(t, C.muted)
+    dots[#dots + 1] = t
+  end
+  local function tint(c) for _, t in ipairs(dots) do setColor(t, c) end end
+  grip:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  grip:SetScript("OnEnter", function(self)
+    tint(C.gold)
+    if GameTooltip then
+      GameTooltip:SetOwner(self, "ANCHOR_TOPLEFT")
+      GameTooltip:SetText("Drag to change the width and height")
+      GameTooltip:AddLine("Mouse wheel: scroll the list", 1, 1, 1)
+      GameTooltip:AddLine("Right-click: size it automatically", 1, 1, 1)
+      GameTooltip:Show()
+    end
+  end)
+  grip:SetScript("OnLeave", function() tint(C.muted) hideTip() end)
+  local function savePlace()
+    if PEL.db and PEL.db.ui and tonumber(f:GetLeft()) then
+      PEL.db.ui.bags = { point = "TOPLEFT", rel = "BOTTOMLEFT", x = f:GetLeft(), y = f:GetTop() }
+    end
+  end
+  -- resizing grows from the top-left corner, wherever the window was anchored
+  local function pin()
+    local l, t = tonumber(f:GetLeft()), tonumber(f:GetTop())
+    if not (l and t) then return false end
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+    return true
+  end
+  function f:Resize(w, h)
+    PEL.db.ui.bagsSize = { w = math.max(MIN_W, math.min(MAX_W, math.floor(w))), h = math.max(MIN_H, math.min(MAX_H, math.floor(h))) }
+    self:SetSize(PEL.db.ui.bagsSize.w, PEL.db.ui.bagsSize.h)
+    fitOutline(self)
+    self:Refresh()
+  end
+  grip:SetScript("OnMouseDown", function(self, btn)
+    if btn ~= "LeftButton" or not GetCursorPosition or not pin() then return end
+    local es = tonumber(f:GetEffectiveScale()) or 1
+    local x0, y0 = GetCursorPosition()
+    local w0, h0 = f:GetWidth(), f:GetHeight()
+    self:SetScript("OnUpdate", function()
+      local x, y = GetCursorPosition()
+      f:Resize(w0 + (x - x0) / es, h0 + (y0 - y) / es)
+    end)
+  end)
+  grip:SetScript("OnMouseUp", function(self, btn)
+    self:SetScript("OnUpdate", nil)
+    if btn == "RightButton" then
+      setScaleKeepCorner(f, 1) saveScale("bags", 1)
+      pin()
+      PEL.db.ui.bagsSize = nil
+      first = 0
+      f:SetWidth(STRIP_W)
+      f:Refresh()
+      fitOutline(f)
+    end
+    savePlace()
+  end)
+  f.grip = grip
+
   local scanned, open, awaiting = 0, {}, {}
   function f:Refresh()
     if not PEL:CanManage() then
@@ -5493,40 +5757,49 @@ function UI:BuildBags()
       self.sep:Hide()
       self.foot:ClearAllPoints() self.foot:SetPoint("TOPLEFT", 8, -26)
       self.foot:SetText("Master looter only.")
-      self:SetHeight(44)
+      track:Hide() thumb:Hide()
+      if not size() then self:SetHeight(44) end
       self.announce:Disable()
       return
     end
     local now = GetTime and GetTime() or time()
     if scanned == 0 or now - scanned > 20 then open, awaiting = PEL.Bags.split() scanned = now end
-    local list = {}
-    for _, it in ipairs(open) do list[#list + 1] = { it = it } end
-    local firstAwarded = #list + 1
-    for _, w in ipairs(awaiting) do list[#list + 1] = { it = w.it, award = w.award } end
-    local y, shown, nOpen, nWait = 22, 0, 0, 0
+    -- what's left to show, with a caption line before the awarded items
+    local list, nOpen, nWait = {}, 0, 0
+    local function leftOf(it) return math.max(0, it.left - (now - (it.scannedAt or now))) end
+    for _, it in ipairs(open) do if leftOf(it) > 0 then nOpen = nOpen + 1 list[#list + 1] = { it = it } end end
+    for _, w in ipairs(awaiting) do
+      if leftOf(w.it) > 0 then
+        nWait = nWait + 1
+        if nWait == 1 then list[#list + 1] = { sep = true } end
+        list[#list + 1] = { it = w.it, award = w.award }
+      end
+    end
+    local fixed = size()
+    local room = fixed and math.max(1, math.floor((fixed.h - 22 - 20) / (STRIP_ROW + 1))) or STRIP_MAX
+    hiddenRows = math.max(0, #list - room)
+    first = math.max(0, math.min(hiddenRows, first))
+    local inset = hiddenRows > 0 and -9 or -2
+    local y, shown = 22, 0
     for _, r in ipairs(self.rows) do r:Hide() end
     self.sep:Hide()
-    local idx = 0
     for i, e in ipairs(list) do
       local it = e.it
-      local left = math.max(0, it.left - (now - (it.scannedAt or now)))
-      if left > 0 then
-        if e.award then nWait = nWait + 1 else nOpen = nOpen + 1 end
-        if shown < STRIP_MAX then
-          if i == firstAwarded and not self.sep:IsShown() then
-            -- a thin caption before the awarded items
-            idx = idx + 1
+      local left = it and leftOf(it) or 0
+      if i > first and i <= first + room then
+        do
+          if e.sep then
             self.sep:ClearAllPoints()
             self.sep:SetPoint("TOPLEFT", 8, -(y + 4))
             self.sep:SetText("AWARDED, NOT TRADED YET")
             self.sep:Show()
             y = y + STRIP_ROW + 1
-          end
+          else
           shown = shown + 1
           local r = rowAt(shown)
           r:ClearAllPoints()
           r:SetPoint("TOPLEFT", 2, -y)
-          r:SetPoint("TOPRIGHT", -2, -y)
+          r:SetPoint("TOPRIGHT", inset, -y)
           local pl = e.award and PEL.state.players[e.award.name]
           r.data = { link = it.link, itemId = it.itemId, award = e.award, winner = e.award and e.award.name }
           r.icon:SetTexture(itemTexture(it.itemId))
@@ -5536,23 +5809,29 @@ function UI:BuildBags()
           local col = left < 900 and { 0.42, 0.11, 0.10, 0.9 } or (left < 3600 and { 0.36, 0.28, 0.07, 0.9 } or { 0.10, 0.32, 0.12, 0.9 })
           if e.award then col = { col[1] * 0.6, col[2] * 0.6, col[3] * 0.6, 0.7 } end
           setColor(r.bar, col)
-          local full = (tonumber(r:GetWidth()) or (STRIP_W - 4)) - STRIP_ROW
+          local full = (tonumber(self:GetWidth()) or STRIP_W) - 2 + inset - STRIP_ROW
           r.bar:SetWidth(math.max(1, full * math.min(1, left / TRADE_WINDOW)))
           r.time:SetText(clockText(left))
           r:Show()
           y = y + STRIP_ROW + 1
+          end
         end
       end
     end
+    if hiddenRows > 0 then
+      local h = room * (STRIP_ROW + 1) - 1
+      track:ClearAllPoints() track:SetPoint("TOPRIGHT", -3, -22) track:SetHeight(h) track:Show()
+      local th = math.max(14, h * room / #list)
+      thumb:ClearAllPoints() thumb:SetPoint("TOPRIGHT", -3, -(22 + (h - th) * first / hiddenRows)) thumb:SetHeight(th) thumb:Show()
+    else track:Hide() thumb:Hide() end
     self.foot:ClearAllPoints()
-    self.foot:SetPoint("TOPLEFT", 8, -(y + 4))
-    local more = (nOpen + nWait) - shown
+    if fixed then self.foot:SetPoint("BOTTOMLEFT", 8, 6) else self.foot:SetPoint("TOPLEFT", 8, -(y + 4)) end
     if nOpen + nWait == 0 then
       self.foot:SetText("Nothing in your bags with a trade timer.")
     else
-      self.foot:SetText(nOpen .. " to roll \194\183 " .. nWait .. " to trade" .. (more > 0 and (" \194\183 " .. more .. " more not shown") or ""))
+      self.foot:SetText(nOpen .. " to roll \194\183 " .. nWait .. " to trade" .. (hiddenRows > 0 and " \194\183 scroll for more" or ""))
     end
-    self:SetHeight(y + 22)
+    if not fixed then self:SetHeight(y + 22) end
     if nOpen > 0 then self.announce:Enable() else self.announce:Disable() end
   end
   -- the clock ticks every second; the bags are read again every 20 seconds
@@ -5569,14 +5848,34 @@ function UI:BuildBags()
   return f
 end
 
+-- Open or close the timers. It stays as you left it, through /reload and logging in.
+function UI:SetBagsOpen(on)
+  local f = self.bags or self:BuildBags()
+  if PEL.db and PEL.db.ui then PEL.db.ui.bagsOpen = on and true or nil end
+  if on then f:Show() if f.Raise then f:Raise() end f:Refresh() else f:Hide() end
+end
+do
+  local ev = CreateFrame("Frame")
+  ev:RegisterEvent("PLAYER_LOGIN")
+  ev:SetScript("OnEvent", function()
+    if not (C_Timer and C_Timer.After) then return end
+    -- the group's loot method and guild rank aren't known the moment you log in
+    for _, wait in ipairs({ 2, 8 }) do
+      C_Timer.After(wait, function()
+        if PEL.db and PEL.db.ui and PEL.db.ui.bagsOpen and PEL:CanManage() and not (UI.bags and UI.bags:IsShown()) then UI:SetBagsOpen(true) end
+      end)
+    end
+  end)
+end
+
 ----------------------------------------------------------------------
 -- Roll (master looter): the same compact style as Trade timers. Item header
 -- with a shrinking time bar, the roll order in thin rows (click a player to
 -- pick the winner), then winner, Award, MS/OS/TM override, a note, and
 -- Re-roll / Close roll / Cancel. Everything the old Roll window did.
 ----------------------------------------------------------------------
-local RS_W, RS_ROW, RS_MAX = 384, 18, 16
-local RS_COLS = { name = 8, range = 196, roll = 252, check = 296 }
+local RS_W, RS_ROW, RS_MAX = 580, 18, 20
+local RS_COLS = { name = 8, range = 206, roll = 262, check = 306, wear = 392 }
 
 function UI:BuildRollStrip()
   local Roll = PEL.Roll
@@ -5645,11 +5944,36 @@ function UI:BuildRollStrip()
 
   -- column heads
   local heads = {}
-  for _, h in ipairs({ { "Player \194\183 click to pick", RS_COLS.name }, { "Range", RS_COLS.range }, { "Roll", RS_COLS.roll }, { "Check", RS_COLS.check } }) do
+  for _, h in ipairs({ { "Player \194\183 click to pick", RS_COLS.name }, { "Range", RS_COLS.range }, { "Roll", RS_COLS.roll }, { "Check", RS_COLS.check }, { "Wearing", RS_COLS.wear } }) do
     local l = label(f, 10, C.muted)
     l:SetPoint("TOPLEFT", h[2], -64)
     l:SetText(h[1])
+    l.x = h[2]
     heads[#heads + 1] = l
+  end
+  -- "Won before" under the item; hover for the whole list
+  local hist = CreateFrame("Frame", nil, f)
+  hist:SetPoint("TOPLEFT", 8, -62) hist:SetPoint("TOPRIGHT", -8, -62) hist:SetHeight(16)
+  hist:EnableMouse(true)
+  hist.text = label(hist, 11, C.text)
+  hist.text:SetPoint("LEFT") hist.text:SetPoint("RIGHT") hist.text:SetWordWrap(false)
+  hist:SetScript("OnEnter", function(self)
+    if not (GameTooltip and self.list and #self.list > 0) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:SetText("Won before")
+    for i, w in ipairs(self.list) do
+      if i > 25 then GameTooltip:AddLine("+" .. (#self.list - 25) .. " more", 0.6, 0.6, 0.6) break end
+      GameTooltip:AddDoubleLine(w.name, ((w.t or 0) > 0 and date("%b %d %Y", w.t) or "") .. (w.kind and ("  " .. kindText(w.kind)) or ""), 1, 1, 1, 0.7, 0.7, 0.7)
+    end
+    GameTooltip:Show()
+  end)
+  hist:SetScript("OnLeave", hideTip)
+  local function setHist(itemId)
+    hist.list = UI.wonList(itemId)
+    local t = UI.wonText(hist.list, 4)
+    hist.text:SetText(hex(C.gold) .. "Won before|r  " .. (t or (hex(C.muted) .. "nobody on record|r")))
+    hist:Show()
+    return hist.list
   end
 
   local rows = {}
@@ -5663,7 +5987,8 @@ function UI:BuildRollStrip()
     r.name = label(r, 12, C.text) r.name:SetPoint("LEFT", RS_COLS.name - 2, 0) r.name:SetWidth(RS_COLS.range - RS_COLS.name - 6) r.name:SetWordWrap(false)
     r.range = label(r, 11, C.muted) r.range:SetPoint("LEFT", RS_COLS.range - 2, 0) r.range:SetWidth(54)
     r.roll = label(r, 12, C.text, "RIGHT") r.roll:SetPoint("LEFT", RS_COLS.roll - 2, 0) r.roll:SetWidth(32)
-    r.check = label(r, 11, C.muted) r.check:SetPoint("LEFT", RS_COLS.check - 2, 0) r.check:SetWidth(RS_W - RS_COLS.check - 8) r.check:SetWordWrap(false)
+    r.check = label(r, 11, C.muted) r.check:SetPoint("LEFT", RS_COLS.check - 2, 0) r.check:SetWidth(RS_COLS.wear - RS_COLS.check - 6) r.check:SetWordWrap(false)
+    r.wear = label(r, 11, C.muted) r.wear:SetPoint("LEFT", RS_COLS.wear - 2, 0) r.wear:SetWidth(RS_W - RS_COLS.wear - 8) r.wear:SetWordWrap(false)
     -- underline and player count for a group heading (hidden on player rows)
     r.under = r:CreateTexture(nil, "ARTWORK")
     r.under:SetPoint("BOTTOMLEFT", RS_COLS.name - 2, 0) r.under:SetPoint("BOTTOMRIGHT", -6, 0) r.under:SetHeight(1)
@@ -5673,10 +5998,73 @@ function UI:BuildRollStrip()
     r:SetScript("OnClick", function(self) if self.pick then Roll:Select(self.pick) end end)
     r:SetScript("OnEnter", function(self) if self.pick then setColor(self.bg, { 0.12, 0.125, 0.12, 1 }) end end)
     r:SetScript("OnLeave", function(self) setColor(self.bg, self.base or { 0, 0, 0, 0 }) end)
+    -- hovering what they wear shows it; clicking there still picks the player
+    r.wearHit = CreateFrame("Button", nil, r)
+    r.wearHit:SetPoint("TOPLEFT", RS_COLS.wear - 2, 0) r.wearHit:SetPoint("BOTTOMRIGHT", -4, 0)
+    r.wearHit:SetScript("OnEnter", function(self) UI.wornTip(self, self.ids) end)
+    r.wearHit:SetScript("OnLeave", UI.wornTipHide)
+    r.wearHit:SetScript("OnClick", function() if r.pick then Roll:Select(r.pick) end end)
     rows[i] = r
     return r
   end
   local more = label(f, 10, C.muted)
+  -- everyone who hasn't answered yet, under the rolls
+  local waitText = label(f, 11, C.text)
+  waitText:SetWidth(RS_W - 20)
+  waitText:SetWordWrap(true)
+  if waitText.SetSpacing then waitText:SetSpacing(2) end
+  -- height of a wrapped line of text (the wider of the client's answer and a count)
+  local function wrapH(fs, w)
+    local h, tw = fs.GetStringHeight and fs:GetStringHeight(), textWidth(fs, plainText(fs:GetText() or ""))
+    return math.max(type(h) == "number" and h or 0, math.ceil(tw * 1.04 / w) * 15)
+  end
+
+  -- READY TO ROLL: an item picked with Alt+Click, before anything is announced
+  local ready = CreateFrame("Frame", nil, f)
+  ready:SetPoint("LEFT", 6, 0) ready:SetPoint("RIGHT", -6, 0)
+  ready:SetHeight(120)
+  local rres = label(ready, 11, C.text)
+  rres:SetPoint("TOPLEFT", 2, 0) rres:SetWidth(RS_W - 20) rres:SetWordWrap(true)
+  local rbox = CreateFrame("Frame", nil, ready)
+  rbox:SetHeight(96)
+  local startB = button(rbox, "Start Roll", 250, 30, function() Roll:StartStaged() end, true)
+  startB:SetPoint("TOPLEFT", 0, 0)
+  local tl = label(rbox, 11, C.muted)
+  tl:SetPoint("LEFT", startB, "RIGHT", 14, 0)
+  tl:SetText("Time")
+  local TIMES = {}
+  for _, n in ipairs({ 10, 15, 20, 30, 45, 60, 90, 120 }) do TIMES[#TIMES + 1] = { value = n, text = n .. " sec" } end
+  local timeB = dropdown(rbox, 84, 24, function() return TIMES end, function(v) if Roll.staged then Roll.staged.seconds = v end end)
+  timeB:SetPoint("LEFT", tl, "RIGHT", 8, 0)
+  local rcancel = button(rbox, "Cancel", 84, 24, function() Roll:Unstage() end)
+  rcancel:SetPoint("TOPRIGHT", 0, -3)
+  rcancel.tone = "danger"
+  setFont(rcancel.text, 11, true)
+  local rline = rbox:CreateTexture(nil, "ARTWORK")
+  rline:SetPoint("TOPLEFT", -5, -40) rline:SetPoint("TOPRIGHT", 5, -40) rline:SetHeight(1)
+  setColor(rline, C.line)
+  local gl = label(rbox, 10, C.muted)
+  gl:SetPoint("TOPLEFT", 2, -48)
+  gl:SetText("OR GIVE IT TO SOMEONE WITHOUT A ROLL")
+  local giveWho = dropdown(rbox, 180, 24, function() return UI.playerOptions() end, function() f:Refresh() end)
+  giveWho:SetPoint("TOPLEFT", 0, -64)
+  local GKINDS = { { value = "MS", text = "Main spec" }, { value = "OS", text = "Off spec" }, { value = "TM", text = "Transmog" }, { value = "DE", text = "Disenchant" } }
+  local giveKind = dropdown(rbox, 110, 24, function() return GKINDS end)
+  giveKind:SetValue("MS")
+  giveKind:SetPoint("LEFT", giveWho, "RIGHT", 6, 0)
+  local giveB = confirmButton(rbox, "Give", 84, 24, function()
+    if giveWho:GetValue() then Roll:GiveStaged(giveWho:GetValue(), giveKind:GetValue()) end
+  end)
+  giveB:SetPoint("LEFT", giveKind, "RIGHT", 6, 0)
+  local readyFor
+  -- "NEXT" line while a roll is still going on
+  local nextRow = CreateFrame("Frame", nil, f)
+  nextRow:SetPoint("LEFT", 6, 0) nextRow:SetPoint("RIGHT", -6, 0) nextRow:SetHeight(20)
+  local nextT = label(nextRow, 11, C.text)
+  nextT:SetPoint("LEFT", 2, 0) nextT:SetPoint("RIGHT", -70, 0) nextT:SetWordWrap(false)
+  local nextX = button(nextRow, "Remove", 60, 18, function() Roll:Unstage() end)
+  setFont(nextX.text, 10, true)
+  nextX:SetPoint("RIGHT", 0, 0)
 
   -- footer: winner, award + kind, note, roll controls
   local foot = CreateFrame("Frame", nil, f)
@@ -5739,12 +6127,46 @@ function UI:BuildRollStrip()
     local s = Roll.session
     local can = Roll.canRun()
     for _, r in ipairs(rows) do r:Hide() end
-    more:Hide()
+    more:Hide() waitText:Hide() ready:Hide() nextRow:Hide() hist:Hide()
+    local st = Roll.staged
+    if not s and st then
+      -- an item is picked: show it with Start Roll
+      for _, h in ipairs(heads) do h:Hide() end
+      foot:Hide() bar:Hide() barBg:Hide()
+      local info = Roll.info(st.item.link or st.item.id)
+      item.ref = st.item.link or st.item.id
+      ib:SetItem(st.item.id)
+      local qc = QUALITY_RGB[info.quality or -1] or C.text
+      iname:SetText(info.name or ("Item " .. st.item.id))
+      iname:SetTextColor(qc[1], qc[2], qc[3])
+      local slotName = info.equipLoc and info.equipLoc ~= "" and _G[info.equipLoc] or nil
+      isub:SetText((slotName and (slotName .. " \194\183 ") or "") .. "Nothing is announced until you press Start Roll")
+      status:SetText("Ready")
+      setHist(st.item.id)
+      local who = PEL.Announce.reservers(st.item.id)
+      rres:SetText(hex(C.gold) .. "Reserved by|r  " .. (#who > 0 and table.concat(who, ", ") or (hex(C.muted) .. "nobody|r")))
+      local rh = wrapH(rres, RS_W - 20)
+      if readyFor ~= st then
+        readyFor = st
+        timeB:SetValue(st.seconds or PEL.db.settings.rollTimer or 30)
+        giveWho:SetValue(nil) giveWho:SetText("Pick a player")
+        giveKind:SetValue("MS")
+      end
+      ready:ClearAllPoints()
+      ready:SetPoint("TOPLEFT", 6, -82) ready:SetPoint("TOPRIGHT", -6, -82)
+      rbox:ClearAllPoints()
+      rbox:SetPoint("TOPLEFT", 0, -(rh + 10)) rbox:SetPoint("TOPRIGHT", 0, -(rh + 10))
+      if can then startB:Enable() else startB:Disable() end
+      if can and giveWho:GetValue() then giveB:Enable() else giveB:Disable() end
+      ready:Show()
+      self:SetHeight(82 + rh + 10 + 98)
+      return
+    end
     if not s then
       ib:SetItem(nil) ib.tex:SetTexture(nil) setColor(ib.edge, C.line)
       item.ref = nil
       iname:SetText(hex(C.muted) .. "No roll running|r")
-      isub:SetText("Alt+Click an item in your bags or loot window.")
+      isub:SetText("Alt+Click an item in your bags or loot window to get it ready.")
       status:SetText("")
       bar:Hide() barBg:Hide()
       for _, h in ipairs(heads) do h:Hide() end
@@ -5810,7 +6232,11 @@ function UI:BuildRollStrip()
       lines[#lines + 1] = { stage = "Not ranked", count = #skipped, muted = true }
       for _, e in ipairs(skipped) do lines[#lines + 1] = { skip = e } end
     end
-    local y, shown, hidden = 80, 0, 0
+    local won, wonBy = setHist(s.item.id), {}
+    for _, w in ipairs(won) do if not (s.awarded and U.key(w.name) == U.key(s.awarded)) then wonBy[U.key(w.name)] = true end end
+    for _, h in ipairs(heads) do h:ClearAllPoints() h:SetPoint("TOPLEFT", h.x, -80) end
+    local equipLoc = info.equipLoc
+    local y, shown, hidden = 96, 0, 0
     if #lines == 0 then lines[1] = { empty = true } end
     for _, ln in ipairs(lines) do
       if shown >= RS_MAX then hidden = hidden + ((ln.e or ln.skip) and 1 or 0)
@@ -5823,7 +6249,8 @@ function UI:BuildRollStrip()
         r:SetPoint("TOPLEFT", 1, -y) r:SetPoint("TOPRIGHT", -1, -y)
         r.pick, r.base = nil, { 0, 0, 0, 0 }
         setColor(r.mark, { 0, 0, 0, 0 })
-        r.range:SetText("") r.roll:SetText("") r.check:SetText("")
+        r.range:SetText("") r.roll:SetText("") r.check:SetText("") r.wear:SetText("")
+        r.wearHit.ids = nil r.wearHit:Hide()
         r.under:SetShown(ln.stage and true or false)
         r.count:SetText(ln.stage and ln.count and (ln.count .. (ln.count == 1 and " player" or " players")) or "")
         if ln.empty then
@@ -5835,11 +6262,19 @@ function UI:BuildRollStrip()
           r.name:SetText(hex(C.muted) .. e.name .. (e.kind and (" " .. e.kind) or "") .. "|r")
           r.roll:SetText(e.roll and (hex(C.muted) .. e.roll .. "|r") or "")
           r.check:SetText(hex(C.red) .. (e.why or "") .. "|r")
+          if e.why ~= "Passed" then
+            local wt, ids = UI.wearing(e.name, equipLoc, s.worn)
+            r.wear:SetText(wt) r.wearHit.ids = ids r.wearHit:Show()
+          end
         else
           local e = ln.e
           local pl = PEL.state.players[e.name]
           local wk = (e.weeks and e.weeks > 0) and (" " .. hex(C.muted) .. e.weeks .. "w|r") or ""
           local tag = (s.selected and e.name == def and s.selected ~= def) and (" " .. hex(C.gold) .. "suggested|r") or ""
+          if wonBy[U.key(e.name)] then tag = tag .. " " .. hex(C.red) .. "won before|r" end
+          local wt, ids = UI.wearing(e.name, equipLoc, s.worn)
+          if not ids and PEL.Gear.slotsFor(equipLoc) and not PEL.Gear.worn(e.name, equipLoc, s.worn) then PEL.Gear.want(e.name) end
+          r.wear:SetText(wt) r.wearHit.ids = ids r.wearHit:Show()
           r.name:SetText(classColor(pl and pl.class) .. e.name .. "|r" .. wk .. tag)
           local rng = e.min .. "-" .. e.max
           r.range:SetText((e.max ~= 100 or e.min ~= 1) and (hex(C.gold) .. rng .. "|r") or rng)
@@ -5860,6 +6295,27 @@ function UI:BuildRollStrip()
       more:SetText("+" .. hidden .. " more")
       more:Show()
       y = y + 14
+    end
+
+    -- who still has to answer
+    local waiting = Roll:Waiting(s)
+    if #waiting > 0 and not s.awarded and not s.direct then
+      local names = {}
+      for _, w in ipairs(waiting) do
+        names[#names + 1] = w.offline and (hex(C.muted) .. w.name .. " (offline)|r") or (classColor(Roll.classOf(w.name)) .. w.name .. "|r")
+      end
+      waitText:SetText(hex(C.gold) .. (s.closed and "DIDN'T ROLL" or "WAITING TO ROLL") .. " (" .. #waiting .. ")|r  " .. table.concat(names, ", "))
+      waitText:ClearAllPoints()
+      waitText:SetPoint("TOPLEFT", 8, -(y + 6))
+      waitText:Show()
+      y = y + 6 + wrapH(waitText, RS_W - 20)
+    end
+    if st then
+      nextT:SetText(hex(C.gold) .. "NEXT|r  " .. (st.item.link or itemLabel(st.item.id)))
+      nextRow:ClearAllPoints()
+      nextRow:SetPoint("TOPLEFT", 6, -(y + 4)) nextRow:SetPoint("TOPRIGHT", -6, -(y + 4))
+      nextRow:Show()
+      y = y + 24
     end
 
     -- footer
@@ -5892,6 +6348,7 @@ function UI:BuildRollStrip()
   end)
   f:SetScript("OnShow", function(self) self:Refresh() end)
   PEL:On("ROLL", function() if f:IsShown() then f:Refresh() end end)
+  PEL:On("GEAR", function() if f:IsShown() then f:Refresh() end end)
   PEL:On("ITEMINFO", function() if f:IsShown() then f:Refresh() end end)
   f:Hide()
   self.rollStrip = f
@@ -5907,7 +6364,7 @@ end
 
 function UI:ToggleBags()
   local f = self.bags or self:BuildBags()
-  if f:IsShown() then f:Hide() else f:Show() f:Refresh() end
+  self:SetBagsOpen(not f:IsShown())
 end
 
 -- The Roll keybinding: opens the roll window, or closes it when it's open.
@@ -5919,6 +6376,12 @@ function UI:ToggleRoll()
     return
   end
   self:ShowRoll()
+end
+
+-- Distribution > Export & Sync, from anywhere.
+function UI:OpenExport()
+  if not PEL.Sync.canExport() then PEL:Print("Only officers and the master looter can export.") return end
+  self:Open("dist", "Sync")
 end
 
 function UI:OpenRoll()

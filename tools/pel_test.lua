@@ -1069,7 +1069,7 @@ do
   check("reserve range is weighted, MS stays 1-100", rng.res[1] == 50 and rng.res[2] == 150 and rng.ms[1] == 1 and rng.ms[2] == 100 and rng.os[1] == 1 and rng.os[2] == 69 and rng.tm[1] == 69 and rng.tm[2] == 420 and rng.weeks == 3 and rng.reserved)
   Rl:Choose("RES")
   check("Reserve rolls the weighted range", rolled[1] == 50 and rolled[2] == 150)
-  check("interest sent to officer", sentAddon[#sentAddon] == "I;4242;RES")
+  check("interest sent to officer", sentAddon[#sentAddon]:match("^I;4242;RES;[%d,]+$") ~= nil)
   rolled = nil
   Rl:Choose("OS")
   check("only one choice", rolled == nil)
@@ -1118,8 +1118,10 @@ do
   PEL.Print = function(_, t) printed[#printed + 1] = t end
   Rl.session = nil
   Rl.altClick("|cff|Hitem:5000:0|h[Test Helm]|h|r", "loot")
-  check("solo alt-click starts a roll", Rl.session ~= nil and Rl.session.item.id == 5000)
-  check("solo alt-click says so", printed[1] and printed[1]:find("Alt%+Click") ~= nil)
+  check("alt-click only gets the item ready", Rl.session == nil and Rl.incoming == nil and Rl.staged and Rl.staged.item.id == 5000)
+  check("ready view draws", pcall(function() PEL.UI:OpenRoll() PEL.UI.rollStrip:Refresh() end))
+  Rl:StartStaged()
+  check("Start Roll starts it", Rl.staged == nil and Rl.session ~= nil and Rl.session.item.id == 5000)
   check("solo loopback shows popup", Rl.incoming and Rl.incoming.itemId == 5000)
   check("popup builds", pcall(function() PEL.Popup:Refresh() end))
   -- a mage looking at the leather helm: only Pass works
@@ -2271,7 +2273,7 @@ do
     PEL.Bags.split = function() return { {}, {}, {} }, { {} } end
     MMB.updateCount()
     check("minimap: count is loot still to roll", MMB.count == 3)
-    check("minimap: staff menu", texts() == "Open window,Roll window,Loot timers,Settings,-,Hide minimap button")
+    check("minimap: staff menu", texts() == "Open window,Roll window,Loot timers,Export wins,Settings,-,Hide minimap button")
     check("minimap: trade timers shows the count", MMB.items()[3].hint == "3 to roll")
     PEL.CanManage = function() return false end
     MMB.updateCount()
@@ -2305,6 +2307,152 @@ do
     _G.Settings, _G.SettingsPanel = nil, nil
   end)
   if not okO then realprint("options: " .. tostring(errO)) fail = fail + 1 end
+end
+
+-- 1.0.28: ready to roll, waiting list, worn gear, changing winners, past winners, keys
+do
+  local ok28, err28 = pcall(function()
+    local Rl, A, T, S, G = PEL.Roll, PEL.Awards, PEL.Trade, PEL.Sync, PEL.Gear
+    local save = {}
+    for _, k in ipairs({ "IsInGroup", "IsInRaid", "GetNumGroupMembers", "UnitName", "UnitIsConnected", "GetInventoryItemID", "C_ChatInfo", "SendChatMessage",
+                         "UnitIsGroupLeader", "UnitIsGroupAssistant", "GetTime", "GetLootMethod", "GetRaidRosterInfo", "CheckInteractDistance", "GameTooltip", "UnitClass", "GetItemInfo", "GetItemInfoInstant", "C_Item", "RaidNotice_AddMessage", "RaidWarningFrame", "GiveMasterLoot" }) do save[k] = _G[k] end
+    local oldState, oldRole, oldPrint, oldPending, oldHist = PEL.db.state, PEL.db.roleOverride, PEL.Print, T.pending, PEL.db.history
+    local oPS = PEL.state
+    local st = PEL.Rules.newState and PEL.Rules.newState() or nil
+    local said = {}
+    PEL.Print = function(_, t) said[#said + 1] = tostring(t) end
+    PEL.db.roleOverride = nil
+    T.pending, PEL.db.history = {}, nil
+    GiveMasterLoot = nil
+    local roster = { "Aa", "Bb", "Cc", "Dd", "Ee" }
+    local addon, chat, clock = {}, {}, 9000
+    GetTime = function() return clock end
+    IsInGroup = function() return true end IsInRaid = function() return true end
+    GetNumGroupMembers = function() return #roster end
+    UnitName = function(u) if u == "player" then return "Aa" end local i = tonumber(tostring(u):match("raid(%d+)")) return i and roster[i] end
+    UnitClass = function() return "Rogue", "ROGUE" end
+    UnitIsConnected = function(u) return u ~= "raid5" end
+    CheckInteractDistance = function() return false end
+    GetLootMethod = function() return "master", 0, 1 end
+    GetRaidRosterInfo = function(i) return roster[i], (i == 1) and 2 or 0, 1, 60, "Rogue", "ROGUE", "", true, false, "", i == 1 end
+    GetItemInfo = function() return "Test Helm", "|cff0070dd|Hitem:5000:0:0|h[Test Helm]|h|r", 4, 70, 60, "Armor", "Leather", 1, "INVTYPE_HEAD", "icon" end
+    C_ChatInfo = { SendAddonMessage = function(_, t) addon[#addon + 1] = t end, RegisterAddonMessagePrefix = function() end }
+    SendChatMessage = function(t, ch) chat[#chat + 1] = ch .. ":" .. t end
+    UnitIsGroupLeader = function() return false end UnitIsGroupAssistant = function() return false end
+    for _, n in ipairs(roster) do if not PEL.state.players[n] then PEL.Rules.addPlayer(PEL.state, n, { class = "ROGUE" }) end end
+    PEL:BuildNameIndex()
+    local function sentOp(op) for _, t in ipairs(addon) do if t:sub(1, 2) == op .. ";" then return t end end end
+
+    -- staging
+    Rl.session, Rl.incoming, Rl.staged = nil, nil, nil
+    check("28: staging sends nothing", Rl:Stage(5000) and #addon == 0 and #chat == 0 and Rl.session == nil)
+    -- a past win is told to everyone
+    local w0 = A:Add("Bb", 5000, "MS")
+    w0.t = time() - 86400
+    addon = {}
+    Rl.staged.seconds = 45
+    check("28: starts with the time picked", Rl:StartStaged() and Rl.session.seconds == 45 and Rl.staged == nil)
+    check("28: past winners go to the popups", sentOp("W") and sentOp("W"):find("Bb:" .. w0.t, 1, true) ~= nil)
+    check("28: no lead or assist: on-screen warning instead", sentOp("N") ~= nil)
+    local sid = Rl.session.id
+    Rl:OnAddon("S;" .. sid .. ";5000;45", "Aa")
+    Rl:OnAddon(sentOp("W"), "Aa")
+    check("28: popup knows who won before", Rl.incoming.won and (function() for _, w in ipairs(Rl.incoming.won) do if w.name == "Bb" and w.t == w0.t then return true end end end)())
+    -- answers carry worn gear; old addons send none
+    Rl:OnAddon("I;" .. sid .. ";MS;1234", "Bb")
+    Rl:OnAddon("I;" .. sid .. ";MS;0", "Cc")
+    G.save("Dd", { [1] = 777 })
+    Rl:OnAddon("I;" .. sid .. ";PASS", "Dd")
+    local s = Rl.session
+    check("28: worn item arrives with the answer", (G.worn("Bb", "INVTYPE_HEAD", s.worn) or {})[1] == 1234)
+    check("28: an empty slot is known to be empty", #(G.worn("Cc", "INVTYPE_HEAD", s.worn) or { 1 }) == 0)
+    check("28: without it, the last shared gear", (G.worn("Dd", "INVTYPE_HEAD", s.worn) or {})[1] == 777)
+    check("28: unknown stays unknown", G.worn("Nobody", "INVTYPE_HEAD", s.worn) == nil)
+    local wait = Rl:Waiting(s)
+    check("28: waiting: only who hasn't answered, offline last", #wait == 2 and wait[1].name == "Aa" and wait[2].name == "Ee" and wait[2].offline)
+    local okw, ew = pcall(function() PEL.UI:OpenRoll() PEL.UI.rollStrip:Refresh() PEL.Popup:Refresh() end)
+    check("28: roll window and popup draw", okw) if not okw then realprint(ew) end
+    -- another item waits behind the roll
+    Rl:Stage(5001)
+    check("28: picking another item leaves the roll alone", Rl.session == s and not s.closed and Rl.staged ~= nil and not Rl:StartStaged())
+    -- award key: twice while it's running, once when closed
+    Rl:OnSystem("Bb rolls 90 (1-100)")
+    check("28: award key asks first while rolling", Rl.keyAward() == false and not s.awarded)
+    clock = clock + 1
+    check("28: second press awards", Rl.keyAward() == true and s.awarded == "Bb")
+    local e = A:Entries()[1]
+    check("28: award waits for a trade", e.name == "Bb" and e.waiting and T:Waiting("Bb") == 1)
+
+    -- change the winner: trade queue, date and rolls move with it
+    local when = time() - 3600
+    e.t = when
+    local n = A:ChangeWinner(e, "Cc")
+    check("28: winner changed", n and n.name == "Cc" and n.t == when and n.rolls == e.rolls and e.void)
+    check("28: the item now waits for the new winner", T:Waiting("Bb") == 0 and T:Waiting("Cc") == 1 and n.waiting)
+    -- a reserve win moved to someone who didn't reserve becomes MS
+    PEL.state.active.Bb = { [6000] = true }
+    local rw = A:Add("Bb", 6000, "RESERVE")
+    local moved = A:Change(rw, "Dd")
+    check("28: reserve win becomes MS for someone else", moved and moved.kind == "MS")
+    -- someone not on the roster
+    check("28: winner who isn't on the roster is added", (A:Change(moved, "Newguy") or {}).name ~= nil)
+
+    -- give without a roll
+    Rl.session = nil Rl.staged = nil
+    local os0 = PEL.state.wins.Dd and PEL.state.wins.Dd.msArmor or 0
+    Rl:Stage(5000)
+    local g, ge = Rl:GiveStaged("Dd", "TM")
+    check("28: given without a roll", g and ge.name == "Dd" and ge.kind == "TM" and ge.note == "given without a roll" and Rl.staged == nil)
+    check("28: transmog gives no +1", (PEL.state.wins.Dd.msArmor or 0) == os0)
+    Rl.session = nil
+    Rl:Stage(5000)
+    local g2, ge2 = Rl:GiveStaged("Dd", "MS")
+    check("28: main spec gives one", g2 and ge2.kind == "MS")
+    -- auto-award key: needs a player, then two presses
+    Rl.session = nil Rl.staged = nil
+    PEL.Bags.settings().autoAwardTo = ""
+    check("28: give key needs a player", Rl.keyGive() == false and said[#said]:find("Pick a player") ~= nil)
+    PEL.Bags.settings().autoAwardTo = "Cc"
+    GameTooltip = { IsShown = function() return true end, GetItem = function() return "Test Helm", "|cff0070dd|Hitem:5000:0:0|h[Test Helm]|h|r" end, Hide = function() end }
+    local before = #A:Entries()
+    check("28: give key asks first", Rl.keyGive() == false and #A:Entries() == before and said[#said]:find("again") ~= nil)
+    clock = clock + 1
+    check("28: second press gives it", Rl.keyGive() == true and #A:Entries() == before + 1 and A:Entries()[1].name ~= nil)
+    clock = clock + 1
+    PEL.Bags.settings().autoAwardTo = "Gone Guy"
+    Rl.session = nil
+    check("28: not to someone who isn't here", Rl.keyGive() == false and said[#said]:find("isn't in the group") ~= nil)
+    PEL.Bags.settings().autoAwardTo = ""
+    GameTooltip = save.GameTooltip
+
+    -- past winners from the website, without touching anything else
+    local logN, weeksBefore = #PEL.state.log, PEL.Util.jsonEncode(PEL.state.weeks)
+    local doc = { log = { { type = "win", name = "Olduser", item = 5000, t = 1700000000, kind = "MS" }, { type = "win", name = "Voided", item = 5000, t = 1700000001, kind = "MS", void = true },
+                          { type = "win", name = "Shard", item = 5000, t = 1700000002, kind = "DE" }, { type = "adjust", name = "Aa" } }, players = {} }
+    local okh, added = S.addHistory(doc)
+    local okh2, again = S.addHistory(doc)
+    check("28: history adds real wins once", okh and added == 1 and okh2 and again == 0)
+    check("28: history changes nothing else", #PEL.state.log == logN and PEL.Util.jsonEncode(PEL.state.weeks) == weeksBefore and not PEL.state.players.Olduser)
+    local win = A.winners(5000)
+    check("28: past winners newest first, oldest from the website", win[#win].name == "Olduser" and (win[1].t or 0) >= (win[2].t or 0))
+    local dup = false
+    for _, w in ipairs(win) do if w.name == "Voided" or w.name == "Shard" then dup = true end end
+    check("28: removed awards and disenchants aren't winners", not dup)
+    -- timers: keep a size, stay open when roles change
+    local okb, eb = pcall(function() PEL.UI:SetBagsOpen(true) PEL.UI.bags:Resize(400, 300) end)
+    check("28: timers resize both ways", okb and PEL.db.ui.bagsSize.w == 400 and PEL.db.ui.bagsSize.h == 300) if not okb then realprint(eb) end
+    local listed = false
+    for _, nme in ipairs(UISpecialFrames or {}) do if nme == "PineappleLootWindow_bags" then listed = true end end
+    check("28: Escape doesn't close the timers", not listed and PEL.db.ui.bagsOpen == true)
+    PEL.UI:SetBagsOpen(false)
+    check("28: closing them is remembered", PEL.db.ui.bagsOpen == nil)
+    PEL.db.ui.bagsSize = nil
+    Rl.session, Rl.incoming, Rl.staged = nil, nil, nil
+    for k in pairs(save) do _G[k] = save[k] end
+    for _, k in ipairs({ "UnitIsConnected", "CheckInteractDistance", "GameTooltip" }) do _G[k] = save[k] end
+    PEL.db.roleOverride, PEL.Print, T.pending, PEL.db.history = oldRole, oldPrint, oldPending, oldHist
+  end)
+  if not ok28 then realprint("1.0.28: " .. tostring(err28)) fail = fail + 1 end
 end
 
 -- Sync website: officers export any time; import is the master looter, or an officer outside a group

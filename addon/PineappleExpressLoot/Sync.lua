@@ -218,6 +218,30 @@ function S.resolveAll(d, choice)
   for _, c in ipairs(d.conflicts) do c.choice = choice end
 end
 
+-- Past winners only: remember who won what from a website export, for "won before"
+-- on a roll. Nothing else changes: no roster, weeks, wins or +1s. Kept on this
+-- computer (not in the shared data), so a long history never slows raid sharing.
+function S.addHistory(doc)
+  if not S.canExport() then return false, "officers only" end
+  PEL.db.history = PEL.db.history or {}
+  local have, added = {}, 0
+  local function sig(e) return U.key(e.name or "") .. "|" .. tostring(e.item) .. "|" .. tostring(e.t) end
+  for _, e in ipairs(PEL.db.history) do have[sig(e)] = true end
+  for _, e in ipairs(PEL.state.log or {}) do if e.type == "win" then have[sig(e)] = true end end
+  for _, e in ipairs(doc.log or {}) do
+    if e.type == "win" and not e.void and e.kind ~= "DE" and type(e.name) == "string" and tonumber(e.item) and not have[sig(e)] then
+      have[sig(e)] = true
+      added = added + 1
+      PEL.db.history[#PEL.db.history + 1] = { name = e.name, item = tonumber(e.item), t = tonumber(e.t), kind = e.kind }
+    end
+  end
+  PEL:Audit("history_add", { from = doc.exportedBy, added = added })
+  PEL:Fire("DATA")
+  return true, added
+end
+function S.clearHistory() PEL.db.history = nil PEL:Fire("DATA") end
+function S.historyCount() return #((PEL.db and PEL.db.history) or {}) end
+
 function S.unresolved(d)
   local n = 0
   for _, c in ipairs(d.conflicts) do if not c.choice then n = n + 1 end end
