@@ -72,6 +72,7 @@ function G.get(name)
   -- (never match a distinct two-word name like "John Smith" or an ambiguous first name)
   if not fk:find(" ", 1, true) then
     if PEL.nameIndex and PEL.nameIndex[fk] == false then return nil end
+    if PEL.fullNameIndex and PEL.fullNameIndex[fk] then return nil end
     local hit, count = nil, 0
     for k, v in pairs(s) do
       if U.key(k) == fk then hit = v count = count + 1 end

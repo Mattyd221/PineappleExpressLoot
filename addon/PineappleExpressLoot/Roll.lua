@@ -356,7 +356,7 @@ function Roll:GiveStaged(name, kind)
   local st = self.staged
   if not st or not name or name == "" then return false end
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
-  if PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
+  if (IsInGroup and IsInGroup()) and PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
     PEL:Print("Only the master looter can award loot while in a group.")
     return false
   end
@@ -797,7 +797,7 @@ end
 
 function Roll:Award(name, asDE)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
-  if PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
+  if (IsInGroup and IsInGroup()) and PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
     PEL:Print("Only the master looter can award loot while in a group.")
     return false
   end
@@ -819,7 +819,6 @@ function Roll:Award(name, asDE)
   for _, st in ipairs(rows or {}) do for _, e in ipairs(st.entries) do if e.name == name then counts = st.counts end end end
   local offspec = (counts == "OS" and "OS") or (counts == "TM" and "TM") or false
   local plainMS = counts == "MS"
-  if s.direct and s.kind == "MS" then plainMS = true end
   if s.kind == "OS" then offspec, plainMS = "OS", false elseif s.kind == "TM" then offspec, plainMS = "TM", false
   elseif s.kind == "MS" then offspec = false plainMS = true end
   local kind

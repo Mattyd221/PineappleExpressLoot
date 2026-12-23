@@ -125,7 +125,7 @@ A.isCurrentWeek = isCurrentWinsWeek
 
 -- Reverse an award's effect and mark it void.
 -- Prior-week awards are purely historical: voiding them touches neither current-week wins nor state.spent.
-function A:Void(e)
+function A:Void(e, skipUnqueue)
   if not needOfficer() then return false end
   if not e or e.void then return false end
   local state = PEL.state
@@ -136,7 +136,7 @@ function A:Void(e)
     state.spent[e.name][e.item] = math.max((state.spent[e.name][e.item] or 0) - e.weeks, 0)
   end
   e.void = true
-  if PEL.Trade and PEL.Trade.Unqueue then PEL.Trade:Unqueue(e.name, e.item) end
+  if not skipUnqueue and PEL.Trade and PEL.Trade.Unqueue then PEL.Trade:Unqueue(e.name, e.item) end
   PEL:Audit("void", { id = e.id, player = e.name })
   PEL:Fire("DATA")
   if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
@@ -158,7 +158,7 @@ function A:Change(e, newName, newKind)
   -- a reserve win passed to someone who didn't reserve it is a main spec win for them
   if not newKind and moved and kind == "RESERVE" and not (PEL.state.active[canon] and PEL.state.active[canon][e.item]) then kind = "MS" end
   local queued = PEL.Trade and PEL.Trade:Unqueue(e.name, e.item) or nil
-  if not self:Void(e) then
+  if not self:Void(e, true) then
     if queued and PEL.Trade then PEL.Trade:Queue(e.name, e.item, queued.link) end
     return nil, "could not change it"
   end

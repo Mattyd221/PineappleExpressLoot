@@ -3909,7 +3909,7 @@ do
 
     -- 9. Positive: UPDATE_INSTANCE_INFO backfill + multi-day lockout grouping + byBoss chronological order with Trash last
     freshState()
-    local nowB = 1797811200
+    local nowB = os.time({ year = 2026, month = 12, day = 21, hour = 12, min = 0, sec = 0 })
     GetInstanceInfo = function() return "Molten Core", "raid" end
     GetNumSavedInstances = function() return 0 end -- not assigned yet on first boss kill
     D:RecordCorpse({
@@ -4833,7 +4833,6 @@ do
     -- (b) ClearLockout on backfilled lockout also clears an un-backfilled drop on same zone/day
     PEL.state.drops[1].lockout = "555001"
     local unbackfilled = { id = 2, uid = "ub1", item = 18814, t = tUtc + 10, day = "2026-12-21", zone = "Molten Core", lockout = nil, boss = "Lucifron", qty = 1, q = 4 }
-    PEL.IsMasterLooter = PEL.IsMasterLooter
     local savedCanEd = PEL.CanEditRules; PEL.CanEditRules = function() return true end
     D:ClearLockout("Molten Core#555001")
     PEL.CanEditRules = savedCanEd
@@ -5681,5 +5680,378 @@ do
   if not okN8 then realprint("N8 ui: " .. tostring(errN8)) fail = fail + 1 end
 end
 
-realprint("negative & boundary suite (N1-N8): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
+-- N9: Phase 6 paired positive + negative tests (H1-H4, M1-M5, low polish & coverage gaps)
+do
+  local okN9, errN9 = pcall(function()
+    local A, R, T, D, L, S, G, U = PEL.Awards, PEL.Rules, PEL.Trade, PEL.Drops, PEL.Live, PEL.Sync, PEL.Gear, PEL.Util
+    local savedState, savedRole, savedML, savedPend = PEL.state, PEL.db.roleOverride, PEL.IsMasterLooter, T.pending
+    local savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM = IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers
+    local savedCT, savedSendD, savedCC, savedSAM, savedICL = C_Timer, D.send, C_ChatInfo, SendAddonMessage, InCombatLockdown
+    C_ChatInfo = C_ChatInfo or {}
+    local savedSendL = C_ChatInfo.SendAddonMessage
+
+    -- (H1 + M4) Reserves > Import & Prio UI permission parity: non-ML officer cannot crash Import and buttons stay disabled; ML enables them
+    do
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL.db.roleOverride = nil; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      UnitName = function() return "NonMLOfficer" end
+      GetLootMethod = function() return "master", nil, 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "NonMLOfficer", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+      -- Negative: non-ML officer builds & refreshes Reserves > Import, Prio > BiS, Prio > Manual, Trades > Tonight
+      local okImpUi, errImpUi = pcall(function()
+        PEL.UI:Select("reserves", "Import")
+        PEL.UI:Select("prio", "BiS")
+        PEL.UI:Select("prio", "Manual")
+        PEL.UI:Select("trades", "Tonight")
+        PEL.UI:RefreshAll()
+      end)
+      local srDoc = { softreserves = { { name = "NewRaider", class = "MAGE", items = { { id = 18803, order = 1 } } } } }
+      local resNonML, errNonML = PEL.Softres.import(srDoc)
+      check("N9 H1 Softres non-ML negative: Reserves/Prio/Trades UI builds cleanly and Softres.import rejects without mutating roster",
+        okImpUi and resNonML == nil and errNonML == "not master looter" and PEL.state.players["NewRaider"] == nil,
+        tostring(errImpUi) .. " res=" .. tostring(resNonML))
+
+      -- Positive: real ML can import via Softres.import cleanly
+      UnitName = function() return "RealML" end
+      GetLootMethod = function() return "master", 0, 1 end
+      local resML = PEL.Softres.import(srDoc)
+      check("N9 H1 Softres ML positive: real ML in group can import Softres and add new player",
+        type(resML) == "table" and PEL.state.players["NewRaider"] ~= nil)
+    end
+
+    -- (H2) Awards:Change multiplicity with 2 identical queued copies of the same itemId
+    do
+      local st = R.newState()
+      R.addPlayer(st, "Alice", { class = "MAGE" })
+      R.addPlayer(st, "Bob", { class = "WARRIOR" })
+      PEL.state = st; PEL.db.state = st; PEL.db.roleOverride = nil; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      T.pending = {}
+      local a1 = A:Add("Alice", 18803, "MS", "weapon", nil, { waiting = true })
+      local a2 = A:Add("Alice", 18803, "MS", "weapon", nil, { waiting = true })
+      T:Queue("Alice", 18803, "link1")
+      T:Queue("Alice", 18803, "link2")
+
+      -- Negative (moved == false): editing type must NOT double-unqueue and drop copy #2
+      local a1Edit = A:Change(a1, "Alice", "OS")
+      local aliceItems = T.pending["alice"] and T.pending["alice"].items or {}
+      check("N9 H2 Change(moved=false) multiplicity: editing 1 of 2 identical queued items preserves both queued copies",
+        a1Edit ~= nil and #aliceItems == 2, "aliceQueued=" .. #aliceItems)
+
+      -- Positive (moved == true): moving 1 of 2 identical queued items leaves 1 for Alice and queues 1 for Bob
+      local a2Moved = A:Change(a2, "Bob", "MS")
+      local aliceAfter = T.pending["alice"] and T.pending["alice"].items or {}
+      local bobAfter = T.pending["bob"] and T.pending["bob"].items or {}
+      check("N9 H2 Change(moved=true) multiplicity: moving 1 of 2 identical items leaves 1 for Alice and 1 for Bob",
+        a2Moved ~= nil and #aliceAfter == 1 and #bobAfter == 1,
+        "alice=" .. #aliceAfter .. " bob=" .. #bobAfter)
+
+      -- Positive: direct Void(a1Edit) still unqueues Alice's remaining 1 copy
+      A:Void(a1Edit)
+      check("N9 H2 direct Void: direct A:Void still unqueues the single voided copy",
+        T.pending["alice"] == nil and #(T.pending["bob"] and T.pending["bob"].items or {}) == 1)
+    end
+
+    -- (H3 + Low #4) Live.undo() for active ML bumps rev + broadcasts DF| and restores nil keys; receiver undo stays silent
+    do
+      local sent = {}
+      C_ChatInfo.SendAddonMessage = function(p, text) if p == "PXLS" then sent[#sent + 1] = text end return true end
+      C_Timer = nil
+      L._resetQueue()
+      L.probeState = "ready"; L.staleHold = nil; L.recoveringFrom = nil; L.staleBlocked = nil
+
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" }); st.rev = 10; st.held = nil
+      PEL.state = st; PEL.db.state = st; PEL.db.liveBackups = nil; PEL.db.liveBackup = nil; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+
+      local newerDoc = S.snapshot()
+      newerDoc.rev = 15
+      newerDoc.held = { by = "OfficerB", sig = "18803", at = time(), items = { { itemId = 18803, expires = time() + 3600 } } }
+      L.mirror(newerDoc, "OfficerB")
+      check("N9 H3 setup: mirrored doc populated rev=15 and state.held", PEL.state.rev == 15 and PEL.state.held ~= nil)
+
+      -- Positive (active ML): undo restores nil key (held==nil), advances rev > 15, and broadcasts DF|
+      sent = {}
+      local okUndoML = L.undo()
+      local sentDF = false
+      for _, m in ipairs(sent) do if m:sub(1, 3) == "DF|" then sentDF = true end end
+      check("N9 H3 ML undo positive: restores nil keys, bumps rev above raid (16), and broadcasts DF|",
+        okUndoML and PEL.state.held == nil and PEL.state.rev == 16 and sentDF,
+        "held=" .. tostring(PEL.state.held) .. " rev=" .. tostring(PEL.state.rev) .. " sentDF=" .. tostring(sentDF))
+
+      -- Negative (receiver officer): undo restores exact pre-mirror rev (10) and sends 0 PXLS messages
+      UnitName = function() return "OfficerB" end; GetLootMethod = function() return "master", nil, 1 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "OfficerB", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+      PEL.state.rev = 10; PEL.db.liveBackups = nil; PEL.db.liveBackup = nil
+      L.mirror(newerDoc, "RealML")
+      sent = {}
+      local okUndoOff = L.undo()
+      check("N9 H3 receiver undo negative: restores exact pre-mirror rev=10 without broadcasting",
+        okUndoOff and PEL.state.rev == 10 and #sent == 0,
+        "rev=" .. tostring(PEL.state.rev) .. " sent=" .. #sent)
+    end
+
+    -- (H4) Leaving group terminates retry loops in Drops pumpDrops() and Live pump() without leaking into next group
+    do
+      -- Drops pumpDrops() negative (leave group) + positive (stay in group & drain)
+      D._reset()
+      local timers = {}
+      C_Timer = { After = function(sec, fn) timers[#timers + 1] = { sec = sec, fn = fn } end }
+      local st = R.newState()
+      st.drops = { { id = 1, uid = "d1", item = 18803, t = time() - 60, day = "2026-12-21", zone = "MC", boss = "Rag", qty = 1, q = 4 } }
+      PEL.state = st; PEL.db.state = st
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      UnitName = function() return "OfficerB" end; GetLootMethod = function() return "master", nil, 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "OfficerB", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+
+      local dSent, allowSend = {}, false
+      D.send = function(msg)
+        if not IsInGroup() then return false end
+        if not allowSend then return false end
+        dSent[#dSent + 1] = msg
+        return true
+      end
+      D:OnAddon("Q;" .. tostring(time() - 3600), "RealML")
+      -- Run jitter timer -> enqueues B; -> throttled -> schedules 1.1s retry
+      local first = table.remove(timers, 1); first.fn()
+      check("N9 H4 Drops throttle setup: scheduled retry timer when throttled in group", #timers == 1)
+      -- Leave group before retry fires -> must stop scheduling and discard queue!
+      IsInGroup = function() return false end; IsInRaid = function() return false end
+      local retry = table.remove(timers, 1); retry.fn()
+      IsInGroup = function() return true end; IsInRaid = function() return true end; allowSend = true
+      check("N9 H4 Drops leave-group negative: leaving group stops retry loop and clears queue (0 leaks)",
+        #timers == 0 and #dSent == 0, "timers=" .. #timers .. " sent=" .. #dSent)
+
+      -- Positive: staying in group retries and drains when throttle lifts
+      D._reset(); allowSend = false; timers = {}; dSent = {}
+      D:OnAddon("Q;" .. tostring(time() - 3600), "RealML")
+      table.remove(timers, 1).fn() -- throttled, schedules retry
+      allowSend = true
+      while #timers > 0 do table.remove(timers, 1).fn() end
+      check("N9 H4 Drops in-group positive: retries and drains B; when throttle lifts in group", #dSent == 1, "sent=" .. #dSent)
+
+      -- Live pump() negative: leaving group mid-send stops 1.1s retry and clears L.status.progress
+      L._resetQueue(); timers = {}
+      local lSent, lAllow = {}, false
+      C_ChatInfo.SendAddonMessage = function(p, text)
+        if not IsInGroup() then return false end
+        if not lAllow then return false end
+        if p == "PXLS" then lSent[#lSent + 1] = text end
+        return true
+      end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      L.probeState = "ready"; L.staleHold = nil
+      L.send(true)
+      check("N9 H4 Live throttle setup: scheduled retry timer when throttled", #timers == 1)
+      IsInGroup = function() return false end; IsInRaid = function() return false end
+      table.remove(timers, 1).fn()
+      check("N9 H4 Live leave-group negative: leaving group stops retry loop and clears progress",
+        #timers == 0 and #lSent == 0 and L.status.progress == nil,
+        "timers=" .. #timers .. " sent=" .. #lSent .. " prog=" .. tostring(L.status.progress))
+      L._resetQueue()
+    end
+
+    -- (M1) Drops storage uses UTC d.day while D.lockouts() / D.displayDay() render local calendar date
+    do
+      local tUtc = 1797814800 -- 2026-12-21 01:00:00 UTC
+      local expectedLocal = (date or os.date)("%Y-%m-%d", tUtc)
+      local dUtc = { id = 1, uid = "utc1", item = 18803, t = tUtc, day = "2026-12-21", zone = "Molten Core", lockout = "777", boss = "Lucifron", qty = 1, q = 4 }
+      local los = D.lockouts({ dUtc })
+      check("N9 M1 Drops local display positive: lockouts renders local calendar day while stored d.day stays UTC",
+        dUtc.day == "2026-12-21" and D.displayDay(dUtc) == expectedLocal and los[1].days[1] == expectedLocal,
+        "stored=" .. tostring(dUtc.day) .. " display=" .. tostring(D.displayDay(dUtc)) .. " expected=" .. tostring(expectedLocal))
+      -- Negative: t=0 falls back cleanly to stored d.day
+      local dNoT = { id = 2, item = 18803, t = 0, day = "2026-12-21", zone = "MC", boss = "Rag" }
+      check("N9 M1 Drops displayDay fallback negative: t=0 falls back to stored d.day",
+        D.displayDay(dNoT) == "2026-12-21")
+    end
+
+    -- (M2) Sync.apply strips U.null across ALL log fields (given, waiting, winsWeek, note, void) while preserving real values
+    do
+      C_Timer = nil
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return false end; PEL.db.roleOverride = "officer"
+      local doc = S.snapshot()
+      doc.log = {
+        { type = "win", id = 1, uid = "null-all", name = "Alice", item = 18803, kind = "MS", t = time(),
+          void = U.null, given = U.null, waiting = U.null, winsWeek = U.null, note = U.null },
+        { type = "win", id = 2, uid = "real-vals", name = "Alice", item = 18814, kind = "OS", t = time(),
+          given = "trade", note = "clean" },
+      }
+      local diff = S.diff(doc)
+      S.resolveAll(diff, "theirs")
+      S.apply(doc, diff)
+      local eNull, eReal
+      for _, e in ipairs(PEL.state.log) do
+        if e.uid == "null-all" then eNull = e elseif e.uid == "real-vals" then eReal = e end
+      end
+      check("N9 M2 Sync U.null negative: U.null stripped to nil on void/given/waiting/winsWeek/note",
+        eNull ~= nil and eNull.void == nil and eNull.given == nil and eNull.waiting == nil
+        and eNull.winsWeek == nil and eNull.note == nil and A.isCurrentWeek(eNull) == true)
+      check("N9 M2 Sync real fields positive: non-null given and note preserved intact",
+        eReal ~= nil and eReal.given == "trade" and eReal.note == "clean")
+    end
+
+    -- (M3 + M5) Live.lua real OnEvent handler: zone portal, wasML roster-lag promotion, group-leave staleBlocked cleanup
+    do
+      local savedCF = _G.CreateFrame
+      local capturedOnEvent
+      _G.CreateFrame = function(...)
+        local f = savedCF(...)
+        local origSetScript = f.SetScript
+        f.SetScript = function(self, ev, fn)
+          if ev == "OnEvent" then capturedOnEvent = fn end
+          return origSetScript(self, ev, fn)
+        end
+        return f
+      end
+      local iso = {
+        Util = PEL.Util, Rules = PEL.Rules, Sync = PEL.Sync, Drops = PEL.Drops, Bags = PEL.Bags,
+        state = R.newState(), db = { settings = { prefs = {} } },
+        On = function() end, Fire = function() end, Print = function() end,
+        ApplyMyRollButtons = function() end,
+        IsOfficer = function() return true end,
+        RealOfficer = function() return true end,
+      }
+      local isoML = false
+      iso.RealMasterLooter = function() return isoML end
+      local evTimers = {}
+      C_Timer = { After = function(sec, fn) evTimers[#evTimers + 1] = { sec = sec, fn = fn } end }
+      assert(loadfile("../addon/PineappleExpressLoot/Live.lua"))("PineappleExpressLoot", iso)
+      _G.CreateFrame = savedCF
+      local IL = iso.Live
+
+      -- Start grouped as non-ML officer with staleBlocked set
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      isoML = false
+      IL.staleBlocked = { from = "OldML", incoming = { rev = 1 }, mine = { rev = 5 }, doc = {} }
+      capturedOnEvent(nil, "GROUP_ROSTER_UPDATE")
+      evTimers = {}
+
+      -- M5 Positive: ML flag arrives late on GROUP_ROSTER_UPDATE (wasML=false -> isML=true) -> enters pending probe AND clears staleBlocked
+      isoML = true
+      capturedOnEvent(nil, "GROUP_ROSTER_UPDATE")
+      check("N9 M5 Live wasML roster-lag positive: GROUP_ROSTER_UPDATE flipping isML enters pending probe and clears staleBlocked",
+        IL.probeState == "pending" and IL.staleBlocked == nil and #evTimers == 1,
+        "state=" .. tostring(IL.probeState) .. " blocked=" .. tostring(IL.staleBlocked) .. " timers=" .. #evTimers)
+
+      -- Negative: PLAYER_ENTERING_WORLD zone portal (a1=false, a2=false) does NOT re-enter pending when already ready
+      IL.probeState = "ready"; evTimers = {}
+      capturedOnEvent(nil, "PLAYER_ENTERING_WORLD", false, false)
+      check("N9 M5 Live zone-portal negative: PLAYER_ENTERING_WORLD(false,false) keeps probeState=='ready'",
+        IL.probeState == "ready" and #evTimers == 0,
+        "state=" .. tostring(IL.probeState) .. " timers=" .. #evTimers)
+
+      -- M3 Positive: leaving group clears staleBlocked, staleHold, probeState, and resets queue
+      isoML = false
+      IL.staleBlocked = { from = "OldML", incoming = { rev = 1 }, mine = { rev = 5 }, doc = {} }
+      IL.staleHold = { peer = "Off", peerInfo = { rev = 9 }, mine = { rev = 2 } }
+      IL.probeState = "held"
+      IsInGroup = function() return false end; IsInRaid = function() return false end
+      capturedOnEvent(nil, "GROUP_ROSTER_UPDATE")
+      check("N9 M3 Live leave-group positive: leaving group clears staleBlocked, staleHold, and resets probeState to idle",
+        IL.staleBlocked == nil and IL.staleHold == nil and IL.probeState == "idle")
+    end
+
+    -- (Low #1) Roll:Award solo non-officer test roll succeeds (positive) vs in-group non-ML still blocked (negative)
+    do
+      local Ro = PEL.Roll
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return false end; IsInRaid = function() return false end
+      PEL.db.roleOverride = "raider"
+      Ro.session = { id = 9101, item = { id = 18803, name = "Sword", category = "weapon" },
+                     interest = { Alice = "MS" }, rolls = { Alice = { value = 77 } }, worn = {}, present = { "Alice" },
+                     startedAt = time(), seconds = 30, closed = true, selected = "Alice" }
+      local okSolo = Ro:Award("Alice")
+      check("N9 Low Roll:Award solo positive: solo raider test roll still succeeds", okSolo == true and #PEL.state.log == 1)
+      Ro.session = nil
+    end
+
+    -- (Low #3) Gear.get single-word rostered player vs pug two-word entry
+    do
+      local savedGear = PEL.db.gear
+      local st = R.newState(); R.addPlayer(st, "John", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      PEL.db.gear = { ["john doe"] = { name = "John Doe", slots = { [1] = 999 }, t = time() } }
+      check("N9 Low Gear rostered single-word negative: rostered 'John' with no gear does not pick up pug 'John Doe'",
+        G.get("John") == nil)
+      PEL.db.gear["john"] = { name = "John", slots = { [1] = 111 }, t = time() }
+      check("N9 Low Gear rostered single-word positive: rostered 'John' returns his own exact gear snapshot",
+        G.get("John") ~= nil and G.get("John").slots[1] == 111)
+      PEL.db.gear = savedGear
+    end
+
+    -- (Coverage gap) Drops B; during InCombatLockdown defers DROPS UI fire until OnCombatEnd
+    do
+      D._reset()
+      local st = R.newState(); PEL.state = st; PEL.db.state = st
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "OfficerB", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+      C_Timer = nil; D.send = function() return true end
+      D:RequestCatchUp()
+      local dropEv = 0
+      local savedFire = PEL.Fire
+      PEL.Fire = function(self, ev, ...) if ev == "DROPS" then dropEv = dropEv + 1 end return savedFire(self, ev, ...) end
+      InCombatLockdown = function() return true end
+      local okB = D:OnAddon("B;cbt1;" .. tostring(time()) .. ";2026-12-21;MC;1001;Rag;18803;1;4;;", "OfficerB")
+      check("N9 Drops combat negative: B; during combat stores drop but defers DROPS UI event",
+        okB == true and #PEL.state.drops == 1 and dropEv == 0)
+      InCombatLockdown = function() return false end
+      D:OnCombatEnd()
+      check("N9 Drops combat positive: OnCombatEnd flushes deferred DROPS UI event", dropEv == 1)
+      PEL.Fire = savedFire
+    end
+
+    -- (Coverage gap) Core.lua itemCacheSchema v1 -> v2 migration on PEL:Init()
+    do
+      local savedPDB = PineappleLootDB
+      PineappleLootDB = { schema = 1, state = R.newState(), itemCache = { [18803] = { name = "Hearthstone" } } }
+      PEL:Init()
+      check("N9 Core itemCacheSchema positive: v1 DB clears corrupted itemCache and stamps schema 2",
+        PEL.db.itemCacheSchema == 2 and PEL.db.itemCache[18803] == nil)
+      PEL.db.itemCache[18803] = { name = "Thunderfury" }
+      PEL:Init()
+      check("N9 Core itemCacheSchema negative: already-migrated schema 2 DB preserves itemCache",
+        PEL.db.itemCache[18803] and PEL.db.itemCache[18803].name == "Thunderfury")
+      PineappleLootDB = savedPDB
+      PEL.db = savedPDB
+      PEL.state = savedPDB.state
+    end
+
+    C_Timer, D.send, InCombatLockdown = savedCT, savedSendD, savedICL
+    if savedCC then savedCC.SendAddonMessage = savedSendL end
+    C_ChatInfo, SendAddonMessage = savedCC, savedSAM
+    PEL.state = savedState; PEL.db.state = savedState; PEL.db.roleOverride = savedRole
+    PEL.IsMasterLooter = savedML; T.pending = savedPend
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers = savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM
+    PEL:BuildNameIndex()
+  end)
+  if not okN9 then realprint("N9 phase6: " .. tostring(errN9)) fail = fail + 1 end
+end
+
+realprint("negative & boundary suite (N1-N9): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

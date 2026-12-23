@@ -639,7 +639,7 @@ function D.lockouts(drops)
     lo.drops[#lo.drops + 1] = d
     if (d.t or 0) < lo.firstT then lo.firstT = d.t or 0 end
     if (d.t or 0) > lo.lastT then lo.lastT = d.t or 0 end
-    local day = d.day or fmtDate("%Y-%m-%d", d.t or 0)
+    local day = D.displayDay(d)
     if day ~= "" and not lo.daySet[day] then
       lo.daySet[day] = true
       lo.days[#lo.days + 1] = day
@@ -1072,6 +1072,7 @@ end
 -- Paced send queue for officer B;/BC; catch-up bursts so multiple officers don't saturate addon comms.
 local function pumpDrops()
   if #sendQ == 0 then qActive = false return end
+  if not inGroup() then sendQ = {} qActive = false return end
   qActive = true
   local msg = sendQ[1]
   local ok, sent = pcall(D.send, msg)

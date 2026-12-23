@@ -2403,7 +2403,10 @@ B["prio/BiS"] = function(p)
     end
   end
   pullSims:SetScript("OnClick", function()
-    if not PEL:IsOfficer() then result:SetText(hex(C.red) .. "Only officers can import BiS lists.|r") return end
+    if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+      result:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import BiS lists.|r")
+      return
+    end
     local ok, err = pcall(function()
       local entries, info = PEL.Bis.pullSims()
       if not entries then result:SetText(hex(C.red) .. tostring(info) .. "|r") return end
@@ -2444,9 +2447,9 @@ B["prio/BiS"] = function(p)
   end)
 
   return function()
-    local officer = PEL:IsOfficer()
-    for _, b in ipairs({ check, add, replace, pull, pullAll, pullSims }) do if officer then b:Enable() else b:Disable() end end
-    if not officer and not parsed then result:SetText(hex(C.red) .. "Locked · Officers only|r  Everyone can read the derived prio below.") end
+    local canEdit = PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()
+    for _, b in ipairs({ check, add, replace, pull, pullAll, pullSims }) do if canEdit then b:Enable() else b:Disable() end end
+    if not canEdit and not parsed then result:SetText(hex(C.red) .. "Locked \194\183 Master looter (or officer solo) only|r  Everyone can read the derived prio below.") end
     -- Cap the list: building and querying hundreds of rows at once froze the client.
     local rows, all = {}, PEL.Bis.items()
     local CAP = 120
@@ -2530,10 +2533,10 @@ B["prio/Manual"] = function(p)
   end)
 
   return function()
-    local officer = PEL:IsOfficer()
-    for _, b in ipairs({ check, add, replace }) do if officer then b:Enable() else b:Disable() end end
-    if not officer and not parsed then
-      result:SetText(hex(C.red) .. "Locked · Officers only|r  Everyone can read the prio below.")
+    local canEdit = PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()
+    for _, b in ipairs({ check, add, replace }) do if canEdit then b:Enable() else b:Disable() end end
+    if not canEdit and not parsed then
+      result:SetText(hex(C.red) .. "Locked \194\183 Master looter (or officer solo) only|r  Everyone can read the prio below.")
     end
     local rows = {}
     local ids = {}
@@ -2984,7 +2987,7 @@ B["drops/Lockouts"] = function(p)
     local filtered = {}
     local nAw, nAuto, nHeld, nUn = 0, 0, 0, 0
     for _, d in ipairs(cur.drops) do
-      if selectedDay == "ALL" or d.day == selectedDay then
+      if selectedDay == "ALL" or Drops.displayDay(d) == selectedDay then
         local o = outcomes[d.id or d]
         if matchesSearch(d, o) then
           filtered[#filtered + 1] = d
@@ -3431,12 +3434,19 @@ B["reserves/Import"] = function(p)
   local check = button(p, "Check", 100, 26, doCheck)
   check:SetPoint("TOPLEFT", look, "BOTTOMLEFT", 0, -12)
   go = button(p, "Import and count this week", RIGHT_W, 32, function()
-    if not PEL:CanManage() then return end
+    if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+      foundNote:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import.|r")
+      return
+    end
     -- always read what's in the box now (Dec 22): it used to reuse the export
     -- from the last Check, so a newly pasted one said "No changes" until Cancel
     doCheck()
     if not current then return end
-    local res = PEL.Softres.import(current)
+    local res, err = PEL.Softres.import(current)
+    if not res then
+      foundNote:SetText(hex(C.red) .. tostring(err or "Only the master looter, or an officer outside a group, can import.") .. "|r")
+      return
+    end
     if res.changed and PEL.Announce then PEL.Announce.softresImported() end
     foundNote:SetTextColor(C.green[1], C.green[2], C.green[3])
     local msg = res.changed and string.format("Imported. %d raiders' reserves changed%s.", #res.changes,
@@ -3457,7 +3467,7 @@ B["reserves/Import"] = function(p)
   check:SetPoint("BOTTOMLEFT", left, "BOTTOMLEFT", 12, 10)
 
   return function()
-    if PEL:CanManage() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only officers or the master looter can import.|r") end
+    if PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import.|r") end
   end
 end
 
@@ -3766,7 +3776,7 @@ B["trades/Tonight"] = function(p)
       end
       local card = { item = e.item, steps = steps, note = tostring(status or ""), bad = bad,
                      right = { text = (date and date("%H:%M", e.t or 0) or ""), kind = "gray" } }
-      if not e.given and PEL:CanManage() then
+      if not e.given and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then
         card.buttons = { { text = "Mark handed over", fn = function() PEL.Trade:MarkGiven(e, "manual") end } }
         if bad then card.buttons[2] = { text = "Dismiss", ghost = true, fn = function() PEL.Trade:MarkGiven(e, "dismissed") end } end
       end
@@ -3974,10 +3984,10 @@ B["roll/Roll order"] = function(p)
   local reason = inputBox(right, IN)
   reason:SetPoint("TOPLEFT", 14, -190)
   reason:SetScript("OnTextChanged", function(self)
-    if Roll.session then Roll.session.reason = self:GetText() end
+    if Roll.session then Roll.session.reason = self:GetText() Roll.saveSession() end
   end)
   local back = button(right, "Back to suggested winner", IN, 22, function()
-    if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end
+    if Roll.session then Roll.session.selected = nil Roll.saveSession() PEL:Fire("ROLL") end
   end)
   back:SetPoint("TOPLEFT", 14, -220)
   -- roll controls, one row along the bottom of the card
@@ -6280,7 +6290,7 @@ function UI:BuildRollStrip()
   local reason = inputBox(foot, RS_W - 12 - 40)
   reason:SetHeight(20)
   reason:SetPoint("TOPLEFT", 40, -57)
-  reason:SetScript("OnTextChanged", function(self) if Roll.session then Roll.session.reason = self:GetText() end end)
+  reason:SetScript("OnTextChanged", function(self) if Roll.session then Roll.session.reason = self:GetText() Roll.saveSession() end end)
   local third = math.floor((RS_W - 12 - 8) / 3)
   local rr = button(foot, "Re-roll", third, 20, function() Roll:Reroll() end)
   rr:SetPoint("TOPLEFT", 0, -82)

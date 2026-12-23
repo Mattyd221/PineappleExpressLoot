@@ -186,6 +186,7 @@ end
 
 local function pump()
   if #queue == 0 then sending = false L.status.progress = nil PEL:Fire("LIVE") return end
+  if not inGroup() then queue, sending = {}, false L.status.progress = nil PEL:Fire("LIVE") return end
   sending = true
   local item = queue[1]
   local okSend, sent = pcall(rawSend, item.text)
@@ -201,6 +202,7 @@ end
 
 function L._resetQueue()
   queue, sending = {}, false
+  L.status.progress = nil
 end
 
 local function enqueue(text, part, total)
@@ -513,13 +515,23 @@ function L.undo()
     db().liveBackup = nil
   end
   if not b then return false end
-  for k, v in pairs(b.data) do PEL.state[k] = v end
+  local prevRev = tonumber(PEL.state and PEL.state.rev) or 0
+  for _, k in ipairs(KEYS) do PEL.state[k] = b.data[k] end
   db().liveFingerprint = nil
   lastBlockedFp = nil
+  local activeML = inGroup() and PEL:RealMasterLooter()
+  if activeML then
+    PEL.state.rev = math.max(prevRev, tonumber(PEL.state.rev) or 0) + 1
+    PEL.state.revAt = time()
+  end
   L._mirroring = true
   PEL:Fire("DATA")
   L._mirroring = false
   rebase()
+  if activeML and not isProbeBlocking() then
+    local ok, err = pcall(L.send, true, { overrideStale = true })
+    if not ok and PEL.Print then PEL:Print("Live update could not be sent: " .. tostring(err)) end
+  end
   PEL:Fire("LIVE")
   return true
 end
@@ -713,7 +725,7 @@ if f then
   f:RegisterEvent("GROUP_ROSTER_UPDATE")
   f:RegisterEvent("PLAYER_ENTERING_WORLD")
   f:RegisterEvent("PARTY_LOOT_METHOD_CHANGED")
-  local wasGrouped = false
+  local wasGrouped, wasML = false, false
   f:SetScript("OnEvent", function(_, event, a1, a2, _, a4)
     if event == "CHAT_MSG_ADDON" then
       if not PEL.Util.hidden(a1, a2, a4) and a1 == PREFIX then
@@ -732,10 +744,17 @@ if f then
       L.probeState = "idle"
       L.staleHold = nil
       L.recoveringFrom = nil
-      wasGrouped = false
+      L.staleBlocked = nil
+      lastBlockedFp = nil
+      L._resetQueue()
+      wasGrouped, wasML = false, false
       return
     end
     local isML = PEL:RealMasterLooter()
+    if isML and L.staleBlocked then
+      L.staleBlocked = nil
+      lastBlockedFp = nil
+    end
     if not isML and (L.staleHold or L.recoveringFrom or probeActive or L.probeState ~= "idle") then
       probeSeq = probeSeq + 1
       delaySeq = delaySeq + 1
@@ -747,12 +766,12 @@ if f then
       L.recoveringFrom = nil
     end
     local isRealLogin = (event == "PLAYER_ENTERING_WORLD") and (a1 or a2 or (a1 == nil and a2 == nil))
-    local mlTrigger = (event == "PARTY_LOOT_METHOD_CHANGED") or (grouped and not wasGrouped)
+    local mlTrigger = (event == "PARTY_LOOT_METHOD_CHANGED") or (grouped and not wasGrouped) or (isML and not wasML)
     if mlTrigger or isRealLogin then
       local fresh = mlTrigger
       if isML then
         if L.staleHold ~= nil or L.probeState == "held" then
-          wasGrouped = grouped
+          wasGrouped, wasML = grouped, isML
           return
         end
         if L.probeState ~= "probing" then L.probeState = "pending" end
@@ -773,6 +792,6 @@ if f then
         end)
       end
     end
-    wasGrouped = grouped
+    wasGrouped, wasML = grouped, isML
   end)
 end

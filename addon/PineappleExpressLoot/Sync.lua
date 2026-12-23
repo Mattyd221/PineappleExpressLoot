@@ -412,7 +412,7 @@ function S.apply(doc, d)
     if not matched[i] then
       st.nextId = (st.nextId or 0) + 1
       e.id = e.type == "win" and st.nextId or e.id
-      if e.void == U.null then e.void = nil end
+      for k, v in pairs(e) do if v == U.null then e[k] = nil end end
       e.imported = true
       st.log[#st.log + 1] = e
       logAdded = logAdded + 1
