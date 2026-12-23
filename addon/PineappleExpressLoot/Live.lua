@@ -358,7 +358,7 @@ if f then
   local wasGrouped = false
   f:SetScript("OnEvent", function(_, event, a1, a2, _, a4)
     if event == "CHAT_MSG_ADDON" then
-      if a1 == PREFIX then
+      if not PEL.Util.hidden(a1, a2, a4) and a1 == PREFIX then
         local ok, err = pcall(L.onMessage, a2, a4)
         if not ok and PEL.Print then PEL:Print("Live update error: " .. tostring(err)) end
       end

@@ -726,6 +726,7 @@ function Roll:Choose(kind)
 end
 
 function Roll:OnAddon(text, sender)
+  if U.hidden(text, sender) then return end
   if not text or not sender then return end
   local op, a, b, c = text:match("^(%a);([^;]*);?([^;]*);?([^;]*)$")
   if op == "S" then
@@ -764,6 +765,17 @@ end
 
 -- "Name rolls 109 (50-150)"
 function Roll:OnSystem(msg)
+  -- no roll going on: system lines (trades, logins...) are none of our business
+  if not self.incoming and not (self.session and not self.session.closed) then return end
+  if U.hidden(msg) then
+    -- can't tell what the line says; it may have been someone's roll
+    local s = self.session
+    if s and not s.closed and not s.warnedHidden then
+      s.warnedHidden = true
+      PEL:Print("The game is hiding chat from addons right now, so some rolls may be missing here. Check the chat window for them.")
+    end
+    return
+  end
   if not msg then return end
   local who, value, lo, hi = msg:match("^(.+) rolls (%d+) %((%d+)%-(%d+)%)$")
   if not who then return end
@@ -881,7 +893,7 @@ if reg then pcall(reg, PREFIX) end
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if not PEL.db then return end
   if event == "CHAT_MSG_SYSTEM" then Roll:OnSystem(a1)
-  elseif event == "CHAT_MSG_ADDON" then if a1 == PREFIX then Roll:OnAddon(a2, a4) end
+  elseif event == "CHAT_MSG_ADDON" then if not U.hidden(a1) and a1 == PREFIX then Roll:OnAddon(a2, a4) end
   elseif event == "PLAYER_LOGIN" then Roll.hookAltClick() end
   if event == "LOOT_OPENED" then Roll.hookAltClick() end
 end)

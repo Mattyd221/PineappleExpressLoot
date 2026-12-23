@@ -142,7 +142,7 @@ end
 f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if not PEL.db then return end
   if event == "CHAT_MSG_ADDON" then
-    G.onMessage(a1, a2, a3, a4)
+    if not PEL.Util.hidden(a1, a2, a3, a4) then G.onMessage(a1, a2, a3, a4) end
   elseif event == "PLAYER_LOGIN" then
     G.save(PEL:Me(), G.mine())
   else

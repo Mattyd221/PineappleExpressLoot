@@ -4,6 +4,17 @@ PEL = PEL or (_G.PEL_TEST or {})
 local U = {}
 PEL.Util = U
 
+-- True if any of these was hidden by the game. Chat text can reach
+-- addons as a "secret" value (boss fights, instances, once even a trade in
+-- Orgrimmar): reading one is an error.
+function U.hidden(...)
+  if not issecretvalue then return false end
+  for i = 1, select("#", ...) do
+    if issecretvalue((select(i, ...))) then return true end
+  end
+  return false
+end
+
 ----------------------------------------------------------------------
 -- Base64 (standard and URL-safe alphabets, padding optional)
 ----------------------------------------------------------------------

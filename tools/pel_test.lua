@@ -1427,6 +1427,32 @@ do
   RandomRoll, GetTime = savedRR, savedGT
 end
 
+-- Chat hidden by the game (boss fights): skipped, never read
+do
+  local Roll, savedPrint, savedSecret, savedS, savedI = PEL.Roll, PEL.Print, issecretvalue, PEL.Roll.session, PEL.Roll.incoming
+  local said = 0
+  PEL.Print = function() said = said + 1 end
+  local boom = function() error("read a hidden value") end
+  local secret = setmetatable({}, { __index = boom, __eq = boom, __concat = boom, __tostring = boom })
+  issecretvalue = function(v) return rawequal(v, secret) end
+  Roll.session, Roll.incoming = nil, nil
+  local looked, hid = 0, PEL.Util.hidden
+  PEL.Util.hidden = function(...) looked = looked + 1 return hid(...) end
+  Roll:OnSystem(secret)
+  PEL.Util.hidden = hid
+  check("no roll going on: the line isn't looked at", looked == 0)
+  check("hidden line, no roll: quiet", pcall(Roll.OnSystem, Roll, secret) and said == 0)
+  Roll.session = { id = 1, rolls = {}, interest = {} }
+  check("hidden line, roll running: one warning", pcall(Roll.OnSystem, Roll, secret) and pcall(Roll.OnSystem, Roll, secret) and said == 1)
+  Roll:OnSystem("Zzhid rolls 55 (1-100)")
+  check("readable rolls still count", next(Roll.session.rolls) ~= nil)
+  check("hidden addon message or sender skipped", pcall(Roll.OnAddon, Roll, secret, "Boss") and pcall(Roll.OnAddon, Roll, "S;9;1;30", secret) and (not Roll.incoming or Roll.incoming.id ~= "9"))
+  check("hidden trade message skipped", pcall(PEL.Trade.OnInfo, PEL.Trade, secret))
+  issecretvalue = nil
+  check("clients without hidden values", PEL.Util.hidden("x", nil) == false)
+  issecretvalue, PEL.Print, Roll.session, Roll.incoming = savedSecret, savedPrint, savedS, savedI
+end
+
 -- My own roll options: hide what I can't use, drops, sound, auto roll
 do
   local Roll, M, P = PEL.Roll, PEL.MyRolls, PEL.Popup

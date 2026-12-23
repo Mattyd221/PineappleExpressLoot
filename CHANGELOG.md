@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.24 (December 2026)
+
+- **Error on hidden chat fixed:** the game sometimes hides chat lines from addons, even in a city. PEL threw an error on each one, for example during a trade. Those lines are now skipped, and PEL only looks at system messages while a roll is going on.
+- If a roll is running while chat is hidden, the master looter gets a message that some rolls may be missing.
+
 ## 1.0.23 (December 2026)
 
 New options for everyone in Settings > General:

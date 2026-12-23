@@ -338,6 +338,7 @@ f:SetScript("OnEvent", function(_, event, message, sender)
     -- the loot method can lag behind its event, so look a moment later
     if C_Timer and C_Timer.After then C_Timer.After(1.5, function() pcall(A.checkMasterLooter) end) else pcall(A.checkMasterLooter) end
   elseif event == "CHAT_MSG_WHISPER" then
+    if PEL.Util.hidden(message, sender) then return end
     local ok, err = pcall(A.onWhisper, message, sender)
     if not ok and PEL.Print then PEL:Print("Whisper command error: " .. tostring(err)) end
   end

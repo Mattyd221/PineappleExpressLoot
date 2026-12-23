@@ -114,7 +114,7 @@ function T:OnTradeShow()
   self.inTrade = nil
   self.done = false
   local partner = UnitName and UnitName("NPC")
-  if not partner then return end
+  if not partner or U.hidden(partner) then return end
   -- every trade is watched, even one the addon didn't fill, so a manual
   -- hand-over still marks the award as traded
   self.inTrade = { key = U.key(partner), name = partner, items = {}, seen = {} }
@@ -160,7 +160,7 @@ function T:Snapshot()
 end
 
 local function isComplete(message)
-  if not message then return false end
+  if U.hidden(message) or not message then return false end
   if ERR_TRADE_COMPLETE and message == ERR_TRADE_COMPLETE then return true end
   return type(message) == "string" and message:lower():find("trade complete") ~= nil
 end

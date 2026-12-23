@@ -2,6 +2,10 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.24", date = "December 2026", items = {
+    "|cffffffffError on hidden chat fixed:|r the game sometimes hides chat lines from addons, even in a city. PEL threw an error on each one, for example during a trade. Those lines are now skipped, and PEL only looks at system messages while a roll is going on.",
+    "If a roll is running while chat is hidden, the master looter gets a message that some rolls may be missing.",
+  } },
   { version = "1.0.23", date = "December 2026", items = {
     "|cffffffffHide items I can't use:|r no roll window for armor or weapons your class can't use, items for other classes, or items above your level. You pass automatically so nobody waits for you. Items you reserved or listed always show.",
     "|cffffffffClose after roll:|r the window closes as soon as you pick, even while others are still rolling. |cffd8b25a/pxl popup|r brings it back, for example to pass after all.",
