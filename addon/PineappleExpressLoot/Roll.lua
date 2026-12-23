@@ -725,11 +725,48 @@ function Roll:Choose(kind)
   PEL:Fire("ROLL_POPUP")
 end
 
+-- Who may send roll control / drop-alert addon messages (S, E, A, D) in a group.
+-- Solo: always allowed (for solo testing). In a group: the real Master Looter,
+-- a raid leader/assist, party leader, guild officer (ranks 0-2), or named officer.
+function Roll.isAuthorizedSender(sender)
+  if not sender or sender == "" then return false end
+  if not (IsInGroup and IsInGroup()) then return true end
+  local key = U.key(sender)
+  if PEL.db and PEL.db.settings and PEL.db.settings.officers and PEL.db.settings.officers[key] then return true end
+  if PEL.Live and PEL.Live.masterLooterName then
+    local ml = PEL.Live.masterLooterName()
+    if ml and U.key(ml) == key then return true end
+  end
+  if IsInRaid and IsInRaid() and GetRaidRosterInfo and GetNumGroupMembers then
+    for i = 1, GetNumGroupMembers() or 0 do
+      local name, rank, _, _, _, _, _, _, _, _, isML = GetRaidRosterInfo(i)
+      if name and U.key(name) == key then
+        if isML or (rank and rank >= 1) then return true end
+      end
+    end
+  elseif GetNumGroupMembers and UnitName and UnitIsGroupLeader then
+    if U.key(UnitName("player") or "") == key and UnitIsGroupLeader("player") then return true end
+    for i = 1, GetNumGroupMembers() or 0 do
+      local u = "party" .. i
+      local name = UnitName(u)
+      if name and U.key(name) == key and UnitIsGroupLeader(u) then return true end
+    end
+  end
+  if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
+    for i = 1, GetNumGuildMembers() or 0 do
+      local name, _, rankIndex = GetGuildRosterInfo(i)
+      if name and U.key(name) == key and rankIndex and rankIndex <= (PEL.OFFICER_MAX_RANK or 2) then return true end
+    end
+  end
+  return false
+end
+
 function Roll:OnAddon(text, sender)
   if U.hidden(text, sender) then return end
   if not text or not sender then return end
   local op, a, b, c = text:match("^(%a);([^;]*);?([^;]*);?([^;]*)$")
   if op == "S" then
+    if not Roll.isAuthorizedSender(sender) then return end
     -- our own roll: share its clock, so the window and the popup always agree
     local own = self.session and tostring(self.session.id) == a and self.session.startedAtT
     self.incoming = { id = a, itemId = tonumber(b), seconds = tonumber(c) or 30, startedAt = own or (GetTime and GetTime() or time()),
@@ -737,8 +774,10 @@ function Roll:OnAddon(text, sender)
     if PEL.MyRolls then PEL.MyRolls.onStart(self.incoming) end
     PEL:Fire("ROLL_POPUP")
   elseif op == "D" then
+    if not Roll.isAuthorizedSender(sender) then return end
     if PEL.MyRolls then PEL.MyRolls.onDrops(a) end
   elseif op == "E" or op == "A" then
+    if not Roll.isAuthorizedSender(sender) then return end
     if op == "A" and b ~= "" and U.key(b) == U.key(UnitName and UnitName("player") or "") then
       Roll.toast(tonumber(c) or (self.incoming and self.incoming.itemId), a)
     end

@@ -248,7 +248,7 @@ end
 -- Only one person answers: the real master looter, or whoever is testing alone.
 function A.isResponder()
   if not PEL.db then return false end
-  if PEL.db.roleOverride == "officer" then return true end
+  if PEL.EffectiveRoleOverride and PEL:EffectiveRoleOverride() == "officer" then return true end
   if not inGroup() then return PEL:IsOfficer() end
   return PEL:IsMasterLooter()
 end

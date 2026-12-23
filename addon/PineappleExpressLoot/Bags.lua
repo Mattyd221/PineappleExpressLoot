@@ -242,7 +242,7 @@ local function candidateIndex(slot, name)
 end
 
 local function realMasterLooter()
-  if PEL.db.roleOverride == "officer" then return true end
+  if PEL.EffectiveRoleOverride and PEL:EffectiveRoleOverride() == "officer" then return true end
   return PEL:RealMasterLooter()
 end
 

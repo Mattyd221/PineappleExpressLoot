@@ -102,11 +102,8 @@ end
 -- Guild ranks that count as officer: guild master (0), Officer (1) and the
 -- rank below Officer (2). Brenden, Dec 22.
 PEL.OFFICER_MAX_RANK = 2
-function PEL:IsOfficer()
-  local o = self.db and self.db.roleOverride
-  if o == "officer" then return true end
-  if o == "raider" then return false end
-  if self.db.settings.officers[U.key(UnitName("player"))] then return true end
+function PEL:RealOfficer()
+  if self.db and self.db.settings and self.db.settings.officers[U.key(UnitName and UnitName("player") or "")] then return true end
   if IsInGuild and IsInGuild() and GetGuildInfo then
     local _, _, rankIndex = GetGuildInfo("player")
     if rankIndex and rankIndex <= PEL.OFFICER_MAX_RANK then return true end
@@ -114,9 +111,28 @@ function PEL:IsOfficer()
   return false
 end
 
+-- Test role override rules:
+--   - "officer" (escalation) never applies while in a group/raid.
+--   - "raider" (downgrade) applies solo, or in a group when a real officer/ML previews the raider view.
+function PEL:EffectiveRoleOverride()
+  local o = self.db and self.db.roleOverride
+  if not o then return nil end
+  local grouped = IsInGroup and IsInGroup()
+  if o == "officer" and grouped then return nil end
+  if o == "raider" and grouped and not (self:RealOfficer() or self:RealMasterLooter()) then return nil end
+  return o
+end
+
+function PEL:IsOfficer()
+  local o = self:EffectiveRoleOverride()
+  if o == "officer" then return true end
+  if o == "raider" then return false end
+  return self:RealOfficer()
+end
+
 local MASTER = 2   -- Enum.LootMethod.MasterLooter
 function PEL:IsMasterLooter()
-  local o = self.db and self.db.roleOverride
+  local o = self:EffectiveRoleOverride()
   if o == "officer" then return true end
   if o == "raider" then return false end
   local fn = (C_PartyInfo and C_PartyInfo.GetLootMethod) or GetLootMethod
@@ -179,17 +195,37 @@ function PEL:RoleText()
   return "Raider"
 end
 
+-- Clear any test role override when joining a group/raid (or an officer
+-- override that was persisted across a reload into a group).
+local wasGrouped = false
+function PEL:CheckGroupOverride(onJoinOnly)
+  local grouped = (IsInGroup and IsInGroup()) and true or false
+  local joined = grouped and not wasGrouped
+  wasGrouped = grouped
+  if not (self.db and self.db.roleOverride) then return false end
+  if joined or (not onJoinOnly and grouped and self.db.roleOverride == "officer") then
+    self.db.roleOverride = nil
+    self:Print("Joined a group: cleared test role override.")
+    self:Fire("ROLE")
+    return true
+  end
+  return false
+end
+
 ----------------------------------------------------------------------
 -- Events and slash command
 ----------------------------------------------------------------------
 local frame = CreateFrame("Frame")
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_LOGIN")
+frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("GROUP_ROSTER_UPDATE")
 frame:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 frame:SetScript("OnEvent", function(_, event, arg1)
   if event == "ADDON_LOADED" and arg1 == ADDON then
     PEL:Init()
   elseif event == "PLAYER_LOGIN" then
+    PEL:CheckGroupOverride(false)
     PEL:Print("loaded. Type /pxl to open.")
     -- wins and plus ones start over each raid week (checked now and every minute)
     if PEL.Awards and PEL.Awards.RollWeek then
@@ -198,6 +234,10 @@ frame:SetScript("OnEvent", function(_, event, arg1)
     end
     -- after an update: what changed (once per new version)
     if PEL.UI and PEL.UI.CheckNews then pcall(PEL.UI.CheckNews) end
+  elseif event == "PLAYER_ENTERING_WORLD" then
+    if PEL.db then PEL:CheckGroupOverride(false) end
+  elseif event == "GROUP_ROSTER_UPDATE" then
+    if PEL.db then PEL:CheckGroupOverride(true) end
   elseif event == "GET_ITEM_INFO_RECEIVED" then
     PEL:Fire("ITEMINFO")
   end
@@ -322,6 +362,14 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     local sub, val = rest:match("^(%S*)%s*(.-)$")
     sub, val = sub:lower(), val:lower()
     if sub == "role" then
+      local grouped = IsInGroup and IsInGroup()
+      if val == "officer" and grouped then
+        PEL:Print("Cannot use officer test override while in a group.")
+        return
+      elseif val == "raider" and grouped and not (PEL:RealOfficer() or PEL:RealMasterLooter()) then
+        PEL:Print("You are already a raider.")
+        return
+      end
       PEL.db.roleOverride = (val == "officer" or val == "raider") and val or nil
       PEL:Print("role is now", PEL:RoleText(), PEL.db.roleOverride and "(test override; /pxl test role auto to clear)" or "")
       PEL:Fire("ROLE")

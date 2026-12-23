@@ -924,11 +924,14 @@ end
 -- Roll engine
 do
   local Rl, R = PEL.Roll, PEL.Rules
-  PEL.db.roleOverride = "officer"
+  PEL.db.roleOverride = nil
   PEL.db.settings.rollTimer = 30
-  -- fake group
+  -- fake group (player "Aa" is real master looter)
   local roster = { "Aa", "Bb", "Cc", "Dd" }
   local sentAddon, sentChat = {}, {}
+  local savedLM_Roll, savedRRI_Roll = GetLootMethod, GetRaidRosterInfo
+  GetLootMethod = function() return "master", (UnitName("player") == "Aa") and 0 or nil, 1 end
+  GetRaidRosterInfo = function(i) return roster[i], (i == 1) and 2 or 0, 1, 60, "Rogue", "ROGUE", "", true, false, "", i == 1 end
   GetNumGroupMembers = function() return #roster end
   IsInRaid = function() return true end
   IsInGroup = function() return true end
@@ -2288,5 +2291,363 @@ do
     PEL.db.roleOverride = saved
   end)
   if not okS then realprint("sync ml: " .. tostring(errS)) fail = fail + 1 end
+end
+
+-- Trades > Mismatches and awardStatus resolution (positive and negative)
+do
+  local okTM, errTM = pcall(function()
+    local UIx, T = PEL.UI, PEL.Trade
+    local savedLog = PEL.state.log
+    local savedTrades = PEL.state.trades
+    local savedDis = PEL.state.dismissed
+    local savedPending = T.pending
+    local savedRole = PEL.db.roleOverride
+    local savedIsOff, savedIsML = PEL.IsOfficer, PEL.IsMasterLooter
+
+    PEL.state.log = {}
+    PEL.state.trades = {}
+    PEL.state.dismissed = {}
+    T.pending = {}
+    PEL.db.roleOverride = "officer"
+
+    -- awardStatus: done states (positive) vs waiting/open states (negative)
+    local sML, kML = UIx.awardStatus({ name = "Seebo", given = "master loot" })
+    local sTr, kTr = UIx.awardStatus({ name = "Seebo", given = "trade" })
+    local sMan, kMan = UIx.awardStatus({ name = "Seebo", given = "manual" })
+    local sDis, kDis = UIx.awardStatus({ name = "Seebo", given = "dismissed" })
+    local sWait, kWait = UIx.awardStatus({ name = "Seebo", waiting = true })
+    local sOpen, kOpen = UIx.awardStatus({ name = "Seebo" })
+    check("awardStatus: master loot and trade are done", kML == "done" and kTr == "done" and sML:find("Looted") and sTr:find("Traded"))
+    check("awardStatus: manual and dismissed are done (not open)", kMan == "done" and sMan:find("Marked handed over") and kDis == "done" and sDis:find("Dismissed"))
+    check("awardStatus: waiting and open are not done", kWait == "waiting" and kOpen == "open" and sOpen:find("Not handed over"))
+
+    -- un-handed award <= 5 min does not appear; > 5 min does appear
+    local nowT = time()
+    local recent = { type = "win", id = 8101, name = "Seebo", item = 88101, kind = "MS", t = nowT - 60 }
+    local stale  = { type = "win", id = 8102, name = "Seebo", item = 88102, kind = "MS", t = nowT - 600 }
+    PEL.state.log = { recent, stale }
+    local cards = UIx.mismatchCards()
+    check("mismatches: recent open award excluded, stale (>5m) award shown", #cards == 1 and cards[1].item == 88102)
+
+    -- Accept trade uses MarkGiven: clears mismatch, sets given=manual, clears pending queue, audits
+    T:Queue("Seebo", 88102, "[Stale Item]")
+    local auditBefore = #PEL.db.audit
+    local acceptBtn
+    for _, b in ipairs(cards[1].buttons or {}) do if b.text == "Accept trade" then acceptBtn = b end end
+    check("mismatches: officer sees Accept trade button", acceptBtn ~= nil)
+    acceptBtn.fn()
+    check("mismatches: Accept trade marks manual, clears queue, audits", stale.given == "manual" and T:Waiting("Seebo") == 0 and #PEL.db.audit > auditBefore)
+    check("mismatches: Accept trade removes card immediately", #UIx.mismatchCards() == 0)
+
+    -- MarkGiven(e, "dismissed") from Trades > Tonight also stays out of Mismatches
+    local fromTonight = { type = "win", id = 8103, name = "Seebo", item = 88103, kind = "OS", t = nowT - 600 }
+    PEL.state.log[#PEL.state.log + 1] = fromTonight
+    T:MarkGiven(fromTonight, "dismissed")
+    check("mismatches: award dismissed in Tonight does not resurface", #UIx.mismatchCards() == 0)
+
+    -- Unmatched trade: Record winner adds award marked given=trade so it never resurfaces >5m later
+    PEL.state.trades = { { t = nowT - 400, from = "Form", to = "Seebo", itemId = 88200 } }
+    local tCards = UIx.mismatchCards()
+    check("mismatches: unmatched trade appears", #tCards == 1 and tCards[1].item == 88200)
+    local recBtn
+    for _, b in ipairs(tCards[1].buttons or {}) do if b.text == "Record winner" then recBtn = b end end
+    check("mismatches: Record winner button present", recBtn ~= nil)
+    recBtn.fn()
+    local recorded
+    for _, e in ipairs(PEL.state.log) do if e.type == "win" and e.item == 88200 then recorded = e end end
+    check("mismatches: Record winner sets given=trade", recorded ~= nil and recorded.given == "trade")
+    if recorded then recorded.t = nowT - 600 end
+    check("mismatches: recorded trade winner does not resurface as un-handed mismatch", #UIx.mismatchCards() == 0)
+
+    -- Role gating: non-officer ML gets buttons (positive); raider gets NO buttons (negative)
+    local open2 = { type = "win", id = 8104, name = "Seebo", item = 88104, kind = "MS", t = nowT - 600 }
+    PEL.state.log[#PEL.state.log + 1] = open2
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return false end
+    PEL.IsMasterLooter = function() return true end
+    local mlCards = UIx.mismatchCards()
+    check("mismatches: non-officer master looter gets resolution buttons", #mlCards == 1 and mlCards[1].buttons ~= nil and #mlCards[1].buttons == 2)
+    PEL.IsMasterLooter = function() return false end
+    local rCards = UIx.mismatchCards()
+    check("mismatches: raider gets no resolution buttons", #rCards == 1 and rCards[1].buttons == nil)
+
+    PEL.state.log = savedLog
+    PEL.state.trades = savedTrades
+    PEL.state.dismissed = savedDis
+    T.pending = savedPending
+    PEL.db.roleOverride = savedRole
+    PEL.IsOfficer, PEL.IsMasterLooter = savedIsOff, savedIsML
+  end)
+  if not okTM then realprint("trades mismatches: " .. tostring(errTM)) fail = fail + 1 end
+end
+
+-- Detached windows: UISpecialFrames (Escape close) positive and negative tests
+do
+  local okEsc, errEsc = pcall(function()
+    local UIx = PEL.UI
+    local savedRole = PEL.db.roleOverride
+    local savedSpecial = UISpecialFrames
+    local savedDetached = UIx.detached
+    local savedFrame, savedCurrent = UIx.frame, UIx.current
+    local function countIn(list, name)
+      local n = 0
+      for _, v in ipairs(list or {}) do if v == name then n = n + 1 end end
+      return n
+    end
+
+    -- simulate main window closed so every section detaches cleanly
+    local fakeMain = { shown = false }
+    function fakeMain:IsShown() return self.shown end
+    function fakeMain:Show() self.shown = true end
+    function fakeMain:Hide() self.shown = false end
+    UIx.frame = fakeMain
+
+    UISpecialFrames = {}
+    UIx.detached = {}
+    PEL.db.roleOverride = "officer"
+    for _, key in ipairs({ "prefs", "reserves", "dist", "trades", "auto", "rules" }) do
+      UIx:Detach(key)
+      check("detached " .. key .. " registered in UISpecialFrames", countIn(UISpecialFrames, "PineappleLootWindow_" .. key) == 1)
+    end
+    -- opening a detached tab again does not duplicate UISpecialFrames entries
+    UIx:Detach("prefs", "Auto roll")
+    UIx:BuildDetached({ key = "prefs", label = "Settings", tabs = { "General" } })
+    check("detached prefs not duplicated in UISpecialFrames", countIn(UISpecialFrames, "PineappleLootWindow_prefs") == 1)
+
+    -- negative: if main window is already showing a section, Detach does not spawn a detached window
+    UISpecialFrames = {}
+    UIx.detached = {}
+    fakeMain.shown = true
+    UIx.current = "reserves"
+    UIx:Detach("reserves")
+    check("Detach skips popout when main window already shows that section", UIx.detached.reserves == nil and countIn(UISpecialFrames, "PineappleLootWindow_reserves") == 0)
+    fakeMain.shown = false
+
+    -- negative: raider detaching staff-only sections does not create frame or register Escape
+    UISpecialFrames = {}
+    UIx.detached = {}
+    PEL.db.roleOverride = "raider"
+    UIx:Detach("trades")
+    UIx:Detach("auto")
+    check("raider cannot register detached staff windows in UISpecialFrames",
+      countIn(UISpecialFrames, "PineappleLootWindow_trades") == 0
+      and countIn(UISpecialFrames, "PineappleLootWindow_auto") == 0
+      and UIx.detached.trades == nil and UIx.detached.auto == nil)
+    -- positive: raider can still detach Settings (e.g. Minimap > Settings / /pxl autoroll) and close with Escape
+    UIx:Detach("prefs", "Auto roll")
+    check("raider detached Settings registered in UISpecialFrames", countIn(UISpecialFrames, "PineappleLootWindow_prefs") == 1)
+
+    -- negative: missing UISpecialFrames global does not crash BuildDetached
+    UISpecialFrames = nil
+    UIx.detached = {}
+    local okNil = pcall(function() UIx:Detach("reserves") end)
+    check("BuildDetached handles nil UISpecialFrames safely", okNil and UIx.detached.reserves ~= nil)
+
+    UIx.frame, UIx.current = savedFrame, savedCurrent
+    UISpecialFrames = savedSpecial
+    UIx.detached = savedDetached
+    PEL.db.roleOverride = savedRole
+  end)
+  if not okEsc then realprint("detached escape: " .. tostring(errEsc)) fail = fail + 1 end
+end
+
+-- Roll sidebar & ML Roll Strip role gating (positive and negative tests)
+do
+  local okRG, errRG = pcall(function()
+    local UIx = PEL.UI
+    local savedRole = PEL.db.roleOverride
+    local savedIsOff, savedIsML = PEL.IsOfficer, PEL.IsMasterLooter
+    local savedInGroup = IsInGroup
+    local savedStrip = UIx.rollStrip
+    local savedFrame = UIx.frame
+
+    local rollSec = UIx.section("roll")
+    check("roll section exists and is marked ml", rollSec ~= nil and rollSec.ml == true)
+
+    local fakeStrip = { shown = false }
+    function fakeStrip:IsShown() return self.shown end
+    function fakeStrip:Show() self.shown = true end
+    function fakeStrip:Hide() self.shown = false end
+    function fakeStrip:Refresh() end
+    function fakeStrip:Raise() end
+    UIx.rollStrip = fakeStrip
+
+    local fakeMain = { shown = false }
+    function fakeMain:IsShown() return self.shown end
+    function fakeMain:Show() self.shown = true end
+    function fakeMain:Hide() self.shown = false end
+    UIx.frame = fakeMain
+
+    -- negative: raider in a group cannot see Roll in sidebar, nor open via Select/Detach/ToggleRoll
+    PEL.db.roleOverride = "raider"
+    IsInGroup = function() return true end
+    check("roll: hidden from raider in sidebar (allowed=false)", not UIx.allowed(rollSec))
+    fakeStrip.shown = false
+    printed = {}
+    UIx:Select("roll")
+    check("roll: raider Select('roll') refused and strip stays hidden", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
+    printed = {}
+    UIx:Detach("roll")
+    check("roll: raider /pxl roll (Detach) refused and strip stays hidden", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
+    printed = {}
+    UIx:ToggleRoll()
+    check("roll: raider ToggleRoll keybinding refused in group", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
+
+    -- positive: real officer and non-officer ML are allowed and can open Roll Strip in a group
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return true end
+    PEL.IsMasterLooter = function() return false end
+    check("roll: officer allowed in sidebar", UIx.allowed(rollSec))
+    UIx:Select("roll")
+    check("roll: officer Select('roll') shows Roll Strip", fakeStrip.shown)
+    UIx:ToggleRoll()
+    check("roll: officer ToggleRoll hides open Roll Strip", not fakeStrip.shown)
+
+    PEL.IsOfficer = function() return false end
+    PEL.IsMasterLooter = function() return true end
+    check("roll: non-officer master looter allowed in sidebar", UIx.allowed(rollSec))
+    UIx:Detach("roll")
+    check("roll: non-officer master looter Detach('roll') shows Roll Strip", fakeStrip.shown)
+
+    -- negative: losing ML/officer role in a group hides an already-open Roll Strip on RefreshAll
+    PEL.IsMasterLooter = function() return false end
+    UIx:RefreshAll()
+    check("roll: RefreshAll hides open Roll Strip when demoted to raider in group", not fakeStrip.shown)
+
+    -- positive: solo player (not in group) can still use ToggleRoll for solo testing
+    IsInGroup = function() return false end
+    UIx:ToggleRoll()
+    check("roll: solo player can still toggle Roll Strip for solo testing", fakeStrip.shown)
+
+    UIx.rollStrip = savedStrip
+    UIx.frame = savedFrame
+    IsInGroup = savedInGroup
+    PEL.IsOfficer, PEL.IsMasterLooter = savedIsOff, savedIsML
+    PEL.db.roleOverride = savedRole
+  end)
+  if not okRG then realprint("roll gating: " .. tostring(errRG)) fail = fail + 1 end
+end
+
+-- Role override group gates, auto-clear on group join, and PXLR sender validation
+do
+  local okSec, errSec = pcall(function()
+    local savedRole = PEL.db.roleOverride
+    local savedIG, savedIR = IsInGroup, IsInRaid
+    local savedIGuild, savedGGI, savedNGM, savedRRI, savedLM, savedUN = IsInGuild, GetGuildInfo, GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName
+    local savedRollInc, savedRollSess = PEL.Roll.incoming, PEL.Roll.session
+
+    -- Baseline: plain raider, not in a group
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    IsInGuild = function() return true end
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    GetLootMethod = function() return "group", nil, nil end
+    UnitName = function(u) if u == "player" then return "PlainRaider" end end
+    PEL.db.roleOverride = nil
+    PEL:CheckGroupOverride(true)   -- sync wasGrouped = false
+
+    -- Positive (solo): /pxl test role officer works when solo
+    SlashCmdList.PINEAPPLELOOT("test role officer")
+    check("role gate: solo officer override allowed", PEL.db.roleOverride == "officer" and PEL:IsOfficer() and PEL:IsMasterLooter() and PEL:EffectiveRoleOverride() == "officer")
+
+    -- Positive (group join): joining a group clears ANY solo override (officer)
+    local roleEvents = 0
+    PEL:On("ROLE", function() roleEvents = roleEvents + 1 end)
+    IsInGroup = function() return true end
+    local cleared1 = PEL:CheckGroupOverride(true)
+    check("role gate: joining group clears solo officer override", cleared1 and PEL.db.roleOverride == nil and not PEL:IsOfficer() and roleEvents >= 1)
+
+    -- Negative (in group): raider cannot escalate via /pxl test role officer
+    printed = {}
+    SlashCmdList.PINEAPPLELOOT("test role officer")
+    check("role gate: /pxl test role officer refused in group", PEL.db.roleOverride == nil and printed[#printed] and printed[#printed]:find("Cannot use officer test override") ~= nil)
+
+    -- Negative (in group): even if db.roleOverride='officer' is manually set in SavedVariables, it does not apply in a group
+    PEL.db.roleOverride = "officer"
+    check("role gate: persisted officer override ignored in group",
+      PEL:EffectiveRoleOverride() == nil and not PEL:IsOfficer() and not PEL:IsMasterLooter()
+      and not PEL:CanManage() and not PEL:CanEditRules() and not PEL.Announce.isResponder() and not PEL.Roll.canRun())
+
+    -- Negative (login into group): CheckGroupOverride(false) cleans up stale officer override
+    local clearedStale = PEL:CheckGroupOverride(false)
+    check("role gate: login/reload into group clears stale officer override", clearedStale and PEL.db.roleOverride == nil)
+
+    -- Negative (in group): plain raider running /pxl test role raider is a no-op
+    printed = {}
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: plain raider downgrade refused as no-op", PEL.db.roleOverride == nil and printed[#printed] and printed[#printed]:find("already a raider") ~= nil)
+
+    -- Positive (in group): real officer CAN downgrade themselves to raider while in a group
+    GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+    check("role gate: real officer recognised in group", PEL:RealOfficer() and PEL:IsOfficer())
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: real officer can downgrade to raider in group",
+      PEL.db.roleOverride == "raider" and PEL:EffectiveRoleOverride() == "raider"
+      and not PEL:IsOfficer() and not PEL:CanManage() and PEL:RealOfficer())
+    -- Roster updates while already in the group keep the officer's deliberate downgrade
+    local clearedWhileIn = PEL:CheckGroupOverride(true)
+    check("role gate: roster update inside group keeps deliberate raider downgrade", not clearedWhileIn and PEL.db.roleOverride == "raider" and not PEL:IsOfficer())
+    -- Clearing with auto restores real officer status
+    SlashCmdList.PINEAPPLELOOT("test role auto")
+    check("role gate: /pxl test role auto restores real officer", PEL.db.roleOverride == nil and PEL:IsOfficer())
+
+    -- Positive (group join): solo raider override is ALSO cleared upon joining a group
+    IsInGroup = function() return false end
+    PEL:CheckGroupOverride(true)   -- left group (wasGrouped = false)
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: solo raider override set", PEL.db.roleOverride == "raider" and not PEL:IsOfficer())
+    IsInGroup = function() return true end
+    local cleared2 = PEL:CheckGroupOverride(true)
+    check("role gate: joining group clears solo raider override too", cleared2 and PEL.db.roleOverride == nil and PEL:IsOfficer())
+
+    -- Positive (in group): real non-officer ML can also downgrade themselves to raider
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    GetLootMethod = function() return "master", 0, 1 end
+    check("role gate: real ML recognised", PEL:RealMasterLooter() and PEL:IsMasterLooter())
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: real ML can downgrade to raider in group", PEL.db.roleOverride == "raider" and not PEL:IsMasterLooter() and PEL:RealMasterLooter())
+    PEL.db.roleOverride = nil
+
+    -- PXLR sender validation (positive and negative)
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    GetLootMethod = function() return "master", nil, 1 end
+    GetNumGroupMembers = function() return 3 end
+    GetRaidRosterInfo = function(i)
+      if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+      if i == 2 then return "RaidAssist", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false end
+      return "TrollRaider", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+    end
+    check("pxlr auth: real ML and raid assist authorized, plain raider blocked",
+      PEL.Roll.isAuthorizedSender("RealML") and PEL.Roll.isAuthorizedSender("RaidAssist") and not PEL.Roll.isAuthorizedSender("TrollRaider"))
+
+    PEL.Roll.incoming = nil
+    PEL.Roll:OnAddon("S;9991;5000;30", "TrollRaider")
+    check("pxlr auth: spoofed S from plain raider ignored", PEL.Roll.incoming == nil)
+
+    PEL.Roll:OnAddon("S;9991;5000;30", "RealML")
+    check("pxlr auth: real ML S opens incoming roll", PEL.Roll.incoming ~= nil and PEL.Roll.incoming.id == "9991")
+
+    -- Plain raider CAN still submit their own choice ('I'), but CANNOT close ('E') the roll
+    PEL.Roll:OnAddon("I;9991;MS", "TrollRaider")
+    check("pxlr auth: plain raider choice (I) still accepted", PEL.Roll.incoming.interest["TrollRaider"] == "MS")
+    PEL.Roll:OnAddon("E;9991", "TrollRaider")
+    check("pxlr auth: spoofed E from plain raider cannot close roll", PEL.Roll.incoming ~= nil)
+    PEL.Roll:OnAddon("E;9991", "RaidAssist")
+    check("pxlr auth: raid assist E closes roll", PEL.Roll.incoming == nil)
+
+    -- Solo: loopback S still allowed
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    PEL.Roll:OnAddon("S;9992;5000;30", "PlainRaider")
+    check("pxlr auth: solo loopback S still works", PEL.Roll.incoming ~= nil and PEL.Roll.incoming.id == "9992")
+
+    PEL.Roll.incoming, PEL.Roll.session = savedRollInc, savedRollSess
+    PEL.db.roleOverride = savedRole
+    IsInGroup, IsInRaid = savedIG, savedIR
+    IsInGuild, GetGuildInfo, GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName = savedIGuild, savedGGI, savedNGM, savedRRI, savedLM, savedUN
+    PEL:CheckGroupOverride(true)
+  end)
+  if not okSec then realprint("role gates: " .. tostring(errSec)) fail = fail + 1 end
 end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
