@@ -22,7 +22,7 @@ end
 
 function M.set(key, v)
   PEL.db.settings.prefs[key] = v
-  PEL:Fire("DATA")
+  PEL:Fire("PREFS")
 end
 
 local function linkOf(id)
@@ -49,13 +49,13 @@ function M.add(itemOrLink, act)
   local r = M.rule(id)
   if r then r.act = act or r.act
   else table.insert(M.items(), 1, { item = id, act = act or "ASK" }) end
-  PEL:Fire("DATA")
+  PEL:Fire("PREFS")
   return true
 end
 
 function M.remove(itemId)
   local _, i = M.rule(itemId)
-  if i then table.remove(M.items(), i) PEL:Fire("DATA") end
+  if i then table.remove(M.items(), i) PEL:Fire("PREFS") end
 end
 
 function M.actions()

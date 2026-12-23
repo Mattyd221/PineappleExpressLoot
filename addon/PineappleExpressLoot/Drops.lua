@@ -1103,7 +1103,10 @@ function D:OnAddon(text, sender)
     if not entry then return false end
     if D.upsertDrop(PEL.state, entry) then
       D.prune(PEL.state)
+      local prev = PEL.Live and PEL.Live._suppressRev
+      if PEL.Live then PEL.Live._suppressRev = true end
       self:NotifyChanged()
+      if PEL.Live then PEL.Live._suppressRev = prev end
       return true
     end
     return false
@@ -1121,7 +1124,10 @@ function D:OnAddon(text, sender)
         if not D.isCleared(d, PEL.state.dropClears) then kept[#kept + 1] = d end
       end
       PEL.state.drops = kept
+      local prev = PEL.Live and PEL.Live._suppressRev
+      if PEL.Live then PEL.Live._suppressRev = true end
       self:NotifyChanged()
+      if PEL.Live then PEL.Live._suppressRev = prev end
       return true
     end
     return false

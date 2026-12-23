@@ -59,6 +59,11 @@ function PEL:Init()
   db.state.nextDropId = db.state.nextDropId or 0
   db.state.dropClears = db.state.dropClears or {}
   db.dropSeen = db.dropSeen or {}
+  -- v1.0.30: clear display-only itemCache once to heal entries corrupted by the v1.0.29 PELScanTip collision.
+  if (db.itemCacheSchema or 0) < 2 then
+    db.itemCache = {}
+    db.itemCacheSchema = 2
+  end
   db.settings = db.settings or newDB().settings
   db.settings.officers = db.settings.officers or {}
   db.settings.officerRankIndex = nil   -- old saved cutoff (was 1); the guild's rule is fixed in code now

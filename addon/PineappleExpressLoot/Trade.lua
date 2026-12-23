@@ -208,7 +208,7 @@ function T:Finish()
   if #given == 0 then for _, it in ipairs(t.items or {}) do given[#given + 1] = it.itemId end end
   local e, pkey = pendingEntry(self, t.name)
   local st = PEL.db and PEL.db.state
-  local marked = 0
+  local marked, recorded = 0, 0
   -- Only loot hand-overs go in the shared data: everything the master looter
   -- trades, and anyone's trade of a queued or awarded item. An officer trading a
   -- potion stays out of it (it would also show up as a mismatch for everyone).
@@ -239,17 +239,20 @@ function T:Finish()
       if ml or loot then
         st.trades = st.trades or {}
         table.insert(st.trades, { t = time(), from = PEL:Me(), to = t.name, itemId = id })
+        recorded = recorded + 1
         -- the master looter keeps the shared record: tell them
         if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. t.name) end
       end
     end
   end
   if e and #e.items == 0 and pkey then self.pending[pkey] = nil end
-  PEL:Audit("trade_complete", { to = t.name, items = #given, marked = marked })
-  if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
-  PEL:Fire("TRADE")
-  PEL:Fire("DATA")
-  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
+  if marked > 0 or recorded > 0 then
+    PEL:Audit("trade_complete", { to = t.name, items = #given, marked = marked })
+    if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
+    PEL:Fire("TRADE")
+    PEL:Fire("DATA")
+    if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
+  end
 end
 
 function T:OnTradeClosed()

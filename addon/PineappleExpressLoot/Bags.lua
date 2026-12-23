@@ -61,13 +61,13 @@ end
 
 local scanTip
 local function tipLines(bag, slot)
-  scanTip = scanTip or CreateFrame("GameTooltip", "PELScanTip", UIParent, "GameTooltipTemplate")
+  scanTip = scanTip or CreateFrame("GameTooltip", "PELBagsScanTip", UIParent, "GameTooltipTemplate")
   scanTip:SetOwner(UIParent, "ANCHOR_NONE")
   scanTip:ClearLines()
   scanTip:SetBagItem(bag, slot)
   local out = {}
   for i = 1, (tonumber(scanTip:NumLines()) or 0) do
-    local fs = _G["PELScanTipTextLeft" .. i]
+    local fs = _G["PELBagsScanTipTextLeft" .. i]
     out[#out + 1] = fs and fs:GetText() or ""
   end
   return out
@@ -461,6 +461,9 @@ end
 ----------------------------------------------------------------------
 function Bags:PublishHeld()
   if not PEL.db or not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+  -- Defer publishing held bags while Live sync is probing or held after crash/ML swap.
+  local ps = PEL.Live and PEL.Live.probeState
+  if ps == "pending" or ps == "probing" or ps == "held" then return false end
   local now = time()
   local items, ids = {}, {}
   for _, it in ipairs(Bags:Scan()) do

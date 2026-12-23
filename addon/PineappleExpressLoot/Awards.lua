@@ -369,11 +369,11 @@ function A.RollWeek(now)
   local week = U.weekId(now)
   if st.winsWeek == week then return false end
   if st.winsWeek and IsInRaid and IsInRaid() then
+    -- Scan all non-void wins (st.log is not guaranteed chronological after Change() or Sync.apply()).
     for i = #st.log, 1, -1 do
       local e = st.log[i]
-      if e.type == "win" and not e.void and e.t then
-        if now - e.t < 8 * 3600 then return false end
-        break
+      if e.type == "win" and not e.void and e.t and now - e.t < 8 * 3600 then
+        return false
       end
     end
   end

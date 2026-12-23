@@ -1880,7 +1880,6 @@ B["dist/All awards"] = function(p)
   void:SetPoint("BOTTOMRIGHT", -18, 16)
   void.text:SetTextColor(C.red[1], C.red[2], C.red[3])
 
-  PEL:On("AWARDS", function() PEL:Fire("DATA") end)
   local shownFor
 
   return function()
@@ -5427,6 +5426,9 @@ function UI:Build()
   self.views, self.detached = {}, {}
 
   PEL:On("DATA", function() UI:ScheduleRefresh(0.05) end)
+  PEL:On("PREFS", function() UI:ScheduleRefresh(0.05, "prefs") end)
+  PEL:On("HISTORY", function() UI:ScheduleRefresh(0.05, "dist", "Sync") end)
+  PEL:On("AWARDS", function() UI:ScheduleRefresh(0.05, "dist") end)
   PEL:On("ITEMINFO", function() UI:ScheduleRefresh(0.15) end)
   PEL:On("ROLE", function() UI:RefreshAll() end)
   PEL:On("ROLL", function() UI:UpdateRollPill() end)
@@ -6500,6 +6502,7 @@ function UI:BuildRollStrip()
   f:SetScript("OnShow", function(self) self:Refresh() end)
   PEL:On("ROLL", function() if f:IsShown() then f:Refresh() end end)
   PEL:On("GEAR", function() if f:IsShown() then f:Refresh() end end)
+  PEL:On("HISTORY", function() if f:IsShown() then f:Refresh() end end)
   PEL:On("ITEMINFO", function() if f:IsShown() then f:Refresh() end end)
   f:Hide()
   self.rollStrip = f

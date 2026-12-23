@@ -283,10 +283,10 @@ function S.addHistory(doc)
     end
   end
   PEL:Audit("history_add", { from = doc.exportedBy, added = added })
-  PEL:Fire("DATA")
+  PEL:Fire("HISTORY")
   return true, added
 end
-function S.clearHistory() PEL.db.history = nil PEL:Fire("DATA") end
+function S.clearHistory() PEL.db.history = nil PEL:Fire("HISTORY") end
 function S.historyCount() return #((PEL.db and PEL.db.history) or {}) end
 
 function S.unresolved(d)
