@@ -4,6 +4,11 @@
 #   secret   CF_API_KEY           a CurseForge API token
 #   variable CF_GAME_VERSION_IDS  CurseForge game version id(s), comma separated
 #
+# Optional, to also post each release in Discord:
+#   secret   DISCORD_WEBHOOK      a webhook URL of the channel (keep it private: anyone with it can post)
+#   variable DISCORD_THREAD_ID    the thread to post in (leave out to post in the channel itself)
+# Run it by hand with "discord_test" ticked to post the current notes without uploading.
+#
 # Run it by hand with "list_versions" ticked to print CurseForge's WoW game
 # versions (names and ids) without uploading anything.
 name: CurseForge upload
@@ -17,6 +22,10 @@ on:
         description: "Only list CurseForge game versions (no upload)"
         type: boolean
         default: true
+      discord_test:
+        description: "Only post the current version's notes in Discord (no upload)"
+        type: boolean
+        default: false
 
 env:
   CF_PROJECT_ID: "1891740"
@@ -38,7 +47,7 @@ jobs:
           fi
 
       - name: List CurseForge game versions
-        if: github.event_name == 'workflow_dispatch' && inputs.list_versions
+        if: github.event_name == 'workflow_dispatch' && inputs.list_versions && !inputs.discord_test
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
         run: |
@@ -50,7 +59,7 @@ jobs:
             | jq -r 'sort_by(.gameVersionTypeID, .id) | .[] | "id \(.id)  type \(.gameVersionTypeID)  \(.name)"'
 
       - name: Build the zip and notes
-        if: github.event_name == 'release' || !inputs.list_versions
+        if: github.event_name == 'release' || !inputs.list_versions || inputs.discord_test
         run: |
           VERSION=$(grep -m1 '^## Version:' addon/PineappleExpressLoot/PineappleExpressLoot.toc | sed 's/## Version: *//' | tr -d '\r')
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
@@ -60,7 +69,7 @@ jobs:
           cat notes.md
 
       - name: Upload to CurseForge
-        if: github.event_name == 'release' || !inputs.list_versions
+        if: github.event_name == 'release' || (!inputs.list_versions && !inputs.discord_test)
         env:
           CF_API_KEY: ${{ secrets.CF_API_KEY }}
           CF_GAME_VERSION_IDS: ${{ vars.CF_GAME_VERSION_IDS }}
@@ -78,3 +87,29 @@ jobs:
             "$CF_API/projects/$CF_PROJECT_ID/upload-file"
           echo
           echo "Uploaded v$VERSION to CurseForge."
+
+      # after a successful upload; a Discord problem never fails the release
+      - name: Post in Discord
+        if: github.event_name == 'release' || inputs.discord_test
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_THREAD_ID: ${{ vars.DISCORD_THREAD_ID }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then
+            echo "No DISCORD_WEBHOOK secret: nothing posted."
+            exit 0
+          fi
+          BODY=$(jq -n --rawfile log notes.md --arg title "Pineapple Express Loot v$VERSION" \
+            --arg url "https://www.curseforge.com/wow/addons/pineappleexpressloot" \
+            '($log | gsub("^\\s+|\\s+$"; "")) as $n
+             | {embeds: [{title: $title, url: $url, color: 16763955,
+                          description: (if ($n | length) > 3900 then $n[0:3900] + "..." else $n end),
+                          footer: {text: "Update in the CurseForge app. It can take a little while to show up."}}],
+                allowed_mentions: {parse: []}}')
+          URL="$DISCORD_WEBHOOK?wait=true"
+          if [ -n "$DISCORD_THREAD_ID" ]; then URL="$URL&thread_id=$DISCORD_THREAD_ID"; fi
+          if curl -sS --fail-with-body -o reply.json -H "Content-Type: application/json" -d "$BODY" "$URL"; then
+            echo "Posted v$VERSION in Discord."
+          else
+            echo "::warning::Discord didn't take the post: $(head -c 300 reply.json 2>/dev/null)"
+          fi
