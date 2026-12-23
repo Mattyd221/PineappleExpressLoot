@@ -3264,4 +3264,52 @@ do
   end)
   if not okSy then realprint("sync ws7: " .. tostring(errSy)) fail = fail + 1 end
 end
+
+-- WS8: Void() & ClearAwards() must not corrupt current-week +1s when voiding prior-week awards
+do
+  local okVw, errVw = pcall(function()
+    local A, R, U = PEL.Awards, PEL.Rules, PEL.Util
+    local savedState, savedML = PEL.state, PEL.IsMasterLooter
+    PEL.IsMasterLooter = function() return true end
+
+    local st = R.newState()
+    R.addPlayer(st, "Seebo", { class = "SHAMAN" })
+    st.winsWeek = U.weekId(time())
+    st.weeks.Seebo[5001] = 3
+    st.spent.Seebo[5001] = 2
+    -- Prior-week award (10 days ago) whose win was already cleared by RollWeek
+    local oldAward = { type = "win", id = 1, name = "Seebo", item = 5001, kind = "RESERVE", category = "armor",
+                       field = "reserve", weeks = 2, t = time() - 10 * 86400 }
+    st.log[#st.log + 1] = oldAward
+    PEL.state = st
+    PEL:BuildNameIndex()
+
+    -- This week: Seebo wins a current-week MS armor item (+1 armor) and a current-week Reserve win (+1 reserve)
+    local curMS = A:Add("Seebo", 6001, "MS", "armor")
+    local curRes = A:Add("Seebo", 6002, "RESERVE", "armor")
+    check("void week: setup has 1 msArmor and 1 reserve this week", st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 1)
+
+    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count
+    check("void week: Void(oldAward) succeeds", A:Void(oldAward) == true and oldAward.void == true)
+    check("void week: current-week reserve count untouched, spent weeks still restored",
+      st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 0)
+
+    -- Positive: voiding a current-week award DOES decrement this week's win count
+    check("void week: Void(curMS) decrements current-week msArmor",
+      A:Void(curMS) == true and st.wins.Seebo.msArmor == 0 and st.wins.Seebo.reserve == 1)
+
+    -- ClearAwards with a manual +1 adjustment + prior-week award only subtracts current-week awards
+    local oldMS = { type = "win", id = 99, name = "Seebo", item = 5002, kind = "MS", category = "armor",
+                    field = "msArmor", weeks = 0, t = time() - 10 * 86400 }
+    st.log[#st.log + 1] = oldMS
+    st.wins.Seebo.msArmor = 1   -- manual +1 set by officer this week
+    A:ClearAwards()
+    check("void week: ClearAwards leaves manual +1 untouched despite voiding prior-week MS award",
+      oldMS.void == true and curRes.void == true and st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 0)
+
+    PEL.state, PEL.IsMasterLooter = savedState, savedML
+    PEL:BuildNameIndex()
+  end)
+  if not okVw then realprint("void week: " .. tostring(errVw)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
