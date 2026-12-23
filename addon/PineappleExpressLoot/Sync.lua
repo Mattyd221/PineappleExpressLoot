@@ -41,6 +41,8 @@ function S.snapshot()
   return {
     items = itemNames(),
     format = 1,
+    rev = tonumber(st.rev) or 0,
+    revAt = tonumber(st.revAt) or 0,
     exportedAt = time(),
     exportedBy = PEL:Me(),
     cfg = st.cfg,

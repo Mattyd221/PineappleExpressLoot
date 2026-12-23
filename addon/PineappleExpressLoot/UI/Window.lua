@@ -1940,6 +1940,19 @@ B["dist/Sync"] = function(p)
   local undoBtn = button(p, "Undo last update", 130, 24, function()
     if PEL.Live.undo() then groupNote:SetText("Put back your data from before the last update.") end
   end)
+  local recoverBtn = button(p, "Recover from officer", 160, 24, function()
+    local hold = PEL.Live.staleHold
+    if hold and PEL.Live.requestRecovery(hold.peer) then
+      groupNote:SetText("Requesting recovery copy from " .. tostring(hold.peer) .. "...")
+    end
+  end, true)
+  recoverBtn:SetPoint("TOPLEFT", 0, -44)
+  recoverBtn:Hide()
+  local forceBtn = confirmButton(p, "Send mine anyway", "Click again to overwrite raid", 145, 24, function()
+    if PEL.Live.forceSendMine() then groupNote:SetText("Sending your copy to the group...") end
+  end)
+  forceBtn:SetPoint("LEFT", recoverBtn, "RIGHT", 8, 0)
+  forceBtn:Hide()
   groupNote:SetPoint("TOPLEFT", 0, -74)
   groupNote:SetWidth(650)
 
@@ -2040,16 +2053,28 @@ B["dist/Sync"] = function(p)
   return function()
     local st = PEL.Live.status
     local ml = PEL:RealMasterLooter()
+    local hold = ml and PEL.Live.staleHold
+    local blocked = (not ml) and PEL.Live.staleBlocked
     local t = function(x) return x and date("%H:%M", x) or "" end
-    sendBtn:SetShown(ml and true or false)
+    sendBtn:SetShown(ml and not hold)
     askBtn:SetShown(not ml)
+    recoverBtn:SetShown(hold and true or false)
+    forceBtn:SetShown(hold and true or false)
+    if hold then recoverBtn:SetText("Recover from " .. tostring(hold.peer)) end
     local hasUndo = not ml and PEL.db and PEL.db.liveBackup and PEL:IsOfficer()
     undoBtn:ClearAllPoints()
     undoBtn:SetPoint("LEFT", ml and sendBtn or askBtn, "RIGHT", 8, 0)
     undoBtn:SetShown(hasUndo and true or false)
-    if ml then
+    if hold then
+      live:SetText(hex(C.red) .. "Live sync paused:|r " .. tostring(hold.peer) .. " has newer loot data (rev "
+        .. tostring(hold.peerInfo.rev) .. ", " .. tostring(hold.peerInfo.logCount) .. " log entries vs your rev "
+        .. tostring(hold.mine.rev) .. ", " .. tostring(hold.mine.logCount) .. "). Recover their copy, or confirm to send yours.")
+    elseif ml then
       live:SetText(hex(C.green) .. "You're the master looter.|r Everyone in the group gets your loot data automatically. "
         .. (st.progress and ("Sending " .. st.progress .. "...") or st.sent and ("Last sent at " .. t(st.sent) .. ".") or "Changes go out a few seconds after you make them."))
+    elseif blocked then
+      live:SetText(hex(C.gold) .. "Protected local data:|r ignored an older copy from " .. tostring(blocked.from)
+        .. " (their rev " .. tostring(blocked.incoming.rev) .. " vs your rev " .. tostring(blocked.mine.rev) .. ").")
     elseif st.got then
       live:SetText(hex(C.green) .. "Up to date|r with " .. tostring(st.gotFrom) .. " as of " .. t(st.got) .. ". Updates arrive automatically.")
     else

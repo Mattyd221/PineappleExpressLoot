@@ -3071,4 +3071,144 @@ do
   end)
   if not okRef then realprint("redraw churn: " .. tostring(errRef)) fail = fail + 1 end
 end
+
+-- WS6: Master Looter crash recovery & stale-sync protection (positive & negative)
+do
+  local okCr, errCr = pcall(function()
+    local L, R = PEL.Live, PEL.Rules
+    local saved = { IsInGroup, IsInRaid, GetLootMethod, UnitName, GetRaidRosterInfo, GetNumGroupMembers, C_Timer, SendAddonMessage, C_ChatInfo, IsInGuild, GetGuildInfo }
+    local savedState, savedRole = PEL.state, PEL.db.roleOverride
+    local savedHold, savedBlocked, savedRec = L.staleHold, L.staleBlocked, L.recoveringFrom
+    PEL.db.roleOverride = nil
+
+    local wire, timers = {}, {}
+    C_ChatInfo = nil
+    SendAddonMessage = function(prefix, text, ch) wire[#wire + 1] = { prefix = prefix, text = text, ch = ch } end
+    C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+    local function runTimers()
+      while #timers > 0 do
+        local list = timers
+        timers = {}
+        for _, fn in ipairs(list) do fn() end
+      end
+    end
+
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    IsInGuild = function() return true end
+    GetNumGroupMembers = function() return 3 end
+    GetRaidRosterInfo = function(i)
+      if i == 1 then return "CrashML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+      if i == 2 then return "BackupOff", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false end
+      return "RaidGuy", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+    end
+
+    -- Build up-to-date officer state (rev=12, 3 awards)
+    local goodState = R.newState()
+    R.addPlayer(goodState, "RaidGuy", { class = "MAGE" })
+    goodState.rev = 12
+    goodState.nextId = 3
+    goodState.log = {
+      { type = "win", id = 1, name = "RaidGuy", item = 5001, kind = "MS", t = 1790000100 },
+      { type = "win", id = 2, name = "RaidGuy", item = 5002, kind = "MS", t = 1790000200 },
+      { type = "win", id = 3, name = "RaidGuy", item = 5003, kind = "OS", t = 1790000300 },
+    }
+    -- Stale pre-crash ML state (rev=2, 0 awards)
+    local staleState = R.newState()
+    R.addPlayer(staleState, "RaidGuy", { class = "MAGE" })
+    staleState.rev = 2
+    staleState.nextId = 0
+
+    -- Layer 1: Crashed ML logs back in, runs probeBeforeSend()
+    UnitName = function(u) if u == "player" then return "CrashML" end end
+    GetLootMethod = function() return "master", 0, 1 end
+    GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+    PEL.state = staleState
+    PEL:BuildNameIndex()
+    L.staleHold, L.staleBlocked, L.recoveringFrom = nil, nil, nil
+    wire, timers = {}, {}
+    L.probeBeforeSend(true)
+    check("crash: login probe sends H", wire[1] and wire[1].text == "H")
+    -- Negative: spoofed R|9999 from plain raider is ignored by probe
+    L.onMessage("R|9999|999|999|1799999999", "RaidGuy")
+    -- Positive: authorized officer BackupOff replies with rev=12
+    L.onMessage("R|12|3|3|1790000300", "BackupOff")
+    runTimers()
+    check("crash: probe ignores raider spoof and sets staleHold on BackupOff (rev 12 > rev 2)",
+      L.staleHold ~= nil and L.staleHold.peer == "BackupOff" and L.staleHold.peerInfo.rev == 12)
+    -- Auto-send is blocked while staleHold is active
+    local okSend, whySend = L.send(true)
+    check("crash: automatic L.send blocked during staleHold", okSend == false and whySend == "stale_hold")
+
+    -- Positive: Distribution > Sync renders staleHold recovery controls cleanly
+    local okSyncUI = pcall(function() PEL.UI:Open("dist", "Sync"); PEL.UI:RefreshAll() end)
+    check("crash: Distribution > Sync UI renders with staleHold", okSyncUI)
+
+    -- Positive: ML requests recovery from BackupOff; BackupOff streams B| chunks; ML restores rev=12 & 3 awards
+    wire, timers = {}, {}
+    check("crash: requestRecovery sends P|BackupOff", L.requestRecovery("BackupOff") == true and wire[1] and wire[1].text == "P|BackupOff")
+    runTimers()
+    -- Negative: unsolicited B| from plain raider ignored
+    L.onMessage("B|1|1|1|123|junk", "RaidGuy")
+    check("crash: unsolicited B| from plain raider ignored", L.staleHold ~= nil and #PEL.state.log == 0)
+
+    -- Simulate BackupOff receiving P|CrashML -> generates B| chunks
+    UnitName = function(u) if u == "player" then return "BackupOff" end end
+    GetLootMethod = function() return "master", nil, 1 end
+    PEL.state = goodState
+    PEL:BuildNameIndex()
+    wire, timers = {}, {}
+    L.onMessage("P|BackupOff", "CrashML")
+    runTimers()
+    local bChunks = {}
+    for _, w in ipairs(wire) do if w.text:match("^B|") then bChunks[#bChunks + 1] = w.text end end
+    check("crash: BackupOff responds to ML's P| with B| snapshot chunks", #bChunks >= 1)
+
+    -- Feed B| chunks back to CrashML
+    UnitName = function(u) if u == "player" then return "CrashML" end end
+    GetLootMethod = function() return "master", 0, 1 end
+    PEL.state = staleState
+    PEL:BuildNameIndex()
+    wire, timers = {}, {}
+    for _, txt in ipairs(bChunks) do L.onMessage(txt, "BackupOff") end
+    runTimers()
+    check("crash: ML recovers full state from BackupOff and clears staleHold",
+      L.staleHold == nil and L.recoveringFrom == nil and #PEL.state.log == 3 and PEL.state.rev == 12)
+
+    -- Layer 2: Receiver staleness guard blocks unforced older D| copy on both raiders and officers
+    UnitName = function(u) if u == "player" then return "RaidGuy" end end
+    GetLootMethod = function() return "master", nil, 1 end
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    PEL.state = goodState
+    PEL:BuildNameIndex()
+    -- Negative: raider firing DATA for a personal pref does NOT bump state.rev
+    PEL:Fire("DATA")
+    check("crash: raider personal DATA event does not bump state.rev", PEL.state.rev == 12)
+    local olderDoc = R.newState()
+    olderDoc.rev = 2
+    olderDoc.nextId = 0
+    local resBlock = L.receive(olderDoc, "CrashML", false)
+    check("crash: receiver blocks unforced older snapshot (rev 2 < rev 12)",
+      resBlock == "blocked" and #PEL.state.log == 3 and L.staleBlocked ~= nil)
+    -- Forced DF| override (or higher rev from deliberate reset) IS accepted
+    local resForced = L.receive(olderDoc, "CrashML", true)
+    check("crash: explicit forced snapshot accepted when ML confirms", resForced == "mirrored" and #PEL.state.log == 0)
+
+    -- Positive: ML local DATA edit bumps rev monotonically (so deliberate ClearAwards/Reset propagates)
+    UnitName = function(u) if u == "player" then return "CrashML" end end
+    GetLootMethod = function() return "master", 0, 1 end
+    PEL.state = R.newState()
+    PEL.state.rev = 5
+    R.addPlayer(PEL.state, "NewGuy", { class = "MAGE" })
+    PEL:Fire("DATA")
+    check("crash: ML local state edit increments state.rev", PEL.state.rev == 6)
+
+    L.staleHold, L.staleBlocked, L.recoveringFrom = savedHold, savedBlocked, savedRec
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+    PEL.db.roleOverride = savedRole
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, GetRaidRosterInfo, GetNumGroupMembers, C_Timer, SendAddonMessage, C_ChatInfo, IsInGuild, GetGuildInfo = unpack(saved)
+  end)
+  if not okCr then realprint("crash recovery: " .. tostring(errCr)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
