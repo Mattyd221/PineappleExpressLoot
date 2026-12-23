@@ -251,7 +251,7 @@ local function positions()
   if posCache.src == list and posCache.n == #list and posCache.map then return posCache.map end
   local map = {}
   for _, e in ipairs(list) do
-    local k = table.concat({ e.c, e.s or "", e.l or "", e.slot or "", e.id }, "|")
+    local k = table.concat({ e.c, e.s or "", e.l or "", (e.slot or ""):lower(), e.id }, "|")
     if not map[k] or posOf(e) < map[k] then map[k] = posOf(e) end
   end
   posCache.src, posCache.n, posCache.map = list, #list, map
@@ -276,7 +276,7 @@ function B.needs(name, itemId)
         local cur = snap.slots[inv] or 0
         local pc
         if cur == 0 then pc = 1000
-        else pc = map[table.concat({ e.c, e.s or "", e.l or "", e.slot or "", cur }, "|")] or 500 end
+        else pc = map[table.concat({ e.c, e.s or "", e.l or "", (e.slot or ""):lower(), cur }, "|")] or 500 end
         if pc > posOf(e) then upgrade = true end
       end
     end

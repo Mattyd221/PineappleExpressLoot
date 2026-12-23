@@ -29,6 +29,8 @@ local pendingDropsUI = false
 local lastRaidInfoReq = 0
 local lastCatchUpReq = 0
 local catchUpPending = false  -- true while a newly promoted ML is accepting officer B; catch-up replies
+local sendQ, qActive = {}, false
+local catchUpSeq = 0
 
 local function inCombat()
   return InCombatLockdown and InCombatLockdown() and true or false
@@ -155,6 +157,9 @@ function D._reset()
   lastRaidInfoReq = 0
   lastCatchUpReq = 0
   catchUpPending = false
+  sendQ = {}
+  qActive = false
+  catchUpSeq = catchUpSeq + 1
 end
 
 ----------------------------------------------------------------------
@@ -368,10 +373,12 @@ function D.isCleared(d, clears)
   local t = tonumber(d.t) or 0
   local k1 = D.lockoutKey(d)
   if type(clears[k1]) == "number" and t <= clears[k1] then return true end
-  local day = d.day or fmtDate("!%Y-%m-%d", t)
-  if day ~= "" then
-    local k2 = tostring(d.zone or "Raid") .. "#" .. tostring(day)
-    if k2 ~= k1 and type(clears[k2]) == "number" and t <= clears[k2] then return true end
+  if not d.lockout then
+    local day = d.day or fmtDate("!%Y-%m-%d", t)
+    if day ~= "" then
+      local k2 = tostring(d.zone or "Raid") .. "#" .. tostring(day)
+      if k2 ~= k1 and type(clears[k2]) == "number" and t <= clears[k2] then return true end
+    end
   end
   return false
 end
@@ -579,12 +586,13 @@ function D:FindUntaggedDrop(itemId, sources, now)
       i = i + 2
     end
   end
+  local hasWant = next(wantSrc) ~= nil
   local fallback
   for i = #PEL.state.drops, 1, -1 do
     local d = PEL.state.drops[i]
     if d.item == itemId and not d.auto and (now - (d.t or 0)) <= 1800 then
-      if next(wantSrc) ~= nil and d.src and wantSrc[d.src] then return d end
-      if not fallback then fallback = d end
+      if hasWant and d.src and wantSrc[d.src] then return d end
+      if not fallback and (not hasWant or not d.src) then fallback = d end
     end
   end
   return fallback
@@ -803,17 +811,20 @@ function D:ClearLockout(lockoutKey)
   for _, d in ipairs(PEL.state.drops) do
     if D.lockoutKey(d) == lockoutKey then
       removed = removed + 1
-      local day = d.day or fmtDate("!%Y-%m-%d", d.t or now)
+      local dt = tonumber(d.t) or 0
+      local day = d.day or fmtDate("!%Y-%m-%d", dt > 0 and dt or now)
       if day ~= "" then
         local dayKey = tostring(d.zone or "Raid") .. "#" .. tostring(day)
         if dayKey ~= lockoutKey then
-          PEL.state.dropClears[dayKey] = math.max(PEL.state.dropClears[dayKey] or 0, now)
           extraClears[dayKey] = true
         end
       end
     else
       kept[#kept + 1] = d
     end
+  end
+  for dk in pairs(extraClears) do
+    PEL.state.dropClears[dk] = math.max(PEL.state.dropClears[dk] or 0, now)
   end
   PEL.state.drops = kept
   if PEL.Audit then PEL:Audit("drops_clear", { lockout = lockoutKey, count = removed }) end
@@ -989,7 +1000,7 @@ local function decodeDropMsg(parts)
   return {
     uid = parts[2] ~= "" and parts[2] or nil,
     t = t,
-    day = parts[4] ~= "" and parts[4] or fmtDate("%Y-%m-%d", t),
+    day = parts[4] ~= "" and parts[4] or fmtDate("!%Y-%m-%d", t),
     zone = parts[5] ~= "" and parts[5] or "Raid",
     lockout = parts[6] ~= "" and parts[6] or nil,
     boss = parts[7] ~= "" and parts[7] or "Trash",
@@ -1059,7 +1070,6 @@ function D.send(msg)
 end
 
 -- Paced send queue for officer B;/BC; catch-up bursts so multiple officers don't saturate addon comms.
-local sendQ, qActive = {}, false
 local function pumpDrops()
   if #sendQ == 0 then qActive = false return end
   qActive = true
@@ -1093,7 +1103,6 @@ end
 
 -- Called when a player becomes or logs in as Master Looter in a raid/party:
 -- asks officers for any drops/clears from the last 24h before sending Live snapshots.
-local catchUpSeq = 0
 local function armCatchUpWindow(sec)
   catchUpPending = true
   catchUpSeq = catchUpSeq + 1

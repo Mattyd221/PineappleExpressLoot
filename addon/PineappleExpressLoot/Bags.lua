@@ -476,7 +476,7 @@ function Bags:PublishHeld()
   if not PEL.db or not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
   -- Defer publishing held bags while Live sync is probing or held after crash/ML swap.
   local ps = PEL.Live and PEL.Live.probeState
-  if ps == "pending" or ps == "probing" or ps == "held" then return false end
+  if (PEL.Live and PEL.Live.staleHold ~= nil) or ps == "pending" or ps == "probing" or ps == "held" then return false end
   local now = time()
   local items, ids = {}, {}
   for _, it in ipairs(Bags:Scan()) do

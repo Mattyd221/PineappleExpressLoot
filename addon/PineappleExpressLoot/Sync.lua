@@ -223,36 +223,52 @@ function S.diff(doc)
     end
   end
   -- Log entries missing here (matched by stable uid when present, else content signature
-  -- with multiplicity order) + void state diffs (independent of local reassigned id).
+  -- without cross-matching distinct uids) + void state diffs (independent of local id).
+  local function hasUid(e) return type(e.uid) == "string" and e.uid ~= "" end
+  local function isVoid(e) return val(e and e.void) and true or false end
   local function entrySig(e)
     if e.type == "adjust" then
       return table.concat({ tostring(e.t), tostring(e.name), tostring(e.field), tostring(e.from), tostring(e.to), "adjust" }, "|")
     end
     return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|")
   end
-  local byUid, bySig, sigCursor = {}, {}, {}
+  local byUid, bySig, used, matched = {}, {}, {}, {}
   for _, e in ipairs(st.log) do
-    if e.uid and e.uid ~= "" then byUid[e.uid] = e end
+    if hasUid(e) then byUid[e.uid] = e end
     local k = entrySig(e)
     bySig[k] = bySig[k] or {}
     bySig[k][#bySig[k] + 1] = e
   end
-  for _, e in ipairs(doc.log or {}) do
-    local k = entrySig(e)
-    local cur = (e.uid and e.uid ~= "" and byUid[e.uid]) or nil
-    if not cur then
-      local list = bySig[k]
+  local incLog = doc.log or {}
+  for i, e in ipairs(incLog) do
+    if hasUid(e) and byUid[e.uid] and not used[byUid[e.uid]] then
+      matched[i] = byUid[e.uid]
+      used[byUid[e.uid]] = true
+    end
+  end
+  for i, e in ipairs(incLog) do
+    if not matched[i] then
+      local list = bySig[entrySig(e)]
       if list then
-        sigCursor[k] = (sigCursor[k] or 0) + 1
-        cur = list[sigCursor[k]]
+        for _, cand in ipairs(list) do
+          if not used[cand] and (not hasUid(e) or not hasUid(cand)) then
+            matched[i] = cand
+            used[cand] = true
+            break
+          end
+        end
       end
     end
+  end
+  for i, e in ipairs(incLog) do
+    local cur = matched[i]
     if not cur then
       d.logAdds = d.logAdds + 1
     else
-      local mv, tv = cur.void and true or false, e.void and true or false
+      local mv, tv = isVoid(cur), isVoid(e)
       if mv ~= tv then
-        local vk = (e.uid and e.uid ~= "" and e.uid) or (tostring(cur.id or "") .. "|" .. k)
+        local k = entrySig(e)
+        local vk = hasUid(e) and e.uid or (tostring(cur.id or "") .. "|" .. k)
         conflict(tostring(e.name or "award"), "void", vk, mv and "void" or "active", tv and "void" or "active",
           "award " .. tostring(e.item or ""), { entry = cur, voidVal = tv })
       end
@@ -288,7 +304,7 @@ function S.addHistory(doc)
   for _, e in ipairs(PEL.db.history) do have[sig(e)] = true end
   for _, e in ipairs(PEL.state.log or {}) do if e.type == "win" then have[sig(e)] = true end end
   for _, e in ipairs(doc.log or {}) do
-    if e.type == "win" and not e.void and e.kind ~= "DE" and type(e.name) == "string" and tonumber(e.item) and not have[sig(e)] then
+    if e.type == "win" and not val(e.void) and e.kind ~= "DE" and type(e.name) == "string" and tonumber(e.item) and not have[sig(e)] then
       have[sig(e)] = true
       added = added + 1
       PEL.db.history[#PEL.db.history + 1] = { name = e.name, item = tonumber(e.item), t = tonumber(e.t), kind = e.kind }
@@ -356,41 +372,68 @@ function S.apply(doc, d)
       end
     end
   end
+  local function hasUid(e) return type(e.uid) == "string" and e.uid ~= "" end
   local function entrySig(e)
     if e.type == "adjust" then
       return table.concat({ tostring(e.t), tostring(e.name), tostring(e.field), tostring(e.from), tostring(e.to), "adjust" }, "|")
     end
     return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|")
   end
-  local haveUid, haveCount, seenCount = {}, {}, {}
+  local byUid, bySig, used, matched = {}, {}, {}, {}
   for _, e in ipairs(st.log) do
-    if e.uid and e.uid ~= "" then haveUid[e.uid] = true end
+    if hasUid(e) then byUid[e.uid] = e end
     local k = entrySig(e)
-    haveCount[k] = (haveCount[k] or 0) + 1
+    bySig[k] = bySig[k] or {}
+    bySig[k][#bySig[k] + 1] = e
   end
-  for _, e in ipairs(doc.log or {}) do
-    local k = entrySig(e)
-    seenCount[k] = (seenCount[k] or 0) + 1
-    local matched = (e.uid and e.uid ~= "" and haveUid[e.uid]) or (seenCount[k] <= (haveCount[k] or 0))
-    if not matched then
-      st.nextId = (st.nextId or 0) + 1
-      e.id = e.type == "win" and st.nextId or e.id
-      e.imported = true
-      if e.uid and e.uid ~= "" then haveUid[e.uid] = true end
-      st.log[#st.log + 1] = e
+  local incLog = doc.log or {}
+  for i, e in ipairs(incLog) do
+    if hasUid(e) and byUid[e.uid] and not used[byUid[e.uid]] then
+      matched[i] = byUid[e.uid]
+      used[byUid[e.uid]] = true
     end
   end
-  if tonumber(doc.rev) and tonumber(doc.rev) > (tonumber(st.rev) or 0) then
-    st.rev = tonumber(doc.rev)
+  for i, e in ipairs(incLog) do
+    if not matched[i] then
+      local list = bySig[entrySig(e)]
+      if list then
+        for _, cand in ipairs(list) do
+          if not used[cand] and (not hasUid(e) or not hasUid(cand)) then
+            matched[i] = cand
+            used[cand] = true
+            break
+          end
+        end
+      end
+    end
   end
+  local logAdded = 0
+  for i, e in ipairs(incLog) do
+    if not matched[i] then
+      st.nextId = (st.nextId or 0) + 1
+      e.id = e.type == "win" and st.nextId or e.id
+      if e.void == U.null then e.void = nil end
+      e.imported = true
+      st.log[#st.log + 1] = e
+      logAdded = logAdded + 1
+    end
+  end
+  local dropAdded = 0
   if PEL.Drops and PEL.Drops.merge then
-    PEL.Drops.merge(st, doc)
+    dropAdded = PEL.Drops.merge(st, doc) or 0
   else
     st.drops = st.drops or {}
   end
+  local appliedAdded = 0
   st.applied = st.applied or {}
-  for k, v in pairs(doc.applied or {}) do st.applied[k] = v end
+  for k, v in pairs(doc.applied or {}) do
+    if st.applied[k] ~= v then st.applied[k] = v appliedAdded = appliedAdded + 1 end
+  end
+  local didChange = (taken > 0 or #d.new > 0 or logAdded > 0 or dropAdded > 0 or appliedAdded > 0)
+  if didChange and tonumber(doc.rev) and tonumber(doc.rev) > (tonumber(st.rev) or 0) then
+    st.rev = tonumber(doc.rev)
+  end
   PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds, drops = d.dropAdds })
-  PEL:Fire("DATA")
+  if didChange then PEL:Fire("DATA") end
   return true
 end

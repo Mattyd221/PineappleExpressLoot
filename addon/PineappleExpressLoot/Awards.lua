@@ -157,8 +157,11 @@ function A:Change(e, newName, newKind)
   local curWeek = A.isCurrentWeek(e)
   -- a reserve win passed to someone who didn't reserve it is a main spec win for them
   if not newKind and moved and kind == "RESERVE" and not (PEL.state.active[canon] and PEL.state.active[canon][e.item]) then kind = "MS" end
-  local queued = moved and PEL.Trade and PEL.Trade:Unqueue(e.name, e.item) or nil
-  if not self:Void(e) then return nil, "could not change it" end
+  local queued = PEL.Trade and PEL.Trade:Unqueue(e.name, e.item) or nil
+  if not self:Void(e) then
+    if queued and PEL.Trade then PEL.Trade:Queue(e.name, e.item, queued.link) end
+    return nil, "could not change it"
+  end
   local extra = {
     editedFrom = e.id,
     t = e.t,
@@ -169,6 +172,7 @@ function A:Change(e, newName, newKind)
   }
   if not moved then
     extra.given, extra.waiting = e.given, e.waiting
+    if (e.waiting or queued) and PEL.Trade then PEL.Trade:Queue(canon, e.item, queued and queued.link) end
   else
     if e.waiting or queued then
       extra.waiting = true

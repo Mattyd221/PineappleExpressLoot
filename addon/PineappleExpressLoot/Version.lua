@@ -224,7 +224,6 @@ function V:Check()
     return false, "cooldown"
   end
   lastSentAt = t
-  lastRecvAt = t
   seq = (seq % 9999) + 1
   local reqId = tostring((time() % 100000) * 10 + (seq % 10))
   V.begin(reqId, PEL:Me())

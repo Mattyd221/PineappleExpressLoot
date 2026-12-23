@@ -283,7 +283,8 @@ function Roll.restoreSession()
     PEL.db.activeRoll = nil
     return false
   end
-  local expired = now >= (tonumber(saved.startedAt) or 0) + (tonumber(saved.seconds) or 30)
+  local remaining = (tonumber(saved.startedAt) or 0) + (tonumber(saved.seconds) or 30) - now
+  local expired = remaining <= 0
   Roll.session = {
     id = saved.id, item = saved.item,
     interest = saved.interest or {}, rolls = saved.rolls or {},
@@ -294,6 +295,12 @@ function Roll.restoreSession()
     closed = (saved.closed or expired) and true or false,
     selected = saved.selected, kind = saved.kind, reason = saved.reason,
   }
+  if not Roll.session.closed and C_Timer and C_Timer.After then
+    local sid = Roll.session.id
+    C_Timer.After(math.max(0.1, remaining), function()
+      if Roll.session and Roll.session.id == sid and not Roll.session.closed then Roll:Stop() end
+    end)
+  end
   PEL:Fire("ROLL")
   return true
 end
@@ -349,6 +356,10 @@ function Roll:GiveStaged(name, kind)
   local st = self.staged
   if not st or not name or name == "" then return false end
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
+  if PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
+    PEL:Print("Only the master looter can award loot while in a group.")
+    return false
+  end
   if self.session and not self.session.awarded then PEL:Print("Finish the current roll first.") return false end
   local before = self.session
   nextId = nextId + 1
@@ -786,6 +797,10 @@ end
 
 function Roll:Award(name, asDE)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
+  if PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
+    PEL:Print("Only the master looter can award loot while in a group.")
+    return false
+  end
   local s = self.session
   if not s then PEL:Print("No roll to award.") return false end
   asDE = asDE == "DE"
@@ -965,7 +980,7 @@ function Roll.isAuthorizedSender(sender)
   if not (IsInGroup and IsInGroup()) then return true end
   local fkey, key = U.fullKey(sender), U.key(sender)
   local offs = PEL.db and PEL.db.settings and PEL.db.settings.officers
-  if offs and (offs[fkey] or offs[key]) then return true end
+  if offs and (offs[fkey] or (not fkey:find(" ", 1, true) and offs[key])) then return true end
   if PEL.Live and PEL.Live.masterLooterName then
     local ml = PEL.Live.masterLooterName()
     if ml and U.samePlayer(ml, sender) then return true end

@@ -247,6 +247,10 @@ end
 -- noted here and counted once, just before the number is needed (L.bumpRev).
 local dirtyAt, dirtyDelay
 local revDirty, revTimer = false, false
+local probeSeq, delaySeq = 0, 0
+local probeActive, probeBest = false, nil
+local pendingDirty = false
+local lastBlockedFp
 local function revPrint()
   local d = payload()
   d.rev, d.revAt = 0, 0
@@ -266,7 +270,13 @@ function L.bumpRev()
 end
 function L.changed(delay)
   if L._mirroring then return end
-  if isProbeBlocking() then return end
+  if isProbeBlocking() then
+    if not L._suppressRev and PEL.state and (L.probeState == "pending" or L.probeState == "probing")
+        and inGroup() and PEL:RealMasterLooter() then
+      pendingDirty = true
+    end
+    return
+  end
   if L._suppressRev then
     if not revDirty and PEL.state then rebase() end
   elseif PEL.state and ((inGroup() and PEL:RealMasterLooter()) or (not inGroup() and PEL:IsOfficer())) then
@@ -300,24 +310,38 @@ end
 
 -- Probe authorized officers in the group before auto-broadcasting on login or ML promotion,
 -- so a crashed ML who reconnects with stale SavedVariables doesn't wipe the raid.
-local probeActive, probeBest = false, nil
 local function runPostReadyHooks()
   if PEL.Drops and PEL.Drops.RequestCatchUp then pcall(PEL.Drops.RequestCatchUp, PEL.Drops) end
   if PEL.Bags and PEL.Bags.PublishHeld then pcall(PEL.Bags.PublishHeld, PEL.Bags) end
 end
 function L.probeBeforeSend(fresh)
-  if not inGroup() or not PEL:RealMasterLooter() then L.probeState = "idle" return false end
+  if not inGroup() or not PEL:RealMasterLooter() then
+    probeSeq = probeSeq + 1
+    probeActive = false
+    probeBest = nil
+    pendingDirty = false
+    L.probeState = "idle"
+    return false
+  end
+  if L.staleHold ~= nil or L.probeState == "held" then return false end
+  probeSeq = probeSeq + 1
+  local mySeq = probeSeq
+  if not probeActive then probeBest = nil end
   probeActive = true
-  probeBest = nil
   L.probeState = "probing"
   enqueue("H")
   local function finish()
-    if not probeActive then return end
+    if mySeq ~= probeSeq or not probeActive then return end
     probeActive = false
-    if not inGroup() or not PEL:RealMasterLooter() then L.probeState = "idle" return end
+    if not inGroup() or not PEL:RealMasterLooter() then
+      pendingDirty = false
+      L.probeState = "idle"
+      return
+    end
     local mine = L.freshness(PEL.state)
     if probeBest and L.compareFreshness(probeBest.info, mine) > 0 then
       L.probeState = "held"
+      pendingDirty = false
       L.staleHold = { peer = probeBest.peer, peerInfo = probeBest.info, mine = mine, at = time() }
       PEL:Print("Paused live sync: " .. tostring(probeBest.peer) .. " has newer loot data (rev " .. probeBest.info.rev
         .. ", " .. probeBest.info.logCount .. " log entries vs your rev " .. mine.rev .. ", " .. mine.logCount
@@ -326,6 +350,10 @@ function L.probeBeforeSend(fresh)
       return
     end
     L.probeState = "ready"
+    if pendingDirty then
+      pendingDirty = false
+      revDirty = true
+    end
     pcall(PEL.ApplyMyRollButtons, PEL)
     local ok, err = pcall(L.send, fresh)
     if not ok then PEL:Print("Live update could not be sent: " .. tostring(err)) end
@@ -353,6 +381,11 @@ function L.forceSendMine()
   local peerRev = (L.staleHold and L.staleHold.peerInfo and L.staleHold.peerInfo.rev) or 0
   PEL.state.rev = math.max((tonumber(PEL.state.rev) or 0), peerRev) + 1
   PEL.state.revAt = time()
+  probeSeq = probeSeq + 1
+  delaySeq = delaySeq + 1
+  probeActive = false
+  probeBest = nil
+  pendingDirty = false
   L.staleHold = nil
   L.recoveringFrom = nil
   L.probeState = "ready"
@@ -392,12 +425,14 @@ local function decode(packed, expectedFp)
 end
 
 local function deepCopy(v, seen)
-  if type(v) ~= "table" then return v end
+  if v == U.null or type(v) ~= "table" then return v end
   seen = seen or {}
   if seen[v] then return seen[v] end
   local out = {}
   seen[v] = out
   for k, val in pairs(v) do out[k] = deepCopy(val, seen) end
+  local mt = getmetatable(v)
+  if mt then setmetatable(out, mt) end
   return out
 end
 
@@ -447,6 +482,14 @@ function L.mirror(doc, from, take)
   end
   L.pending = nil
   L.staleBlocked = nil
+  lastBlockedFp = nil
+  L.staleHold = nil
+  L.recoveringFrom = nil
+  probeSeq = probeSeq + 1
+  probeActive = false
+  probeBest = nil
+  pendingDirty = false
+  L.probeState = (inGroup() and PEL:RealMasterLooter()) and "ready" or "idle"
   -- what the master looter had, part by part: the base for comparing the next copy
   db().liveBase = theirs
   db().liveFingerprint = L.fingerprint()
@@ -472,6 +515,7 @@ function L.undo()
   if not b then return false end
   for k, v in pairs(b.data) do PEL.state[k] = v end
   db().liveFingerprint = nil
+  lastBlockedFp = nil
   L._mirroring = true
   PEL:Fire("DATA")
   L._mirroring = false
@@ -518,7 +562,6 @@ function L.plan(doc)
   return take, kept, replaced
 end
 
-local lastBlockedFp
 function L.receive(doc, from, forced)
   -- Layer 2 guard: never auto-overwrite newer local loot data with a strictly older ML copy
   if not forced then
@@ -563,6 +606,7 @@ function L.acceptBlocked()
   if not (b and b.doc) then return false, "nothing blocked" end
   local doc, from = b.doc, b.from
   L.staleBlocked = nil
+  lastBlockedFp = nil
   L.mirror(doc, from)
   PEL:Print("Accepted loot data from " .. tostring(from) .. ".")
   return true
@@ -680,22 +724,44 @@ if f then
     end
     local grouped = inGroup()
     if not grouped then
+      probeSeq = probeSeq + 1
+      delaySeq = delaySeq + 1
       probeActive = false
+      probeBest = nil
+      pendingDirty = false
       L.probeState = "idle"
       L.staleHold = nil
       L.recoveringFrom = nil
       wasGrouped = false
       return
     end
+    local isML = PEL:RealMasterLooter()
+    if not isML and (L.staleHold or L.recoveringFrom or probeActive or L.probeState ~= "idle") then
+      probeSeq = probeSeq + 1
+      delaySeq = delaySeq + 1
+      probeActive = false
+      probeBest = nil
+      pendingDirty = false
+      L.probeState = "idle"
+      L.staleHold = nil
+      L.recoveringFrom = nil
+    end
     local isRealLogin = (event == "PLAYER_ENTERING_WORLD") and (a1 or a2 or (a1 == nil and a2 == nil))
     local mlTrigger = (event == "PARTY_LOOT_METHOD_CHANGED") or (grouped and not wasGrouped)
     if mlTrigger or isRealLogin then
       local fresh = mlTrigger
-      if PEL:RealMasterLooter() then
-        L.probeState = "pending"
+      if isML then
+        if L.staleHold ~= nil or L.probeState == "held" then
+          wasGrouped = grouped
+          return
+        end
+        if L.probeState ~= "probing" then L.probeState = "pending" end
       end
+      delaySeq = delaySeq + 1
+      local myDelay = delaySeq
       if C_Timer and C_Timer.After then
         C_Timer.After(2, function()
+          if myDelay ~= delaySeq then return end
           local ok, err
           if PEL:RealMasterLooter() then
             ok, err = pcall(L.probeBeforeSend, fresh)

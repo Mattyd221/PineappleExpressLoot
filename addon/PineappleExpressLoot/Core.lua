@@ -139,7 +139,10 @@ PEL.OFFICER_MAX_RANK = 2
 function PEL:RealOfficer()
   local me = UnitName and UnitName("player") or ""
   local offs = self.db and self.db.settings and self.db.settings.officers
-  if offs and (offs[U.fullKey(me)] or offs[U.key(me)]) then return true end
+  if offs then
+    local fk = U.fullKey(me)
+    if offs[fk] or (not fk:find(" ", 1, true) and offs[U.key(me)]) then return true end
+  end
   if IsInGuild and IsInGuild() and GetGuildInfo then
     local _, _, rankIndex = GetGuildInfo("player")
     if rankIndex and rankIndex <= PEL.OFFICER_MAX_RANK then return true end

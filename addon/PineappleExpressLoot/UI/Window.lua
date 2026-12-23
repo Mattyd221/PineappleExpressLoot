@@ -1131,7 +1131,7 @@ local function buildSettings(parent, defs)
       row.check = toggle(holder, function(self)
         local on = self:GetChecked() and true or false
         if def.set then def.set(on) else PEL.db.settings.prefs[def.key] = on end
-        PEL:Fire("DATA")
+        PEL:Fire("PREFS")
       end)
       row.check:SetPoint("RIGHT", -120, 0)
     end
@@ -5434,7 +5434,7 @@ function UI:Build()
   self.views, self.detached = {}, {}
 
   PEL:On("DATA", function() UI:ScheduleRefresh(0.05) end)
-  PEL:On("PREFS", function() UI:ScheduleRefresh(0.05, "prefs") end)
+  PEL:On("PREFS", function() UI:ScheduleRefresh(0.05) end)
   PEL:On("HISTORY", function() UI:ScheduleRefresh(0.05, "dist", "Sync") end)
   PEL:On("AWARDS", function() UI:ScheduleRefresh(0.05, "dist") end)
   PEL:On("ITEMINFO", function() UI:ScheduleRefresh(0.15) end)
@@ -5548,6 +5548,14 @@ local function managed(sec)
   return true
 end
 
+local function roleBadgeText()
+  local text = PEL:RoleText()
+  if not (IsInGroup and IsInGroup()) and PEL:IsOfficer() then
+    return text .. " \194\183 Solo (export PXL1: to share)"
+  end
+  return text
+end
+
 function UI:Select(secKey, tabName)
   self:Build()
   local sec = byKey[secKey]
@@ -5569,7 +5577,7 @@ function UI:Select(secKey, tabName)
     if tabName then d.view.tab = tabName end
     d.frame:Show()
     if d.frame.Raise then d.frame:Raise() end
-    d.role:SetText(PEL:RoleText())
+    d.role:SetText(roleBadgeText())
     d.view:Refresh()
     if self.frame and self.frame:IsShown() and not self.current then self.current = "reserves" self:RefreshAll() end
     return
@@ -5584,14 +5592,6 @@ function UI:Select(secKey, tabName)
     if not tabAllowed(sec, tabName) then PEL:Print("Only officers or the master looter can open " .. sec.label .. " > " .. tabName .. ".") else view.tab = tabName end
   end
   self:RefreshAll()
-end
-
-local function roleBadgeText()
-  local text = PEL:RoleText()
-  if not (IsInGroup and IsInGroup()) and PEL:IsOfficer() then
-    return text .. " \194\183 Solo (export PXL1: to share)"
-  end
-  return text
 end
 
 function UI:RefreshAll()
@@ -5652,7 +5652,7 @@ function UI:RefreshAll()
       if not allowed(d.sec) then
         d.frame:Hide()
       else
-        d.role:SetText(PEL:RoleText())
+        d.role:SetText(roleBadgeText())
         d.view:Refresh()
       end
     end
@@ -6251,7 +6251,7 @@ function UI:BuildRollStrip()
   wnote:SetPoint("LEFT", wname, "RIGHT", 8, 0)
   wnote:SetPoint("RIGHT", -58, 0)
   wnote:SetWordWrap(false)
-  local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end end)
+  local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil Roll.saveSession() PEL:Fire("ROLL") end end)
   setFont(undo.text, 10, true)
   undo:SetPoint("TOPRIGHT", 0, -4)
   local award = button(foot, "Award", RS_W - 12 - 4 * 44 - 4, 26, function() Roll:Award() end, true)
@@ -6578,6 +6578,6 @@ function UI:Detach(secKey, tab)
   d = d or self:BuildDetached(sec)
   if tab then d.view.tab = tab end
   d.frame:Show()
-  d.role:SetText(PEL:RoleText())
+  d.role:SetText(roleBadgeText())
   d.view:Refresh()
 end
