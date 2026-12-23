@@ -2289,4 +2289,92 @@ do
   end)
   if not okS then realprint("sync ml: " .. tostring(errS)) fail = fail + 1 end
 end
+
+-- Trades > Mismatches and awardStatus resolution (positive and negative)
+do
+  local okTM, errTM = pcall(function()
+    local UIx, T = PEL.UI, PEL.Trade
+    local savedLog = PEL.state.log
+    local savedTrades = PEL.state.trades
+    local savedDis = PEL.state.dismissed
+    local savedPending = T.pending
+    local savedRole = PEL.db.roleOverride
+    local savedIsOff, savedIsML = PEL.IsOfficer, PEL.IsMasterLooter
+
+    PEL.state.log = {}
+    PEL.state.trades = {}
+    PEL.state.dismissed = {}
+    T.pending = {}
+    PEL.db.roleOverride = "officer"
+
+    -- awardStatus: done states (positive) vs waiting/open states (negative)
+    local sML, kML = UIx.awardStatus({ name = "Seebo", given = "master loot" })
+    local sTr, kTr = UIx.awardStatus({ name = "Seebo", given = "trade" })
+    local sMan, kMan = UIx.awardStatus({ name = "Seebo", given = "manual" })
+    local sDis, kDis = UIx.awardStatus({ name = "Seebo", given = "dismissed" })
+    local sWait, kWait = UIx.awardStatus({ name = "Seebo", waiting = true })
+    local sOpen, kOpen = UIx.awardStatus({ name = "Seebo" })
+    check("awardStatus: master loot and trade are done", kML == "done" and kTr == "done" and sML:find("Looted") and sTr:find("Traded"))
+    check("awardStatus: manual and dismissed are done (not open)", kMan == "done" and sMan:find("Marked handed over") and kDis == "done" and sDis:find("Dismissed"))
+    check("awardStatus: waiting and open are not done", kWait == "waiting" and kOpen == "open" and sOpen:find("Not handed over"))
+
+    -- un-handed award <= 5 min does not appear; > 5 min does appear
+    local nowT = time()
+    local recent = { type = "win", id = 8101, name = "Seebo", item = 88101, kind = "MS", t = nowT - 60 }
+    local stale  = { type = "win", id = 8102, name = "Seebo", item = 88102, kind = "MS", t = nowT - 600 }
+    PEL.state.log = { recent, stale }
+    local cards = UIx.mismatchCards()
+    check("mismatches: recent open award excluded, stale (>5m) award shown", #cards == 1 and cards[1].item == 88102)
+
+    -- Accept trade uses MarkGiven: clears mismatch, sets given=manual, clears pending queue, audits
+    T:Queue("Seebo", 88102, "[Stale Item]")
+    local auditBefore = #PEL.db.audit
+    local acceptBtn
+    for _, b in ipairs(cards[1].buttons or {}) do if b.text == "Accept trade" then acceptBtn = b end end
+    check("mismatches: officer sees Accept trade button", acceptBtn ~= nil)
+    acceptBtn.fn()
+    check("mismatches: Accept trade marks manual, clears queue, audits", stale.given == "manual" and T:Waiting("Seebo") == 0 and #PEL.db.audit > auditBefore)
+    check("mismatches: Accept trade removes card immediately", #UIx.mismatchCards() == 0)
+
+    -- MarkGiven(e, "dismissed") from Trades > Tonight also stays out of Mismatches
+    local fromTonight = { type = "win", id = 8103, name = "Seebo", item = 88103, kind = "OS", t = nowT - 600 }
+    PEL.state.log[#PEL.state.log + 1] = fromTonight
+    T:MarkGiven(fromTonight, "dismissed")
+    check("mismatches: award dismissed in Tonight does not resurface", #UIx.mismatchCards() == 0)
+
+    -- Unmatched trade: Record winner adds award marked given=trade so it never resurfaces >5m later
+    PEL.state.trades = { { t = nowT - 400, from = "Form", to = "Seebo", itemId = 88200 } }
+    local tCards = UIx.mismatchCards()
+    check("mismatches: unmatched trade appears", #tCards == 1 and tCards[1].item == 88200)
+    local recBtn
+    for _, b in ipairs(tCards[1].buttons or {}) do if b.text == "Record winner" then recBtn = b end end
+    check("mismatches: Record winner button present", recBtn ~= nil)
+    recBtn.fn()
+    local recorded
+    for _, e in ipairs(PEL.state.log) do if e.type == "win" and e.item == 88200 then recorded = e end end
+    check("mismatches: Record winner sets given=trade", recorded ~= nil and recorded.given == "trade")
+    if recorded then recorded.t = nowT - 600 end
+    check("mismatches: recorded trade winner does not resurface as un-handed mismatch", #UIx.mismatchCards() == 0)
+
+    -- Role gating: non-officer ML gets buttons (positive); raider gets NO buttons (negative)
+    local open2 = { type = "win", id = 8104, name = "Seebo", item = 88104, kind = "MS", t = nowT - 600 }
+    PEL.state.log[#PEL.state.log + 1] = open2
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return false end
+    PEL.IsMasterLooter = function() return true end
+    local mlCards = UIx.mismatchCards()
+    check("mismatches: non-officer master looter gets resolution buttons", #mlCards == 1 and mlCards[1].buttons ~= nil and #mlCards[1].buttons == 2)
+    PEL.IsMasterLooter = function() return false end
+    local rCards = UIx.mismatchCards()
+    check("mismatches: raider gets no resolution buttons", #rCards == 1 and rCards[1].buttons == nil)
+
+    PEL.state.log = savedLog
+    PEL.state.trades = savedTrades
+    PEL.state.dismissed = savedDis
+    T.pending = savedPending
+    PEL.db.roleOverride = savedRole
+    PEL.IsOfficer, PEL.IsMasterLooter = savedIsOff, savedIsML
+  end)
+  if not okTM then realprint("trades mismatches: " .. tostring(errTM)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

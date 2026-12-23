@@ -2900,9 +2900,13 @@ end
 local function awardStatus(e)
   if e.given == "master loot" then return hex(C.green) .. "Looted directly|r", "done" end
   if e.given == "trade" then return hex(C.green) .. "Traded|r", "done" end
+  if e.given == "manual" then return hex(C.green) .. "Marked handed over|r", "done" end
+  if e.given == "dismissed" then return hex(C.muted) .. "Dismissed|r", "done" end
+  if e.given then return hex(C.green) .. "Given (" .. tostring(e.given) .. ")|r", "done" end
   if e.waiting or PEL.Trade:Waiting(e.name) > 0 then return hex(C.gold) .. "Waiting for trade|r", "waiting" end
   return hex(C.red) .. "Not handed over|r", "open"
 end
+UI.awardStatus = awardStatus
 
 B["bags/Bags"] = function(p)
   -- A small pop-out: loot in the master looter's bags that can still be traded.
@@ -3195,6 +3199,65 @@ B["trades/Tradable now"] = function(p)
   return refresh
 end
 
+local function dismissedStore()
+  local st = PEL.state
+  if type(st.dismissed) ~= "table" then st.dismissed = {} end
+  if type(PEL.db.dismissed) == "table" then
+    for k, v in pairs(PEL.db.dismissed) do st.dismissed[k] = v end
+    PEL.db.dismissed = nil
+  end
+  return st.dismissed
+end
+
+local function mismatchCards()
+  local cards = {}
+  -- dismissals live in the shared data so the master looter's choices reach everyone
+  local dis = dismissedStore()
+  local aw = tonight()
+  local canManage = PEL:CanManage()
+  for _, e in ipairs(aw) do
+    local _, kind = awardStatus(e)
+    local key = "a" .. tostring(e.id)
+    if kind == "open" and (time() - (e.t or 0)) > 300 and not dis[key] then
+      local c = { item = e.item, bad = true, right = { text = "Needs a look", kind = "red" },
+        steps = { { text = "Dropped", kind = "dark" }, { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = "ms" }, { text = "Never handed over", kind = "red" } },
+        note = "The award was logged but no trade or master loot was seen." }
+      if canManage then
+        c.buttons = { { text = "Accept trade", fn = function() PEL.Trade:MarkGiven(e, "manual") end },
+                      { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+      end
+      cards[#cards + 1] = c
+    end
+  end
+  local cutoff = time() - 14 * 3600
+  for _, t in ipairs(PEL.state.trades or {}) do
+    local key = "t" .. tostring(t.t) .. ":" .. tostring(t.itemId)
+    if (t.t or 0) >= cutoff and not dis[key] then
+      -- matched: it went to the winner, or the winner passed it on (shown on Tonight)
+      local matched
+      for _, e in ipairs(aw) do
+        if e.item == t.itemId and (U.key(e.name) == U.key(t.to) or U.key(e.name) == U.key(t.from or "")) then matched = true break end
+      end
+      if not matched then
+        local c = { item = t.itemId, bad = true, right = { text = "Needs a look", kind = "gold" },
+          steps = { { text = "Traded to " .. tostring(t.to), kind = "green" }, { text = "No matching award", kind = "red" } },
+          note = "A trade happened for an item nobody was awarded." }
+        if canManage then
+          c.buttons = { { text = "Record winner", fn = function()
+                            local added = PEL.Awards:Add(t.to, t.itemId, "MS")
+                            if added then PEL.Trade:MarkGiven(added, "trade") end
+                          end },
+                        { text = "Disenchanted", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end },
+                        { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+        end
+        cards[#cards + 1] = c
+      end
+    end
+  end
+  return cards
+end
+UI.mismatchCards = mismatchCards
+
 B["trades/Mismatches"] = function(p)
   local holder = CreateFrame("Frame", nil, p)
   holder:SetPoint("TOPLEFT", 0, 0)
@@ -3206,53 +3269,7 @@ B["trades/Mismatches"] = function(p)
   note:SetWordWrap(true)
   note:SetText("Mismatches appear when only one side reports a trade, or an award is never handed over. Nothing changes until an officer decides.")
   return function()
-    local cards = {}
-    -- dismissals live in the shared data so the master looter's choices reach everyone
-    local st = PEL.state
-    if type(st.dismissed) ~= "table" then st.dismissed = {} end
-    if type(PEL.db.dismissed) == "table" then
-      for k, v in pairs(PEL.db.dismissed) do st.dismissed[k] = v end
-      PEL.db.dismissed = nil
-    end
-    local dis = st.dismissed
-    local aw = tonight()
-    local officer = PEL:IsOfficer()
-    for _, e in ipairs(aw) do
-      local _, kind = awardStatus(e)
-      local key = "a" .. tostring(e.id)
-      if kind == "open" and (time() - (e.t or 0)) > 300 and not dis[key] then
-        local c = { item = e.item, bad = true, right = { text = "Needs a look", kind = "red" },
-          steps = { { text = "Dropped", kind = "dark" }, { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = "ms" }, { text = "Never handed over", kind = "red" } },
-          note = "The award was logged but no trade or master loot was seen." }
-        if officer then
-          c.buttons = { { text = "Accept trade", fn = function() e.given = "manual" PEL:Fire("DATA") end },
-                        { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
-        end
-        cards[#cards + 1] = c
-      end
-    end
-    local cutoff = time() - 14 * 3600
-    for _, t in ipairs(PEL.state.trades or {}) do
-      local key = "t" .. tostring(t.t) .. ":" .. tostring(t.itemId)
-      if (t.t or 0) >= cutoff and not dis[key] then
-        -- matched: it went to the winner, or the winner passed it on (shown on Tonight)
-        local matched
-        for _, e in ipairs(aw) do
-          if e.item == t.itemId and (U.key(e.name) == U.key(t.to) or U.key(e.name) == U.key(t.from or "")) then matched = true break end
-        end
-        if not matched then
-          local c = { item = t.itemId, bad = true, right = { text = "Needs a look", kind = "gold" },
-            steps = { { text = "Traded to " .. tostring(t.to), kind = "green" }, { text = "No matching award", kind = "red" } },
-            note = "A trade happened for an item nobody was awarded." }
-          if officer then
-            c.buttons = { { text = "Record winner", fn = function() PEL.Awards:Add(t.to, t.itemId, "MS") PEL:Fire("DATA") end },
-                          { text = "Disenchanted", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end },
-                          { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
-          end
-          cards[#cards + 1] = c
-        end
-      end
-    end
+    local cards = mismatchCards()
     if #cards == 0 then cards[1] = { title = hex(C.green) .. "Everything matches.|r" } end
     list:Set(cards)
   end
