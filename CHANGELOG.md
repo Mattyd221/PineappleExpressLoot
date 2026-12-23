@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.25 (December 2026)
+
+Fixes by Mattyd221. Thank you!
+
+- **Trades > Mismatches:** items you accept, record or dismiss no longer come back a few minutes later. A master looter who isn't an officer can now sort them out too.
+- **Escape closes every window:** Settings, Reserves, Distribution and the other separate windows now close with Escape instead of opening the game menu.
+- **Roll window for raiders:** the master looter's Roll window is no longer in the raider menu, where it always said no roll was running. The roll popup works as before.
+- **Who can start rolls:** in a group, your addon only accepts rolls and drop alerts from the master looter, the party or raid leader, raid assistants and guild officers. If someone from another guild runs rolls without being master looter, give them raid assist.
+- **Test roles:** `/pxl test role officer` no longer works in a group, and joining a group clears it.
+
 ## 1.0.24 (December 2026)
 
 - **Error on hidden chat fixed:** the game sometimes hides chat lines from addons, even in a city. PEL threw an error on each one, for example during a trade. Those lines are now skipped, and PEL only looks at system messages while a roll is going on.

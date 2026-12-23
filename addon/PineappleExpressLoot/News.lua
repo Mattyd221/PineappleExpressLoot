@@ -2,6 +2,13 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.25", date = "December 2026", items = {
+    "|cffffffffTrades > Mismatches:|r items you accept, record or dismiss no longer come back a few minutes later. A master looter who isn't an officer can now sort them out too.",
+    "|cffffffffEscape closes every window:|r Settings, Reserves, Distribution and the other separate windows now close with Escape instead of opening the game menu.",
+    "|cffffffffRoll window for raiders:|r the master looter's Roll window is no longer in the raider menu, where it always said no roll was running. The roll popup works as before.",
+    "|cffffffffWho can start rolls:|r in a group, your addon only accepts rolls and drop alerts from the master looter, the party or raid leader, raid assistants and guild officers. If someone from another guild runs rolls without being master looter, give them raid assist.",
+    "|cffffffffTest roles:|r |cffd8b25a/pxl test role officer|r no longer works in a group, and joining a group clears it.",
+  } },
   { version = "1.0.24", date = "December 2026", items = {
     "|cffffffffError on hidden chat fixed:|r the game sometimes hides chat lines from addons, even in a city. PEL threw an error on each one, for example during a trade. Those lines are now skipped, and PEL only looks at system messages while a roll is going on.",
     "If a roll is running while chat is hidden, the master looter gets a message that some rolls may be missing.",
