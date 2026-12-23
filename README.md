@@ -131,6 +131,8 @@ Website tests: `cd web && npm test`.
 
 ## Credits
 
+- **[Mattyd221](https://github.com/Mattyd221)** (Zipperz): collaborator. Raid Drops, the Trades > Mismatches
+  fixes and the checks on who can start rolls.
 - [LibDeflate](https://github.com/SafeteeWoW/LibDeflate) by Haoqian He, zlib licence
   (`Libs/LibDeflate/LICENSE.txt`).
 - LibStub, public domain.
