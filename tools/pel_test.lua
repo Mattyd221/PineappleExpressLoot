@@ -924,11 +924,14 @@ end
 -- Roll engine
 do
   local Rl, R = PEL.Roll, PEL.Rules
-  PEL.db.roleOverride = "officer"
+  PEL.db.roleOverride = nil
   PEL.db.settings.rollTimer = 30
-  -- fake group
+  -- fake group (player "Aa" is real master looter)
   local roster = { "Aa", "Bb", "Cc", "Dd" }
   local sentAddon, sentChat = {}, {}
+  local savedLM_Roll, savedRRI_Roll = GetLootMethod, GetRaidRosterInfo
+  GetLootMethod = function() return "master", (UnitName("player") == "Aa") and 0 or nil, 1 end
+  GetRaidRosterInfo = function(i) return roster[i], (i == 1) and 2 or 0, 1, 60, "Rogue", "ROGUE", "", true, false, "", i == 1 end
   GetNumGroupMembers = function() return #roster end
   IsInRaid = function() return true end
   IsInGroup = function() return true end
@@ -2490,15 +2493,16 @@ do
     UIx:ToggleRoll()
     check("roll: raider ToggleRoll keybinding refused in group", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
 
-    -- positive: officer and non-officer ML are allowed and can open Roll Strip
-    PEL.db.roleOverride = "officer"
+    -- positive: real officer and non-officer ML are allowed and can open Roll Strip in a group
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return true end
+    PEL.IsMasterLooter = function() return false end
     check("roll: officer allowed in sidebar", UIx.allowed(rollSec))
     UIx:Select("roll")
     check("roll: officer Select('roll') shows Roll Strip", fakeStrip.shown)
     UIx:ToggleRoll()
     check("roll: officer ToggleRoll hides open Roll Strip", not fakeStrip.shown)
 
-    PEL.db.roleOverride = nil
     PEL.IsOfficer = function() return false end
     PEL.IsMasterLooter = function() return true end
     check("roll: non-officer master looter allowed in sidebar", UIx.allowed(rollSec))
@@ -2522,5 +2526,128 @@ do
     PEL.db.roleOverride = savedRole
   end)
   if not okRG then realprint("roll gating: " .. tostring(errRG)) fail = fail + 1 end
+end
+
+-- Role override group gates, auto-clear on group join, and PXLR sender validation
+do
+  local okSec, errSec = pcall(function()
+    local savedRole = PEL.db.roleOverride
+    local savedIG, savedIR = IsInGroup, IsInRaid
+    local savedIGuild, savedGGI, savedNGM, savedRRI, savedLM, savedUN = IsInGuild, GetGuildInfo, GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName
+    local savedRollInc, savedRollSess = PEL.Roll.incoming, PEL.Roll.session
+
+    -- Baseline: plain raider, not in a group
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    IsInGuild = function() return true end
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    GetLootMethod = function() return "group", nil, nil end
+    UnitName = function(u) if u == "player" then return "PlainRaider" end end
+    PEL.db.roleOverride = nil
+    PEL:CheckGroupOverride(true)   -- sync wasGrouped = false
+
+    -- Positive (solo): /pxl test role officer works when solo
+    SlashCmdList.PINEAPPLELOOT("test role officer")
+    check("role gate: solo officer override allowed", PEL.db.roleOverride == "officer" and PEL:IsOfficer() and PEL:IsMasterLooter() and PEL:EffectiveRoleOverride() == "officer")
+
+    -- Positive (group join): joining a group clears ANY solo override (officer)
+    local roleEvents = 0
+    PEL:On("ROLE", function() roleEvents = roleEvents + 1 end)
+    IsInGroup = function() return true end
+    local cleared1 = PEL:CheckGroupOverride(true)
+    check("role gate: joining group clears solo officer override", cleared1 and PEL.db.roleOverride == nil and not PEL:IsOfficer() and roleEvents >= 1)
+
+    -- Negative (in group): raider cannot escalate via /pxl test role officer
+    printed = {}
+    SlashCmdList.PINEAPPLELOOT("test role officer")
+    check("role gate: /pxl test role officer refused in group", PEL.db.roleOverride == nil and printed[#printed] and printed[#printed]:find("Cannot use officer test override") ~= nil)
+
+    -- Negative (in group): even if db.roleOverride='officer' is manually set in SavedVariables, it does not apply in a group
+    PEL.db.roleOverride = "officer"
+    check("role gate: persisted officer override ignored in group",
+      PEL:EffectiveRoleOverride() == nil and not PEL:IsOfficer() and not PEL:IsMasterLooter()
+      and not PEL:CanManage() and not PEL:CanEditRules() and not PEL.Announce.isResponder() and not PEL.Roll.canRun())
+
+    -- Negative (login into group): CheckGroupOverride(false) cleans up stale officer override
+    local clearedStale = PEL:CheckGroupOverride(false)
+    check("role gate: login/reload into group clears stale officer override", clearedStale and PEL.db.roleOverride == nil)
+
+    -- Negative (in group): plain raider running /pxl test role raider is a no-op
+    printed = {}
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: plain raider downgrade refused as no-op", PEL.db.roleOverride == nil and printed[#printed] and printed[#printed]:find("already a raider") ~= nil)
+
+    -- Positive (in group): real officer CAN downgrade themselves to raider while in a group
+    GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+    check("role gate: real officer recognised in group", PEL:RealOfficer() and PEL:IsOfficer())
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: real officer can downgrade to raider in group",
+      PEL.db.roleOverride == "raider" and PEL:EffectiveRoleOverride() == "raider"
+      and not PEL:IsOfficer() and not PEL:CanManage() and PEL:RealOfficer())
+    -- Roster updates while already in the group keep the officer's deliberate downgrade
+    local clearedWhileIn = PEL:CheckGroupOverride(true)
+    check("role gate: roster update inside group keeps deliberate raider downgrade", not clearedWhileIn and PEL.db.roleOverride == "raider" and not PEL:IsOfficer())
+    -- Clearing with auto restores real officer status
+    SlashCmdList.PINEAPPLELOOT("test role auto")
+    check("role gate: /pxl test role auto restores real officer", PEL.db.roleOverride == nil and PEL:IsOfficer())
+
+    -- Positive (group join): solo raider override is ALSO cleared upon joining a group
+    IsInGroup = function() return false end
+    PEL:CheckGroupOverride(true)   -- left group (wasGrouped = false)
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: solo raider override set", PEL.db.roleOverride == "raider" and not PEL:IsOfficer())
+    IsInGroup = function() return true end
+    local cleared2 = PEL:CheckGroupOverride(true)
+    check("role gate: joining group clears solo raider override too", cleared2 and PEL.db.roleOverride == nil and PEL:IsOfficer())
+
+    -- Positive (in group): real non-officer ML can also downgrade themselves to raider
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    GetLootMethod = function() return "master", 0, 1 end
+    check("role gate: real ML recognised", PEL:RealMasterLooter() and PEL:IsMasterLooter())
+    SlashCmdList.PINEAPPLELOOT("test role raider")
+    check("role gate: real ML can downgrade to raider in group", PEL.db.roleOverride == "raider" and not PEL:IsMasterLooter() and PEL:RealMasterLooter())
+    PEL.db.roleOverride = nil
+
+    -- PXLR sender validation (positive and negative)
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    GetLootMethod = function() return "master", nil, 1 end
+    GetNumGroupMembers = function() return 3 end
+    GetRaidRosterInfo = function(i)
+      if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+      if i == 2 then return "RaidAssist", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false end
+      return "TrollRaider", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+    end
+    check("pxlr auth: real ML and raid assist authorized, plain raider blocked",
+      PEL.Roll.isAuthorizedSender("RealML") and PEL.Roll.isAuthorizedSender("RaidAssist") and not PEL.Roll.isAuthorizedSender("TrollRaider"))
+
+    PEL.Roll.incoming = nil
+    PEL.Roll:OnAddon("S;9991;5000;30", "TrollRaider")
+    check("pxlr auth: spoofed S from plain raider ignored", PEL.Roll.incoming == nil)
+
+    PEL.Roll:OnAddon("S;9991;5000;30", "RealML")
+    check("pxlr auth: real ML S opens incoming roll", PEL.Roll.incoming ~= nil and PEL.Roll.incoming.id == "9991")
+
+    -- Plain raider CAN still submit their own choice ('I'), but CANNOT close ('E') the roll
+    PEL.Roll:OnAddon("I;9991;MS", "TrollRaider")
+    check("pxlr auth: plain raider choice (I) still accepted", PEL.Roll.incoming.interest["TrollRaider"] == "MS")
+    PEL.Roll:OnAddon("E;9991", "TrollRaider")
+    check("pxlr auth: spoofed E from plain raider cannot close roll", PEL.Roll.incoming ~= nil)
+    PEL.Roll:OnAddon("E;9991", "RaidAssist")
+    check("pxlr auth: raid assist E closes roll", PEL.Roll.incoming == nil)
+
+    -- Solo: loopback S still allowed
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    PEL.Roll:OnAddon("S;9992;5000;30", "PlainRaider")
+    check("pxlr auth: solo loopback S still works", PEL.Roll.incoming ~= nil and PEL.Roll.incoming.id == "9992")
+
+    PEL.Roll.incoming, PEL.Roll.session = savedRollInc, savedRollSess
+    PEL.db.roleOverride = savedRole
+    IsInGroup, IsInRaid = savedIG, savedIR
+    IsInGuild, GetGuildInfo, GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName = savedIGuild, savedGGI, savedNGM, savedRRI, savedLM, savedUN
+    PEL:CheckGroupOverride(true)
+  end)
+  if not okSec then realprint("role gates: " .. tostring(errSec)) fail = fail + 1 end
 end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
