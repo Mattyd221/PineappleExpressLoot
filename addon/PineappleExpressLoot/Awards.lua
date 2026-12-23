@@ -109,6 +109,8 @@ local function isCurrentWinsWeek(e)
   return U.weekId(e.t) == ww
 end
 
+A.isCurrentWeek = isCurrentWinsWeek
+
 -- Reverse an award's effect and mark it void.
 function A:Void(e)
   if not needOfficer() then return false end
@@ -143,6 +145,12 @@ function A:Change(e, newName, newKind)
   local n = self:Add(canon, e.item, kind, e.category, "edited from #" .. tostring(e.id))
   if not n then return nil, "could not add it" end
   n.editedFrom, n.t, n.rolls = e.id, e.t or n.t, e.rolls
+  -- an award from an earlier week stays there: fixing it gives nobody a +1 this week
+  if not A.isCurrentWeek(e) then
+    local w = PEL.state.wins[canon]
+    if w and n.field then w[n.field] = math.max((w[n.field] or 0) - 1, 0) end
+    n.winsWeek = e.winsWeek or U.weekId(e.t)
+  end
   if not moved then
     n.given, n.waiting = e.given, e.waiting
   else
@@ -174,7 +182,7 @@ function A.winners(itemId)
   itemId = tonumber(itemId)
   local out, seen, removed = {}, {}, {}
   if not itemId then return out end
-  local function sig(e) return U.key(e.name or "") .. "|" .. tostring(e.t) end
+  local function sig(e) return U.fullKey(e.name or "") .. "|" .. tostring(e.t) end
   local log = PEL.state and PEL.state.log or {}
   for _, e in ipairs(log) do if e.type == "win" and e.void and e.item == itemId then removed[sig(e)] = true end end
   local function add(e)

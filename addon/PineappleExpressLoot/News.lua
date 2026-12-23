@@ -2,6 +2,19 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.29", date = "December 2026", items = {
+    "|cffffffffCrash recovery:|r if the master looter crashes and comes back with older loot data, the addon notices that an officer has a newer copy and waits instead of overwriting the raid. Distribution > Export & Sync then offers to recover the officer's copy or send yours anyway.",
+    "|cffffffffAwards reach the raid faster,|r about half a second after an award, a removed award or a finished trade, so less is lost if someone disconnects.",
+    "|cffffffffUndo goes back three updates|r instead of one.",
+    "|cffffffffRaid version check:|r Distribution > Versions, or /pxl version, shows who is on which version. For officers and the master looter.",
+    "|cffffffffYour roll is locked in:|r once you've rolled, the choice you made counts. You can still pass.",
+    "|cffffffffNames that start the same:|r two characters such as \"John Doe\" and \"John Smith\" are no longer mixed up in rolls, trades or awards.",
+    "|cffffffffOld awards:|r removing or changing an award from an earlier week no longer touches this week's +1s.",
+    "|cffffffffRaid week:|r the week now changes at midnight UTC on Monday, the same as the website. That's Sunday evening in US time zones.",
+    "|cffffffffCombat:|r fixes for blocked-action errors from keybindings, the options window and trades.",
+    "|cffffffffLess work in the background:|r windows that are closed no longer redraw.",
+    "|cffffffffWebsite and import:|r reserves, raid weeks and removed awards are now compared too, so they can be brought in either direction.",
+  } },
   { version = "1.0.28", date = "December 2026", items = {
     "|cffffffffStart Roll button:|r Alt+Click now opens the roll window with the item ready. Nothing is announced until you press Start Roll. Clicking an item in Loot timers does the same. You can pick the time there too, or give the item to someone without a roll.",
     "|cffffffffRaid warning on every roll:|r if the master looter has no lead or assist, everyone's addon shows it on screen instead. Everyone in the raid needs this version for that.",

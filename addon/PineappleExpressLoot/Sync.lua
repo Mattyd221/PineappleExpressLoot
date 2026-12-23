@@ -272,7 +272,7 @@ function S.addHistory(doc)
   if not S.canExport() then return false, "officers only" end
   PEL.db.history = PEL.db.history or {}
   local have, added = {}, 0
-  local function sig(e) return U.key(e.name or "") .. "|" .. tostring(e.item) .. "|" .. tostring(e.t) end
+  local function sig(e) return U.fullKey(e.name or "") .. "|" .. tostring(e.item) .. "|" .. tostring(e.t) end
   for _, e in ipairs(PEL.db.history) do have[sig(e)] = true end
   for _, e in ipairs(PEL.state.log or {}) do if e.type == "win" then have[sig(e)] = true end end
   for _, e in ipairs(doc.log or {}) do

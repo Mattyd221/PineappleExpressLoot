@@ -98,6 +98,8 @@ sharing all talk to each other over addon messages.
 ### Sharing data
 - **Live sharing**: the master looter's data streams to everyone in the group (compressed, paced to
   stay under the client's addon message limits). Officers merge it; raiders mirror it.
+- **Crash recovery**: a master looter who comes back with older data doesn't overwrite the raid. They
+  can recover an officer's newer copy, or choose to send their own.
 - **Export string** (`PXL1:`) for the website and for officers, with a diff and conflict review on
   import. Any officer can export at any time (`/pxl export`). Importing is the master looter, or an
   officer outside a group.
@@ -126,6 +128,7 @@ list.
 | `/pxl settings` | Settings |
 | `/pxl missing` | Post in raid who hasn't reserved yet |
 | `/pxl minimap` | Hide or show the minimap button |
+| `/pxl version` | Your version; for officers in a group, a raid version check |
 | `/pxl news` | What's new in each version |
 
 Raiders can whisper the master looter `!sr` (their reserves and weeks) or `!plusone`.

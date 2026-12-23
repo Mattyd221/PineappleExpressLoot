@@ -313,10 +313,10 @@ function Roll:Waiting(s)
   s = s or self.session
   local out, answered = {}, {}
   if not s then return out end
-  for name in pairs(s.interest) do answered[U.key(name)] = true end
-  for name in pairs(s.rolls) do answered[U.key(name)] = true end
+  for name in pairs(s.interest) do answered[U.fullKey(name)] = true end
+  for name in pairs(s.rolls) do answered[U.fullKey(name)] = true end
   for _, name in ipairs(s.present or {}) do
-    if not answered[U.key(name)] and playerCanUse(s, name) then
+    if not answered[U.fullKey(name)] and playerCanUse(s, name) then
       local unit = PEL.Trade and PEL.Trade.UnitFor and PEL.Trade:UnitFor(name)
       local on = not (unit and UnitIsConnected) or UnitIsConnected(unit)
       out[#out + 1] = { name = name, offline = not on }
@@ -964,7 +964,16 @@ function Roll:OnAddon(text, sender)
       if choice == "PASS" then tbl.interest[who] = choice return true end
       if tbl.rolls and tbl.rolls[who] then
         local locked = tbl.lockedChoice and tbl.lockedChoice[who]
-        if locked and choice ~= locked then return false end
+        if locked and choice ~= locked then
+          -- Versions before 1.0.29 send the choice just after the roll. Until then the
+          -- lock is a guess from the range, and a 1-week Reserve (1-100) looks like MS:
+          -- take the first choice that arrives with the roll if that range is really theirs.
+          local guess = tbl.guessed and tbl.guessed[who]
+          local r = tbl.rolls[who]
+          if not guess or tbl.interest[who] or (GetTime and GetTime() or time()) - guess > 3 or not Roll.fitsChoice(who, tbl, choice, r) then return false end
+          tbl.lockedChoice[who] = choice
+        end
+        if tbl.guessed then tbl.guessed[who] = nil end
       end
       tbl.interest[who] = choice
       return true
@@ -977,7 +986,7 @@ function Roll:OnAddon(text, sender)
       for id in c:gmatch("%d+") do if id ~= "0" then worn[#worn + 1] = tonumber(id) end end
     end
     for _, x in ipairs({ inc or false, self.session or false }) do
-      if x and worn and tostring(x.id) == a then x.worn = x.worn or {} x.worn[U.key(sender)] = worn end
+      if x and worn and tostring(x.id) == a then x.worn = x.worn or {} x.worn[U.fullKey(rollName(sender, x))] = worn end
     end
     if inc and tostring(inc.id) == a and R.isChoice(PEL.state.cfg, b) then
       if acceptChoice(inc, rollName(sender, inc), b) then PEL:Fire("ROLL_LIST") end
@@ -997,10 +1006,27 @@ end
 
 -- Lock a player's choice once their first roll lands, so post-roll I; messages
 -- can only switch to PASS or return to that exact locked choice.
+function Roll.fitsChoice(who, tbl, choice, r)
+  local st, itemId = PEL.state, tonumber(tbl.itemId or (tbl.item and tbl.item.id))
+  local lo, hi
+  if choice == "RES" then
+    if not (itemId and st.active[who] and st.active[who][itemId]) then return false end
+    lo, hi = R.rollRange(math.max(R.weeksFor(st, who, itemId), 1), st.cfg)
+  else
+    local b = R.button(st.cfg, choice)
+    if not b then return false end
+    lo, hi = R.rangeOf(b)
+  end
+  return r and r.min == lo and r.max == hi
+end
 local function lockRoll(tbl, who, r)
   tbl.lockedChoice = tbl.lockedChoice or {}
   local cur = tbl.interest and tbl.interest[who]
   if cur == "PASS" then cur = nil end
+  if not (tbl.interest and tbl.interest[who]) then
+    tbl.guessed = tbl.guessed or {}
+    tbl.guessed[who] = GetTime and GetTime() or time()
+  end
   tbl.lockedChoice[who] = cur or R.kindForRange(PEL.state.cfg, r.min, r.max) or "MS"
 end
 

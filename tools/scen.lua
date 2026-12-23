@@ -19,7 +19,7 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.49,b=0.04}, MAGE={r=.25,g=.78,b=.92}, WAR
 _G.date = os.date; _G.time = os.time
 local realprint = print
 print = function(...) io.stderr:write(table.concat({...}, " "), "\n") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Version.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -216,6 +216,24 @@ elseif sec == "ready" or sec == "rollfull" then
     PEL.Bags.settings().autoDisenchanter = "Guy"
     if tab == "next" then PEL.Roll:Stage("|cffa335ee|Hitem:"..idl[2].."::::::::|h["..(NM[idl[2]] or "Item").."]|h|r") end
     PEL.UI:OpenRoll()
+  end
+elseif sec == "recover" or sec == "versions" then
+  -- 1.0.29: live sync paused after a crash; a finished raid version check
+  IsInGroup = function() return true end
+  PEL.RealMasterLooter = function() return true end
+  PEL.RealOfficer = function() return true end
+  if sec == "recover" then
+    PEL.Live.staleHold = { peer = "Kalaena", peerInfo = { rev = 214, logCount = 96 }, mine = { rev = 180, logCount = 71 }, at = time() }
+    PEL.UI:Open("dist", "Sync")
+  else
+    PEL.version = "1.0.29"
+    local ro, re = {}, {}
+    for i, r in ipairs(roster) do
+      ro[i] = { name = r[1], class = PEL.state.players[r[1]] and PEL.state.players[r[1]].class, online = i ~= 5 }
+      if i ~= 3 and i ~= 5 then re[PEL.Util.fullKey(r[1])] = { name = r[1], version = (i == 2 or i == 7) and "1.0.27" or "1.0.29" } end
+    end
+    PEL.Version.last = { id = "1", by = "Form Issues", startedAt = time(), done = true, roster = ro, responses = re }
+    PEL.UI:Open("dist", "Versions")
   end
 elseif sec == "timers" then
   local function it(i, left) local id = idl[(i - 1) % #idl + 1] return { itemId = id, link = "|cffa335ee|Hitem:" .. id .. "::::::::|h[" .. (NM[id] or "Item") .. "]|h|r", left = left } end

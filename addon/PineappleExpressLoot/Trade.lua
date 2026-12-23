@@ -47,8 +47,7 @@ end
 
 -- Take one queued item off a player's list. Returns it, or nil.
 function T:Unqueue(name, itemId)
-  local key = U.key(name or "")
-  local e = self.pending[key]
+  local e, key = pendingEntry(self, name or "")
   if not e then return nil end
   for i, it in ipairs(e.items) do
     if it.itemId == tonumber(itemId) then

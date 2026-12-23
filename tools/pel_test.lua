@@ -2455,6 +2455,105 @@ do
   if not ok28 then realprint("1.0.28: " .. tostring(err28)) fail = fail + 1 end
 end
 
+-- 1.0.29: fitting the crash/combat fixes together with 1.0.28
+do
+  local ok29, err29 = pcall(function()
+    local Rl, A, T, G, L, U = PEL.Roll, PEL.Awards, PEL.Trade, PEL.Gear, PEL.Live, PEL.Util
+    local keep = {}
+    for _, k in ipairs({ "IsInGroup", "IsInRaid", "UnitName", "GetTime", "GetItemInfo", "C_Timer", "GetNumGroupMembers" }) do keep[k] = _G[k] end
+    local oOff, oML, oRML, oIsML, oPend, oPrint = PEL.IsOfficer, PEL.CanManage, PEL.RealMasterLooter, PEL.IsMasterLooter, T.pending, PEL.Print
+    local oS, oI, oRole = Rl.session, Rl.incoming, PEL.db.roleOverride
+    PEL.Print = function() end
+    PEL.db.roleOverride = nil
+    local clock = 50000
+    GetTime = function() return clock end
+    UnitName = function(u) if u == "player" then return "Me" end end
+    GetNumGroupMembers = function() return 0 end
+    IsInGroup = function() return false end IsInRaid = function() return false end
+    PEL.IsOfficer = function() return true end PEL.IsMasterLooter = function() return true end
+    GetItemInfo = function() return "Test Helm", "|cff0070dd|Hitem:5000:0:0|h[Test Helm]|h|r", 4, 70, 60, "Armor", "Leather", 1, "INVTYPE_HEAD", "icon" end
+    for _, n in ipairs({ "John Doe", "John Smith" }) do PEL.Rules.addPlayer(PEL.state, n, { class = "ROGUE" }) end
+    PEL:BuildNameIndex()
+
+    -- two-word names: the trade queue, worn gear and waiting list keep them apart
+    T.pending = {}
+    T:Queue("John Doe", 5000) T:Queue("John Smith", 5001)
+    check("29: unqueue finds a two-word name", (T:Unqueue("John Doe", 5000) or {}).itemId == 5000 and T:Waiting("John Doe") == 0 and T:Waiting("John Smith") == 1)
+    Rl.session = { id = 77, item = { id = 5000 }, interest = {}, rolls = {}, lockedChoice = {}, worn = {}, present = { "John Doe", "John Smith" } }
+    Rl.incoming = nil
+    Rl:OnAddon("I;77;MS;111", "John Doe")
+    check("29: only the one who answered stops waiting", #Rl:Waiting() == 1 and Rl:Waiting()[1].name == "John Smith")
+    Rl:OnAddon("I;77;OS;222", "John Smith")
+    check("29: worn gear isn't mixed up", G.worn("John Doe", "INVTYPE_HEAD", Rl.session.worn)[1] == 111 and G.worn("John Smith", "INVTYPE_HEAD", Rl.session.worn)[1] == 222)
+
+    -- raiders on older versions roll first and send the choice after: a 1-week Reserve stays a Reserve
+    PEL.state.active["John Doe"] = { [5000] = true }
+    PEL.state.weeks["John Doe"] = { [5000] = 1 }
+    local function fresh() Rl.session = { id = 78, item = { id = 5000 }, interest = {}, rolls = {}, lockedChoice = {}, worn = {}, present = {} } end
+    fresh()
+    Rl:OnSystem("John Doe rolls 60 (1-100)")
+    Rl:OnAddon("I;78;RES", "John Doe")
+    check("29: old version, 1-week reserve counts as Reserve", Rl.session.interest["John Doe"] == "RES" and Rl.session.lockedChoice["John Doe"] == "RES")
+    Rl:OnAddon("I;78;MS", "John Doe")
+    check("29: and is locked from then on", Rl.session.interest["John Doe"] == "RES")
+    fresh()
+    Rl:OnSystem("John Smith rolls 60 (1-100)")
+    Rl:OnAddon("I;78;RES", "John Smith")
+    check("29: nobody can claim a reserve they don't have", Rl.session.interest["John Smith"] == nil)
+    fresh()
+    Rl:OnSystem("John Doe rolls 60 (1-100)")
+    clock = clock + 5
+    Rl:OnAddon("I;78;RES", "John Doe")
+    check("29: too late to turn a plain roll into a Reserve", Rl.session.interest["John Doe"] == nil)
+
+    -- changing an award from an earlier week gives nobody a +1 now
+    local oWeek = PEL.state.winsWeek
+    PEL.state.winsWeek = U.weekId()
+    local e = A:Add("John Doe", 7000, "MS", "armor")
+    e.t, e.winsWeek = time() - 8 * 86400, U.weekId(time() - 8 * 86400)
+    PEL.state.wins["John Doe"].msArmor = 0
+    local before = PEL.state.wins["John Smith"].msArmor or 0
+    local n = A:Change(e, "John Smith")
+    check("29: last week's award changed, no +1 this week", n and (PEL.state.wins["John Smith"].msArmor or 0) == before and n.winsWeek == e.winsWeek)
+    local e2 = A:Add("John Doe", 7001, "MS", "armor")
+    A:Change(e2, "John Smith")
+    check("29: this week's award does move the +1", PEL.state.wins["John Smith"].msArmor == before + 1 and PEL.state.wins["John Doe"].msArmor == 0)
+    PEL.state.winsWeek = oWeek
+
+    -- only real edits make a copy newer, and never a raider's
+    C_Timer = nil
+    PEL.IsOfficer = function() return false end
+    PEL.RealMasterLooter = function() return false end
+    local rev = PEL.state.rev or 0
+    PEL.state.cfg.x29 = 1
+    L.changed()
+    check("29: a raider's copy never looks newer", (PEL.state.rev or 0) == rev)
+    PEL.IsOfficer = function() return true end
+    L.changed()
+    local r1 = PEL.state.rev
+    L.changed()
+    check("29: an officer's edit counts once", r1 == rev + 1 and PEL.state.rev == r1)
+    PEL.state.cfg.x29 = nil
+    -- a 1.0.28 master looter doesn't send a rev: still followed when their awards are current
+    PEL.state.rev = 40
+    local doc = U.jsonDecode(U.jsonEncode(PEL.Sync.snapshot()))
+    doc.rev = nil doc.revAt = nil
+    doc = PEL.Sync.normalizeDoc(doc)
+    PEL.IsOfficer = function() return false end
+    check("29: raiders still follow an older master looter", L.receive(doc, "Oldml") == "mirrored")
+    PEL.state.rev = 40
+    doc.rev = 39
+    check("29: a crashed copy is still refused", L.receive(doc, "Oldml") == "blocked")
+    for k in pairs(keep) do _G[k] = keep[k] end
+    for _, nme in ipairs({ "John Doe", "John Smith" }) do PEL.Rules.removePlayer(PEL.state, nme) end
+    PEL:BuildNameIndex()
+    PEL.IsOfficer, PEL.CanManage, PEL.RealMasterLooter, PEL.IsMasterLooter, T.pending, PEL.Print = oOff, oML, oRML, oIsML, oPend, oPrint
+    Rl.session, Rl.incoming, PEL.db.roleOverride = oS, oI, oRole
+    L.staleBlocked = nil
+  end)
+  if not ok29 then realprint("1.0.29: " .. tostring(err29)) fail = fail + 1 end
+end
+
 -- Sync website: officers export any time; import is the master looter, or an officer outside a group
 do
   local okS, errS = pcall(function()
@@ -3390,6 +3489,7 @@ do
     PEL.state.rev = 5
     R.addPlayer(PEL.state, "NewGuy", { class = "MAGE" })
     PEL:Fire("DATA")
+    L.bumpRev()   -- counted when the number is needed, not on every change
     check("crash: ML local state edit increments state.rev", PEL.state.rev == 6)
 
     L.staleHold, L.staleBlocked, L.recoveringFrom = savedHold, savedBlocked, savedRec

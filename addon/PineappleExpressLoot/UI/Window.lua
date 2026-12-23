@@ -1320,13 +1320,14 @@ end
 
 
 -- A button that asks for a second click before doing something big.
-local function confirmButton(parent, text, w, h, onConfirm)
+-- confirmText: what the button says while it waits for the second click
+local function confirmButton(parent, text, w, h, onConfirm, confirmText)
   local b
   local armed = false
   b = button(parent, text, w, h, function()
     if not armed then
       armed = true
-      b:SetText("Click again to confirm")
+      b:SetText(confirmText or "Click again to confirm")
       if C_Timer and C_Timer.After then
         C_Timer.After(5, function() armed = false b:SetText(text) end)
       end
@@ -1347,8 +1348,8 @@ end
 function UI.playerOptions(current)
   local out, seen = {}, {}
   local function add(n, note)
-    if not n or n == "" or seen[U.key(n)] then return end
-    seen[U.key(n)] = true
+    if not n or n == "" or seen[U.fullKey(n)] then return end
+    seen[U.fullKey(n)] = true
     local pl = PEL.state.players[n]
     out[#out + 1] = { value = n, text = classColor((pl and pl.class) or PEL.Roll.classOf(n)) .. n .. "|r" .. (note and ("  " .. hex(C.muted) .. note .. "|r") or "") }
   end
@@ -1412,7 +1413,7 @@ function UI.wonList(itemId, extra)
   local out, seen = {}, {}
   for _, src in ipairs({ PEL.Awards.winners(itemId), extra or {} }) do
     for _, w in ipairs(src) do
-      local k = U.key(w.name) .. "|" .. tostring(w.t or 0)
+      local k = U.fullKey(w.name) .. "|" .. tostring(w.t or 0)
       if not seen[k] then seen[k] = true out[#out + 1] = w end
     end
   end
@@ -2068,7 +2069,8 @@ B["dist/Sync"] = function(p)
   live:SetWordWrap(true)
   local groupNote = label(p, 12, C.muted)
   local sendBtn = button(p, "Send to group now", 140, 24, function()
-    local ok = PEL.Live.send(true)
+    -- pressing it is a decision: officers who edited their own copy take this one (they can undo)
+    local ok = PEL.Live.send(true, { overrideStale = true })
     groupNote:SetText(ok and "Sending to the group..." or (hex(C.red) .. "Only the master looter in a group can send.|r"))
   end)
   sendBtn:SetPoint("TOPLEFT", 0, -44)
@@ -2088,9 +2090,9 @@ B["dist/Sync"] = function(p)
   end, true)
   recoverBtn:SetPoint("TOPLEFT", 0, -44)
   recoverBtn:Hide()
-  local forceBtn = confirmButton(p, "Send mine anyway", "Click again to overwrite raid", 145, 24, function()
+  local forceBtn = confirmButton(p, "Send mine anyway", 145, 24, function()
     if PEL.Live.forceSendMine() then groupNote:SetText("Sending your copy to the group...") end
-  end)
+  end, "Click again to overwrite raid")
   forceBtn:SetPoint("LEFT", recoverBtn, "RIGHT", 8, 0)
   forceBtn:Hide()
   groupNote:SetPoint("TOPLEFT", 0, -74)
@@ -2237,9 +2239,8 @@ B["dist/Sync"] = function(p)
     undoBtn:SetPoint("LEFT", ml and sendBtn or askBtn, "RIGHT", 8, 0)
     undoBtn:SetShown(hasUndo and true or false)
     if hold then
-      live:SetText(hex(C.red) .. "Live sync paused:|r " .. tostring(hold.peer) .. " has newer loot data (rev "
-        .. tostring(hold.peerInfo.rev) .. ", " .. tostring(hold.peerInfo.logCount) .. " log entries vs your rev "
-        .. tostring(hold.mine.rev) .. ", " .. tostring(hold.mine.logCount) .. "). Recover their copy, or confirm to send yours.")
+      live:SetText(hex(C.red) .. "Sharing is paused:|r " .. tostring(hold.peer) .. " has newer loot data ("
+        .. tostring(hold.peerInfo.logCount) .. " entries, you have " .. tostring(hold.mine.logCount) .. ").")
     elseif ml then
       live:SetText(hex(C.green) .. "You're the master looter.|r Everyone in the group gets your loot data automatically. "
         .. (st.progress and ("Sending " .. st.progress .. "...") or st.sent and ("Last sent at " .. t(st.sent) .. ".") or "Changes go out a few seconds after you make them."))
@@ -6383,7 +6384,7 @@ function UI:BuildRollStrip()
       for _, e in ipairs(skipped) do lines[#lines + 1] = { skip = e } end
     end
     local won, wonBy = setHist(s.item.id), {}
-    for _, w in ipairs(won) do if not (s.awarded and U.key(w.name) == U.key(s.awarded)) then wonBy[U.key(w.name)] = true end end
+    for _, w in ipairs(won) do if not (s.awarded and U.samePlayer(w.name, s.awarded)) then wonBy[U.fullKey(w.name)] = true end end
     for _, h in ipairs(heads) do h:ClearAllPoints() h:SetPoint("TOPLEFT", h.x, -80) end
     local equipLoc = info.equipLoc
     local y, shown, hidden = 96, 0, 0
@@ -6421,7 +6422,7 @@ function UI:BuildRollStrip()
           local pl = PEL.state.players[e.name]
           local wk = (e.weeks and e.weeks > 0) and (" " .. hex(C.muted) .. e.weeks .. "w|r") or ""
           local tag = (s.selected and e.name == def and s.selected ~= def) and (" " .. hex(C.gold) .. "suggested|r") or ""
-          if wonBy[U.key(e.name)] then tag = tag .. " " .. hex(C.red) .. "won before|r" end
+          if wonBy[U.fullKey(e.name)] then tag = tag .. " " .. hex(C.red) .. "won before|r" end
           local wt, ids = UI.wearing(e.name, equipLoc, s.worn)
           if not ids and PEL.Gear.slotsFor(equipLoc) and not PEL.Gear.worn(e.name, equipLoc, s.worn) then PEL.Gear.want(e.name) end
           r.wear:SetText(wt) r.wearHit.ids = ids r.wearHit:Show()

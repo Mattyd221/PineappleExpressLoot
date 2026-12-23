@@ -21,6 +21,7 @@ Everyday
 Master looter / officers
   /pxl export                   Copy wins, reserve weeks and roster for the website (alias: sync).
   /pxl class <player> <class>   Fix a player's class.
+  /pxl version                  Raid version check (alias: ver). Everyone else sees their own version.
   /pxl missing                  Post in raid who hasn't reserved yet.
   /pxl trade [player] [itemId]  Open a trade with your target or a player.
 

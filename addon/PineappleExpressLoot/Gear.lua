@@ -105,8 +105,8 @@ end
 -- choice in this roll (always current); otherwise their last shared or inspected
 -- gear. Nil: we don't know.
 function G.worn(name, equipLoc, worn)
-  local key = U.key(name or "")
-  if key == U.key(UnitName and UnitName("player") or "") then return G.myWorn(equipLoc) end
+  local key = U.fullKey(name or "")
+  if U.samePlayer(name or "", UnitName and UnitName("player") or "") then return G.myWorn(equipLoc) end
   if worn and worn[key] then return worn[key] end
   local g, slots = G.get(name), G.slotsFor(equipLoc)
   if not (g and slots) then return nil end
@@ -178,8 +178,8 @@ end
 
 -- Look up a player's gear if we have none from this session. Safe to call often.
 function G.want(name)
-  local key = U.key(name or "")
-  if key == "" or key == U.key(UnitName and UnitName("player") or "") then return end
+  local key = U.fullKey(name or "")
+  if key == "" or U.samePlayer(name, UnitName and UnitName("player") or "") then return end
   if tried[key] and clock() - tried[key] < 60 then return end
   local g = G.get(name)
   if g and time() - (g.t or 0) < 3600 then return end

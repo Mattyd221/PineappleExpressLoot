@@ -81,6 +81,7 @@ end
 -- Comparable freshness snapshot for staleness/crash detection.
 function L.freshness(src)
   local st = src or PEL.state or {}
+  if st == PEL.state then L.bumpRev() end
   local log = st.log or {}
   local latestT = 0
   for _, e in ipairs(log) do
@@ -213,6 +214,7 @@ end
 
 function L.send(force, opts)
   opts = opts or {}
+  L.bumpRev()
   if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
   if L.staleHold and not opts.overrideStale then return false, "stale_hold" end
   local dropAge = force and L.DROP_AGE_FULL or L.DROP_AGE
@@ -228,15 +230,39 @@ end
 -- Wait for changes to settle, then send once.
 -- Only the real ML in a group (or solo edits outside a group) advance state.rev,
 -- and only when shared loot state actually changed (personal prefs also fire DATA).
-local dirtyAt, dirtyDelay, lastRevPrint
+-- Outside a group that means officers: a raider's own copy only ever follows the
+-- master looter, so nothing they do may make it look newer.
+-- Comparing the whole data set is slow with a long history, so changes are only
+-- noted here and counted once, just before the number is needed (L.bumpRev).
+local dirtyAt, dirtyDelay
+local revDirty, revTimer = false, false
+local function revPrint()
+  local d = payload()
+  d.rev, d.revAt = 0, 0
+  return lib():Adler32(U.jsonEncode(d))
+end
+-- remember what the data looks like now without counting it as a change
+local function rebase() revDirty = false if PEL.state then db().revPrint = revPrint() end end
+function L.bumpRev()
+  if not revDirty or not PEL.state then return end
+  revDirty = false
+  local fp = revPrint()
+  if fp ~= db().revPrint then
+    PEL.state.rev = (tonumber(PEL.state.rev) or 0) + 1
+    PEL.state.revAt = time()
+    db().revPrint = fp
+  end
+end
 function L.changed(delay)
   if L._mirroring then return end
-  if not L._suppressRev and PEL.state and (not inGroup() or PEL:RealMasterLooter()) then
-    local fp = select(2, encoded())
-    if fp ~= lastRevPrint then
-      PEL.state.rev = (tonumber(PEL.state.rev) or 0) + 1
-      PEL.state.revAt = time()
-      lastRevPrint = select(2, encoded())
+  if L._suppressRev then
+    if not revDirty and PEL.state then rebase() end
+  elseif PEL.state and ((inGroup() and PEL:RealMasterLooter()) or (not inGroup() and PEL:IsOfficer())) then
+    revDirty = true
+    if not (C_Timer and C_Timer.After) then L.bumpRev()
+    elseif not inGroup() and not revTimer then
+      revTimer = true
+      C_Timer.After(1, function() revTimer = false L.bumpRev() end)
     end
   end
   if not inGroup() or not PEL:RealMasterLooter() or L.staleHold then return end
@@ -277,7 +303,7 @@ function L.probeBeforeSend(fresh)
       L.staleHold = { peer = probeBest.peer, peerInfo = probeBest.info, mine = mine, at = time() }
       PEL:Print("Paused live sync: " .. tostring(probeBest.peer) .. " has newer loot data (rev " .. probeBest.info.rev
         .. ", " .. probeBest.info.logCount .. " log entries vs your rev " .. mine.rev .. ", " .. mine.logCount
-        .. "). Open Distribution > Sync to recover their copy, or send yours anyway.")
+        .. "). Open Distribution > Export & Sync to recover their copy, or send yours anyway.")
       PEL:Fire("LIVE")
       return
     end
@@ -393,7 +419,7 @@ function L.mirror(doc, from, take)
   L._mirroring = true
   PEL:Fire("DATA")
   L._mirroring = false
-  lastRevPrint = select(2, encoded())
+  rebase()
   PEL:Fire("LIVE")
 end
 
@@ -413,7 +439,7 @@ function L.undo()
   L._mirroring = true
   PEL:Fire("DATA")
   L._mirroring = false
-  lastRevPrint = select(2, encoded())
+  rebase()
   PEL:Fire("LIVE")
   return true
 end
@@ -461,13 +487,15 @@ function L.receive(doc, from, forced)
   -- Layer 2 guard: never auto-overwrite newer local loot data with a strictly older ML copy
   if not forced then
     local incInfo, myInfo = L.freshness(doc), L.freshness(PEL.state)
+    -- a master looter on 1.0.28 or older doesn't count changes: go by the awards instead
+    if doc.rev == nil then myInfo.rev = 0 end
     if L.compareFreshness(incInfo, myInfo) < 0 then
       L.staleBlocked = { from = plain(from), incoming = incInfo, mine = myInfo, at = time() }
       local bfp = tostring(incInfo.rev) .. ":" .. tostring(incInfo.logCount) .. ":" .. tostring(plain(from))
       if lastBlockedFp ~= bfp then
         lastBlockedFp = bfp
         PEL:Print("Ignored older loot data from " .. tostring(plain(from)) .. " (their rev " .. incInfo.rev
-          .. " vs your rev " .. myInfo.rev .. "). They may have crashed — open Distribution > Sync if they need your copy.")
+          .. " vs your rev " .. myInfo.rev .. "). They may have crashed — open Distribution > Export & Sync if they need your copy.")
       end
       PEL:Fire("LIVE")
       return "blocked"
@@ -486,7 +514,7 @@ function L.receive(doc, from, forced)
     PEL:Print("Now following " .. tostring(plain(from)) .. "'s loot data. Open Distribution > Export & Sync and click Undo last update to undo.")
   elseif #replaced > 0 then
     PEL:Print("Took " .. tostring(plain(from)) .. "'s loot data. It replaced your own changes to: " .. table.concat(replaced, ", ") ..
-      ". Open Distribution > Sync and click Undo last update to undo.")
+      ". Open Distribution > Export & Sync and click Undo last update to undo.")
   end
   return (#kept > 0) and "merged" or "mirrored", kept, replaced
 end
