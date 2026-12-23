@@ -19,7 +19,7 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.49,b=0.04}, MAGE={r=.25,g=.78,b=.92}, WAR
 _G.date = os.date; _G.time = os.time
 local realprint = print
 print = function(...) io.stderr:write(table.concat({...}, " "), "\n") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -127,6 +127,14 @@ if sec == "prefs" and tab == "General" then
   dofile(base .. "UI/Minimap.lua")
   PEL.MinimapButton.build()
 end
+-- autoroll/x: a filled auto roll list. popup/small: the popup without the live rolls
+if sec == "autoroll" then
+  PEL.db.settings.autoRolls = {}
+  for i, a in ipairs({ "PASS", "ASK", "TM", "OS", "MS", "RES" }) do if idl[i] then PEL.MyRolls.add(idl[i], a) end end
+  PEL.db.settings.prefs.autoRoll = true
+  sec, tab = "prefs", "Auto roll"
+end
+if screen == "popup/small" then PEL.db.settings.prefs.showRolls = false end
 -- rosteredit/x: Reserves > Roster with the edit card open on one player
 if sec == "rosteredit" then
   PEL.UI.pendingRosterEdit = "Kalaena"

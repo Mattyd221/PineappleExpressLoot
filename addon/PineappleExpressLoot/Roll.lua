@@ -733,7 +733,10 @@ function Roll:OnAddon(text, sender)
     local own = self.session and tostring(self.session.id) == a and self.session.startedAtT
     self.incoming = { id = a, itemId = tonumber(b), seconds = tonumber(c) or 30, startedAt = own or (GetTime and GetTime() or time()),
                       interest = {}, rolls = {}, starter = sender }
+    if PEL.MyRolls then PEL.MyRolls.onStart(self.incoming) end
     PEL:Fire("ROLL_POPUP")
+  elseif op == "D" then
+    if PEL.MyRolls then PEL.MyRolls.onDrops(a) end
   elseif op == "E" or op == "A" then
     if op == "A" and b ~= "" and U.key(b) == U.key(UnitName and UnitName("player") or "") then
       Roll.toast(tonumber(c) or (self.incoming and self.incoming.itemId), a)

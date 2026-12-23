@@ -2844,15 +2844,6 @@ B["reserves/Import"] = function(p)
 end
 
 local RULE_DEFS = {
-  -- Settings > General: personal, for everyone
-  general = {
-    prefs = {
-      { key = "minimap", label = "Show minimap button", desc = "The round badge on the minimap edge. /pxl minimap does the same.",
-        get = function() return PEL.MinimapButton and PEL.MinimapButton.isShown() end,
-        set = function(on) if PEL.MinimapButton then PEL.MinimapButton.setShown(on) end end },
-      { key = "closeAfterRoll", label = "Close after roll", desc = "The roll window closes once you pick. /pxl popup brings it back." },
-    },
-  },
   reserves = {
     rules = {
       { key = "reservesPerPlayer", label = "Reserves per player", desc = "Soft reserves each raider can hold", min = 1, max = 4 },
@@ -3562,7 +3553,154 @@ local function customSettings(parent, groups, opts)
   return function() for _, fn in ipairs(refreshers) do fn() end end
 end
 
-B["prefs/General"] = function(p) return buildSettings(p, RULE_DEFS.general) end
+-- Settings > General: personal, for everyone.
+B["prefs/General"] = function(p)
+  local M = PEL.MyRolls
+  local function onoff(get, set)
+    return function(h)
+      local t = toggle(h, function(self) set(self:GetChecked() and true or false) end)
+      t:SetPoint("RIGHT", -16, 0)
+      return function() t:SetChecked(get() and true or false) end
+    end
+  end
+  local function mine(key) return onoff(function() return M.get(key) end, function(on) M.set(key, on) end) end
+  return customSettings(p, {
+    { title = "Roll window", rows = {
+      { label = "Show the roll window", desc = "Opens when a roll starts. Off: a chat line instead, and /pxl popup opens it.", make = mine("rollWindow") },
+      { label = "Close after roll", desc = "The window closes once you pick. /pxl popup brings it back.", make = mine("closeAfterRoll") },
+      { label = "Hide items I can't use", desc = "No window for armor, weapons, class items or levels you can't use. You pass automatically.", make = mine("hideUnusable") },
+      { label = "Show everyone's rolls", desc = "The live list under the buttons. Off: a small window with only the buttons.", make = mine("showRolls") },
+    } },
+    { title = "Items you want", rows = {
+      { label = "Tell me when one drops", desc = "Chat message and on-screen alert for items you reserved or listed in Auto Roll", make = mine("notifyDrops") },
+      { label = "Sound when one is rolled", desc = "Plays when a roll starts for an item you reserved or listed", make = function(h)
+          local dd = dropdown(h, 150, 22, function() return M.SOUNDS end, function(v) M.set("wantSound", v) M.play(v) end)
+          dd:SetPoint("RIGHT", -16, 0)
+          return function() dd:SetValue(M.get("wantSound")) end
+        end },
+    } },
+    { title = "Auto roll", rows = {
+      { label = "Roll for me", desc = "Rolls or passes on its own for the items on your list", make = mine("autoRoll") },
+      { label = "Your list", desc = "Pick the items, and what to do for each", make = function(h)
+          local b = button(h, "Manage list...", 120, 24, function() UI:Detach("prefs", "Auto roll") end)
+          b:SetPoint("RIGHT", -16, 0)
+        end },
+    } },
+    { title = "Minimap", rows = {
+      { label = "Show minimap button", desc = "The round badge on the minimap edge. /pxl minimap does the same.",
+        make = onoff(function() return PEL.MinimapButton and PEL.MinimapButton.isShown() end,
+                     function(on) if PEL.MinimapButton then PEL.MinimapButton.setShown(on) end end) },
+    } },
+  })
+end
+
+-- Settings > Auto Roll: the items you want (or never want), and what to do.
+B["prefs/Auto roll"] = function(p)
+  local M = PEL.MyRolls
+  local ROWS, ROW = 9, 38
+  local offset = 0
+  local on = toggle(p, function(self) M.set("autoRoll", self:GetChecked() and true or false) end)
+  on:SetPoint("TOPLEFT", 2, -4)
+  local t = label(p, 13, C.text)
+  t:SetPoint("LEFT", on, "RIGHT", 10, 0)
+  local note = label(p, 11, C.muted)
+  note:SetPoint("TOPLEFT", 2, -32)
+  note:SetText("Items here also count as ones you want: you hear about them when they drop or are rolled. Pass items stay quiet.")
+
+  -- add: type an id, shift-click a link, or drop the item on the box
+  local box1 = inputBox(p, 300)
+  box1:SetPoint("TOPLEFT", 0, -54)
+  local act = dropdown(p, 130, 24, function() return M.actions() end)
+  act:SetPoint("LEFT", box1, "RIGHT", 8, 0)
+  act:SetValue("ASK")
+  local function addNow()
+    if M.add(box1:GetText(), act:GetValue() or "ASK") then box1:SetText("") box1:ClearFocus()
+    else PEL:Print("Shift-click an item, drop it on the box, or type its item ID.") end
+  end
+  local add = button(p, "Add", 70, 24, addNow, true)
+  add:SetPoint("LEFT", act, "RIGHT", 8, 0)
+  box1:SetScript("OnEnterPressed", addNow)
+  local hint = label(p, 11, C.muted)
+  hint:SetPoint("LEFT", add, "RIGHT", 12, 0)
+  hint:SetText("Shift-click, drop, or type an item ID")
+  local function drop()
+    local kind, id = nil, nil
+    if GetCursorInfo then kind, id = GetCursorInfo() end
+    if kind == "item" and id then
+      if ClearCursor then ClearCursor() end
+      M.add(id, act:GetValue() or "ASK")
+    end
+  end
+  box1:SetScript("OnReceiveDrag", drop)
+  box1:SetScript("OnMouseUp", drop)
+  local function insert(link)
+    if link and box1:IsVisible() and box1:HasFocus() then box1:SetText(link) end
+  end
+  if hooksecurefunc then
+    if type(ChatEdit_InsertLink) == "function" then hooksecurefunc("ChatEdit_InsertLink", insert)
+    elseif ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insert) end
+  end
+
+  local card = box(p, C.card, C.cardEdge)
+  card:SetPoint("TOPLEFT", 0, -90)
+  card:SetPoint("TOPRIGHT", 0, -90)
+  card:SetHeight(ROWS * ROW + 2)
+  card:EnableMouseWheel(true)
+  local rows, refresh = {}, nil
+  for i = 1, ROWS do
+    local r = CreateFrame("Button", nil, card)
+    r:SetPoint("TOPLEFT", 0, -(1 + (i - 1) * ROW))
+    r:SetPoint("TOPRIGHT", 0, -(1 + (i - 1) * ROW))
+    r:SetHeight(ROW)
+    if i > 1 then hline(r, C.rowLine, 0) end
+    r.icon = r:CreateTexture(nil, "ARTWORK")
+    r.icon:SetSize(24, 24)
+    r.icon:SetPoint("LEFT", 12, 0)
+    if r.icon.SetTexCoord then r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
+    r.name = label(r, 13, C.text)
+    r.name:SetPoint("LEFT", 46, 0)
+    r.del = button(r, "Remove", 70, 22, function() M.remove(r.item) end)
+    r.del:SetPoint("RIGHT", -12, 0)
+    r.act = dropdown(r, 130, 22, function() return M.actions() end, function(v) M.add(r.item, v) end)
+    r.act:SetPoint("RIGHT", r.del, "LEFT", -8, 0)
+    r:SetScript("OnEnter", function(self)
+      if self.item and GameTooltip then GameTooltip:SetOwner(self, "ANCHOR_CURSOR") GameTooltip:SetHyperlink("item:" .. self.item) GameTooltip:Show() end
+    end)
+    r:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    rows[i] = r
+  end
+  local empty = label(card, 13, C.muted)
+  empty:SetPoint("TOPLEFT", 14, -14)
+  empty:SetText("No items yet. Add one above.")
+  local count = label(p, 11, C.muted)
+  count:SetPoint("TOPLEFT", card, "BOTTOMLEFT", 2, -6)
+  card:SetScript("OnMouseWheel", function(_, d)
+    offset = math.max(0, math.min(#M.items() - ROWS, offset - d))
+    refresh()
+  end)
+  refresh = function()
+    local list = M.items()
+    offset = math.max(0, math.min(offset, #list - ROWS))
+    on:SetChecked(M.get("autoRoll"))
+    t:SetText(M.get("autoRoll") and "Auto roll is on" or "Auto roll is off: your list only tells you about items")
+    empty:SetShown(#list == 0)
+    for i, r in ipairs(rows) do
+      local e = list[i + offset]
+      r:SetShown(e ~= nil)
+      r.item = e and e.item
+      if e then
+        local info = PEL.Roll.info(e.item)
+        local q = QUALITY_RGB[info.quality or -1] or C.text
+        r.icon:SetTexture(info.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+        r.name:SetText(info.name or ("Item " .. e.item))
+        r.name:SetTextColor(q[1], q[2], q[3])
+        r.act:SetValue(e.act)
+      end
+    end
+    count:SetText(#list > ROWS and ((offset + 1) .. "-" .. math.min(#list, offset + ROWS) .. " of " .. #list .. ", scroll for more") or "")
+  end
+  return refresh
+end
 B["prefs/Roll"] = function(p) return buildSettings(p, RULE_DEFS.roll) end
 B["prefs/Reserves"] = function(p) return buildSettings(p, RULE_DEFS.reserves) end
 B["prefs/Distribution"] = function(p) return buildSettings(p, RULE_DEFS.dist) end
@@ -3942,7 +4080,7 @@ local SECTIONS = {
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
   { key = "bags", label = "Loot timers", ml = true, popout = true, tabs = { "Bags" } },
   { key = "auto", label = "Auto-loot", ml = true, tabs = { "Rules" } },
-  { key = "prefs", label = "Settings", tabs = { "General", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } },
+  { key = "prefs", label = "Settings", tabs = { "General", "Auto roll", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } },
 }
 local byKey = {}
 for _, s in ipairs(SECTIONS) do byKey[s.key] = s end

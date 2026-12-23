@@ -2,7 +2,14 @@
 
 ## 1.0.23 (December 2026)
 
-- **Close after roll:** the roll window closes as soon as you pick Reserve, MS, OS, Transmog or Pass, even while others are still rolling. Turn it off in Settings > General to keep the window up and watch the rolls. `/pxl popup` brings the current roll's window back, for example to pass after all.
+New options for everyone in Settings > General:
+
+- **Hide items I can't use:** no roll window for armor or weapons your class can't use, items for other classes, or items above your level. You pass automatically so nobody waits for you. Items you reserved or listed always show.
+- **Close after roll:** the window closes as soon as you pick, even while others are still rolling. `/pxl popup` brings it back, for example to pass after all.
+- **Show the roll window** and **Show everyone's rolls:** turn off the window, or only the live roll list for a smaller one.
+- **Tell me when one drops:** a chat message and an on-screen alert when an item you reserved or listed is on the corpse. The master looter needs this version too.
+- **Sound when one is rolled:** plays when a roll starts for an item you reserved or listed.
+- **Auto roll:** a new Auto Roll tab with your own item list. Choose for each item: just tell me, Reserve, MS, OS, Transmog or Pass. It only rolls for you when you turn it on. `/pxl autoroll` opens it.
 
 ## 1.0.22 (December 2026)
 

@@ -6,7 +6,7 @@ local U = PEL.Util
 local P = {}
 PEL.Profiles = P
 
-local KEYS = { "prefs", "keys", "autoRules", "autoEnabled", "autoFallback", "autoDisenchanter", "autoSeeded", "bagMinQuality", "rollTimer" }
+local KEYS = { "prefs", "keys", "autoRules", "autoEnabled", "autoFallback", "autoDisenchanter", "autoSeeded", "bagMinQuality", "rollTimer", "autoRolls" }
 local PREFIX = "PXLP1:"
 
 local function copy(v)

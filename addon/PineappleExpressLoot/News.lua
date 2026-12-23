@@ -3,7 +3,12 @@ local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
   { version = "1.0.23", date = "December 2026", items = {
-    "|cffffffffClose after roll:|r the roll window closes as soon as you pick Reserve, MS, OS, Transmog or Pass, even while others are still rolling. Turn it off in Settings > General to keep the window up and watch the rolls. |cffd8b25a/pxl popup|r brings the current roll's window back, for example to pass after all.",
+    "|cffffffffHide items I can't use:|r no roll window for armor or weapons your class can't use, items for other classes, or items above your level. You pass automatically so nobody waits for you. Items you reserved or listed always show.",
+    "|cffffffffClose after roll:|r the window closes as soon as you pick, even while others are still rolling. |cffd8b25a/pxl popup|r brings it back, for example to pass after all.",
+    "|cffffffffShow the roll window|r and |cffffffffShow everyone's rolls:|r turn off the window, or only the live roll list for a smaller one.",
+    "|cffffffffTell me when one drops:|r a chat message and an on-screen alert when an item you reserved or listed is on the corpse. The master looter needs this version too.",
+    "|cffffffffSound when one is rolled:|r plays when a roll starts for an item you reserved or listed.",
+    "|cffffffffAuto roll:|r a new Auto Roll tab with your own item list. Choose for each item: just tell me, Reserve, MS, OS, Transmog or Pass. It only rolls for you when you turn it on. |cffd8b25a/pxl autoroll|r opens it.",
   } },
   { version = "1.0.22", date = "December 2026", items = {
     "|cffffffffMinimap button drawers:|r the minimap button now goes into the button bag of Leatrix Plus and other addons that collect LibDBIcon buttons. Its position and hidden setting carry over.",

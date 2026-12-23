@@ -393,8 +393,7 @@ end
 function Popup:Pick(kind)
   local inc = Roll.incoming
   Roll:Choose(kind)
-  local prefs = PEL.db and PEL.db.settings and PEL.db.settings.prefs
-  if inc and inc.chosen == kind and not (prefs and prefs.closeAfterRoll == false) then Popup:Close() end
+  if inc and inc.chosen == kind and (not PEL.MyRolls or PEL.MyRolls.get("closeAfterRoll")) then Popup:Close() end
 end
 
 -- /pxl popup: the current roll's window again, to watch the rolls or to pass.
@@ -402,7 +401,7 @@ function Popup:Reopen()
   local inc = Roll.incoming
   local left = inc and inc.seconds - ((GetTime and GetTime() or time()) - inc.startedAt) or 0
   if left <= 0 then PEL:Print("No roll is going on.") return false end
-  inc.hidden = nil
+  inc.hidden, inc.forced = nil, true     -- asked for: stays open, usable or not
   Popup:Refresh()
   return true
 end
@@ -453,6 +452,7 @@ function Popup:Refresh()
   local class
   if UnitClass then class = select(2, UnitClass("player")) end
   local usable = Roll.canUse(class, item.itemType, item.subType)
+    and not (PEL.MyRolls and PEL.MyRolls.classLocked(inc.itemId))
   local x = PAD + ITEM_W + 8
   f.cant:Hide() f.RES:Hide()
   -- what to show, left to right: Reserve (if reserved), the buttons from
@@ -514,6 +514,16 @@ end
 function Popup:RefreshList()
   local f, inc = frame, Roll.incoming
   if not f or not inc then return end
+  -- Settings > General > Show everyone's rolls: off leaves only the buttons
+  local list = not PEL.MyRolls or PEL.MyRolls.get("showRolls")
+  for _, w in ipairs({ f.rule, f.listTitle, f.listCount, f.footer }) do w:SetShown(list) end
+  for _, h in ipairs(f.heads) do h:SetShown(list) end
+  if not list then
+    for _, r in ipairs(f.rows) do r:Hide() end
+    f:SetHeight(STRIP_Y + STRIP_H + PAD + 2)
+    Popup.paintTime(f, inc)
+    return
+  end
   local view = Roll:View()
   local item = Roll.info((Roll.links and Roll.links[inc.itemId]) or inc.itemId)
   local ranking = Roll:Ranking(view) or {}
@@ -629,7 +639,11 @@ function Popup:RefreshList()
   f.footer:SetText(table.concat(foot, "  \194\183  "))
   f:SetHeight(y + 6 + 14 + 10)
 
-  -- time left right away, before the first frame update
+  Popup.paintTime(f, inc)
+end
+
+-- time left right away, before the first frame update
+function Popup.paintTime(f, inc)
   local left = math.max(0, inc.seconds - ((GetTime and GetTime() or time()) - inc.startedAt))
   f.timer:SetText(string.format("%d:%02d left", math.floor(math.ceil(left) / 60), math.ceil(left) % 60))
   f.bar:SetWidth(math.max(1, (W - 2) * math.max(0, math.min(1, left / inc.seconds))))

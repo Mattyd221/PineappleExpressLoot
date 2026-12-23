@@ -275,6 +275,7 @@ local HELP = {
   "/pxl missing   post in raid who hasn't reserved yet",
   "/pxl minimap   hide or show the minimap button",
   "/pxl popup   show the current roll's window again after it closed",
+  "/pxl autoroll   your auto roll list",
   "/pxl news   what changed in the latest updates",
   "/pxl trade [player]   open a trade with your target or a player",
 }
@@ -297,6 +298,8 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     PEL.MinimapButton.toggle()
   elseif cmd == "popup" then
     PEL.Popup:Reopen()
+  elseif cmd == "autoroll" then
+    PEL.UI:Detach("prefs", "Auto roll")
   elseif cmd == "news" or cmd == "whatsnew" then
     if not (PEL.UI and PEL.UI:ShowNews(true)) then PEL:Print("No update notes found.") end
   elseif cmd == "missing" then

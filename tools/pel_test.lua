@@ -16,7 +16,7 @@ _G.date = os.date; _G.time = os.time
 local printed = {}
 local realprint = print
 print = function(...) printed[#printed+1] = table.concat({...}, " ") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -327,16 +327,16 @@ end
 check("tab names: every word capitalised", PEL.UI.tabLabel("Roll history") == "Roll History" and PEL.UI.tabLabel("Master looter") == "Master Looter"
       and PEL.UI.tabLabel("By player") == "By Player" and PEL.UI.tabLabel("General") == "General" and PEL.UI.tabLabel("Plus ones") == "Plus Ones")
 do -- raiders see every settings tab except the master looter's own two (Dec 22)
-  local sec = { key = "prefs", tabs = { "General", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } }
+  local sec = { key = "prefs", tabs = { "General", "Auto roll", "Roll", "Reserves", "Distribution", "Prio", "Announcements", "Master looter", "Keybindings", "Profiles" } }
   local oldRole, oldPrio = PEL.db.roleOverride, PEL.state.cfg.prioEnabled
   PEL.db.roleOverride = "raider"
   PEL.state.cfg.prioEnabled = false
   local t = table.concat(PEL.UI.visibleTabs(sec), ",")
-  check("raider settings tabs", t == "General,Reserves,Distribution,Keybindings,Profiles")
+  check("raider settings tabs", t == "General,Auto roll,Reserves,Distribution,Keybindings,Profiles")
   PEL.state.cfg.prioEnabled = true
   check("raider sees Prio settings when prio is on", table.concat(PEL.UI.visibleTabs(sec), ","):find("Prio") ~= nil)
   PEL.db.roleOverride = "officer"
-  check("officer still sees all settings tabs", #PEL.UI.visibleTabs(sec) == 9)
+  check("officer still sees all settings tabs", #PEL.UI.visibleTabs(sec) == 10)
   PEL.db.roleOverride, PEL.state.cfg.prioEnabled = oldRole, oldPrio
 end
 PEL.state.cfg.weekCap = PEL.state.cfg.weekCap
@@ -1425,6 +1425,119 @@ do
   prefs.closeAfterRoll = nil
   Roll.incoming = nil
   RandomRoll, GetTime = savedRR, savedGT
+end
+
+-- My own roll options: hide what I can't use, drops, sound, auto roll
+do
+  local Roll, M, P = PEL.Roll, PEL.MyRolls, PEL.Popup
+  local sv = { RandomRoll, GetTime, GetItemInfo, UnitClass, UnitLevel, C_Timer, PlaySound, RaidNotice_AddMessage, RaidWarningFrame, UnitName, C_TooltipInfo, ITEM_CLASSES_ALLOWED }
+  local savedPrefs, savedList, savedPrint = PEL.db.settings.prefs, PEL.db.settings.autoRolls, PEL.Print
+  local rolls, later, sounds, alerts, said = {}, {}, {}, {}, {}
+  PEL.db.settings.prefs, PEL.db.settings.autoRolls = {}, nil
+  local ITEMS = { [71] = { "Armor", "Leather", 1 }, [72] = { "Armor", "Mail", 1 }, [73] = { "Armor", "Cloth", 1 }, [74] = { "Weapon", "Two-Handed Axes", 1 },
+                  [75] = { "Weapon", "Staves", 1 }, [76] = { "Armor", "Cloth", 60 }, [77] = { "Armor", "Miscellaneous", 1 }, [78] = { "Armor", "Mail", 1 } }
+  GetItemInfo = function(x)
+    local i = tonumber(tostring(x):match("item:(%d+)") or x)
+    local e = ITEMS[i]
+    if e then return "Item" .. i, "|cff0070dd|Hitem:" .. i .. ":0|h[Item" .. i .. "]|h|r", 3, 60, e[3], e[1], e[2], 1, "INVTYPE_CHEST", "icon" end
+  end
+  RandomRoll = function(a, b) rolls[#rolls + 1] = a .. "-" .. b end
+  GetTime = function() return 100 end
+  UnitClass = function() return "Mage", "MAGE" end
+  UnitLevel = function() return 40 end
+  UnitName = function() return "Zzmage" end
+  C_Timer = { After = function(_, fn) later[#later + 1] = fn end }
+  PlaySound = function(id) sounds[#sounds + 1] = id end
+  RaidWarningFrame, RaidNotice_AddMessage = {}, function(_, text) alerts[#alerts + 1] = text end
+  PEL.Print = function(_, text) said[#said + 1] = text end
+  local n = 500
+  local function start(id) n = n + 1 later = {} Roll:OnAddon("S;" .. n .. ";" .. id .. ";30", "Boss") return Roll.incoming end
+  local function run() local l = later later = {} for _, f in ipairs(l) do f() end end
+
+  check("mage: leather hidden", start(71).hidden == true)
+  check("mage: not passed yet", Roll.incoming.chosen == nil)
+  run()
+  check("mage: passes on leather, no roll", Roll.incoming.chosen == "PASS" and #rolls == 0)
+  check("mage: mail hidden", start(72).hidden == true)
+  check("mage: two-handed axe hidden", start(74).hidden == true)
+  check("mage: staff shown", not start(75).hidden)
+  check("mage: cloth shown", not start(73).hidden and #later == 0)
+  check("above my level hidden", start(76).hidden == true)
+  start(72) P:Reopen() run()
+  check("reopened by hand: no automatic pass", Roll.incoming.chosen == nil and not Roll.incoming.hidden)
+  UnitClass = function() return "Warrior", "WARRIOR" end
+  check("warrior: mail and axe shown", not start(72).hidden and not start(74).hidden)
+  UnitClass = function() return "Mage", "MAGE" end
+  ITEM_CLASSES_ALLOWED = "Classes: %s"
+  local allowed = "Classes: Warrior, Rogue"
+  C_TooltipInfo = { GetHyperlink = function() return { lines = { { leftText = "Item77" }, { leftText = allowed } } } end }
+  check("class item for others hidden", start(77).hidden == true)
+  allowed = "Classes: Priest, Mage"
+  check("class item with mine shown", not start(77).hidden)
+  C_TooltipInfo = nil
+  M.set("hideUnusable", false)
+  check("option off: leather shown", not start(71).hidden)
+  M.set("hideUnusable", true)
+
+  local e78 = ITEMS[78] ITEMS[78] = nil
+  local GII = GetItemInfoInstant GetItemInfoInstant = nil
+  check("unknown item: shown until the client knows it", not start(78).hidden)
+  ITEMS[78] = e78 PEL:Fire("ITEMINFO")
+  check("then hidden", Roll.incoming.hidden == true)
+  GetItemInfoInstant = GII
+
+  M.set("rollWindow", false)
+  said = {}
+  check("window off: hidden, not passed, chat line", start(73).hidden == true and #later == 0 and #said == 1)
+  M.set("rollWindow", true)
+
+  -- my list
+  check("add by link", M.add("|cff0070dd|Hitem:73:0|h[Item73]|h|r", "MS") and M.rule(73).act == "MS")
+  check("nothing to add", not M.add("", "MS"))
+  sounds = {}
+  check("auto roll off: window shows, sound plays", not start(73).hidden and #later == 0 and #sounds == 1)
+  M.set("wantSound", "none") start(73)
+  check("no sound", #sounds == 1)
+  M.set("autoRoll", true)
+  rolls = {}
+  start(73) run()
+  check("auto roll MS", Roll.incoming.chosen == "MS" and #rolls == 1 and Roll.incoming.hidden == true)
+  M.add(73, "PASS") start(73) run()
+  check("auto pass", Roll.incoming.chosen == "PASS" and #rolls == 1 and M.wants(73) == nil)
+  M.add(73, "RES")
+  check("Reserve without a reserve: the window asks", not start(73).hidden and #later == 0)
+  M.add(73, "ASK")
+  check("just tell me: never rolls", not start(73).hidden and #later == 0)
+  M.add(71, "MS")
+  check("listed but unusable: shown, never rolled", not start(71).hidden and #later == 0)
+
+  -- drops
+  M.forgetDrops() said = {}
+  Roll:OnAddon("D;72,73,75", "Boss")
+  check("drop alert: only my item", #alerts == 1 and #said == 1 and alerts[1]:find("Item73") ~= nil)
+  Roll:OnAddon("D;73", "Boss")
+  check("not twice in a row", #alerts == 1)
+  local me = PEL:Me()
+  local savedActive = PEL.state.active[me]
+  PEL.state.active[me] = { [75] = true }
+  Roll:OnAddon("D;75", "Boss")
+  check("drop alert: reserved", #alerts == 2 and alerts[2]:find("reserved") ~= nil)
+  PEL.state.active[me] = savedActive
+  M.set("notifyDrops", false) M.forgetDrops()
+  Roll:OnAddon("D;73", "Boss")
+  check("alerts off", #alerts == 2)
+  local out, savedSend = {}, Roll.send
+  Roll.send = function(x) out[#out + 1] = x end
+  local ids = {} for i = 1, 30 do ids[i] = 100000 + i end
+  M.sendDrops(ids, "corpse") M.sendDrops(ids, "corpse")
+  check("drops: split, under 255 bytes, once per corpse", #out == 2 and #out[1] < 250)
+  Roll.send = savedSend
+  M.remove(73)
+  check("removed", M.rule(73) == nil)
+  M.forgetDrops()
+  Roll.incoming = nil
+  PEL.db.settings.prefs, PEL.db.settings.autoRolls, PEL.Print = savedPrefs, savedList, savedPrint
+  RandomRoll, GetTime, GetItemInfo, UnitClass, UnitLevel, C_Timer, PlaySound, RaidNotice_AddMessage, RaidWarningFrame, UnitName, C_TooltipInfo, ITEM_CLASSES_ALLOWED = unpack(sv, 1, 12)
 end
 
 -- Popup: change your choice; roll history saved on the award; trades reported

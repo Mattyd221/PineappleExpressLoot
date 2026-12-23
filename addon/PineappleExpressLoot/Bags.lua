@@ -274,6 +274,15 @@ function Bags:OnLootOpened()
   local threshold = GetLootThreshold and GetLootThreshold() or 2
   if s.prefs.postGreens ~= true then threshold = math.max(threshold, 3) end
 
+  -- tell every raider's addon what dropped, for their own reserves and lists
+  if PEL.MyRolls then
+    local ids = {}
+    for _, it in ipairs(items) do
+      if it.itemId and ((it.quality or 0) >= 2 or (PEL.Announce and #PEL.Announce.reservers(it.itemId) > 0)) then ids[#ids + 1] = it.itemId end
+    end
+    PEL.MyRolls.sendDrops(ids, sourceKey(items))
+  end
+
   -- auto-loot first, so the post only lists what is left
   local left, given, byTarget, sent = {}, {}, {}, 0
   for _, it in ipairs(items) do
