@@ -3211,4 +3211,57 @@ do
   end)
   if not okCr then realprint("crash recovery: " .. tostring(errCr)) fail = fail + 1 end
 end
+
+-- WS7: Sync.lua (PXL1:) active reserves, counted, currentWeek, winsWeek, and void propagation
+do
+  local okSy, errSy = pcall(function()
+    local S, R = PEL.Sync, PEL.Rules
+    local savedState, savedML = PEL.state, PEL.IsMasterLooter
+    PEL.IsMasterLooter = function() return true end
+
+    -- Local state: week 2026-12-14, Seebo has item 1001 (1 week) and an active award
+    local st = R.newState()
+    R.addPlayer(st, "Seebo", { class = "SHAMAN" })
+    R.lockWeek(st, "2026-12-14", { Seebo = { 1001 } })
+    st.winsWeek = "2026-12-14"
+    st.log = { { type = "win", id = 1, name = "Seebo", item = 5001, kind = "MS", t = 1790000100 } }
+    PEL.state = st
+    PEL:BuildNameIndex()
+
+    -- Incoming export from website: new week 2026-12-21, Seebo reserved 1001 + 2002, award #1 voided
+    local doc = S.parse(S.export())
+    doc.currentWeek = "2026-12-21"
+    doc.winsWeek = "2026-12-21"
+    doc.active.Seebo = { [1001] = true, [2002] = true }
+    doc.counted.Seebo = { [1001] = true, [2002] = true }
+    doc.weeks.Seebo = { [1001] = 2, [2002] = 1 }
+    doc.log[1].void = true
+
+    local d = S.diff(doc)
+    local kinds = {}
+    for _, c in ipairs(d.conflicts) do kinds[c.kind] = (kinds[c.kind] or 0) + 1 end
+    check("sync ws7: diffs meta (currentWeek/winsWeek), active reserves, and award void state",
+      kinds.meta == 2 and kinds.active == 1 and kinds.void == 1)
+
+    -- Negative: keeping 'mine' leaves local active/weeks/void untouched
+    S.resolveAll(d, "mine")
+    check("sync ws7: choosing mine preserves local state",
+      S.apply(doc, d) and PEL.state.currentWeek == "2026-12-14" and not PEL.state.active.Seebo[2002] and not PEL.state.log[1].void)
+
+    -- Positive: taking 'theirs' updates currentWeek, winsWeek, active, counted, and void; re-importing same week does NOT double-count!
+    local d2 = S.diff(doc)
+    S.resolveAll(d2, "theirs")
+    check("sync ws7: taking theirs updates active reserves, counted, weeks, and void",
+      S.apply(doc, d2) and PEL.state.currentWeek == "2026-12-21" and PEL.state.winsWeek == "2026-12-21"
+      and PEL.state.active.Seebo[2002] == true and PEL.state.counted.Seebo[2002] == true
+      and PEL.state.log[1].void == true)
+    local changed = R.lockWeek(PEL.state, "2026-12-21", { Seebo = { 1001, 2002 } })
+    check("sync ws7: re-locking same week after PXL1 sync does not double-count weeks",
+      not changed and PEL.state.weeks.Seebo[1001] == 2 and PEL.state.weeks.Seebo[2002] == 1)
+
+    PEL.state, PEL.IsMasterLooter = savedState, savedML
+    PEL:BuildNameIndex()
+  end)
+  if not okSy then realprint("sync ws7: " .. tostring(errSy)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

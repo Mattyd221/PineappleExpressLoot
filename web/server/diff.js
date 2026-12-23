@@ -8,14 +8,24 @@ const WIN_FIELDS = ['msArmor', 'msWeapon', 'reserve', 'os', 'tm'];
 const nz = (v) => (v === null || v === undefined ? undefined : v);
 
 function prioText(entry) { return entry === undefined ? '-' : JSON.stringify(entry); }
+function activeText(map) {
+  const ids = Object.keys(map || {}).filter((k) => map[k]).map(Number).sort((a, b) => a - b);
+  return ids.length ? ids.join(', ') : '-';
+}
 
 function diff(current, incoming) {
   const out = { newPlayers: [], conflicts: [], logAdds: 0 };
   let n = 0;
   const add = (c) => out.conflicts.push({ id: `c${n++}`, ...c });
-  const conflict = (player, kind, field, mine, theirs, text) => {
-    if (mine !== theirs) add({ player, kind, field, mine, theirs, text: `${player} · ${text}` });
+  const conflict = (player, kind, field, mine, theirs, text, extra = {}) => {
+    if (mine !== theirs) add({ player, kind, field, mine, theirs, text: `${player} · ${text}`, ...extra });
   };
+
+  for (const wkField of ['currentWeek', 'winsWeek']) {
+    const tw = nz(incoming[wkField]);
+    const mw = nz(current[wkField]);
+    if (tw !== undefined && mw !== tw) conflict('Week', 'meta', wkField, mw || '-', tw, wkField);
+  }
 
   for (const name of Object.keys(incoming.players).sort()) {
     const theirs = incoming.players[name];
@@ -30,6 +40,14 @@ function diff(current, incoming) {
       const tm = (incoming[m] || {})[name] || {};
       const ids = [...new Set([...Object.keys(mm), ...Object.keys(tm)])].sort((a, b) => a - b);
       for (const id of ids) conflict(name, m, id, mm[id] || 0, tm[id] || 0, `${m} item ${id}`);
+    }
+    const ma = activeText((current.active || {})[name]);
+    const ta = activeText((incoming.active || {})[name]);
+    if (ma !== ta) {
+      conflict(name, 'active', 'active', ma, ta, 'active reserves', {
+        entry: { ...((incoming.active || {})[name] || {}) },
+        counted: { ...((incoming.counted || {})[name] || {}) },
+      });
     }
   }
 
@@ -50,8 +68,20 @@ function diff(current, incoming) {
   }
 
   const sig = (e) => [e.t, e.name, e.item, e.kind, e.type].join('|');
+  const voidKey = (e) => `${e.id ?? ''}|${sig(e)}`;
   const have = new Set((current.log || []).map(sig));
-  for (const e of incoming.log || []) if (!have.has(sig(e))) out.logAdds += 1;
+  const byId = new Map((current.log || []).map((e) => [voidKey(e), e]));
+  for (const e of incoming.log || []) {
+    if (!have.has(sig(e))) out.logAdds += 1;
+    else {
+      const vk = voidKey(e);
+      const cur = byId.get(vk);
+      if (cur && Boolean(cur.void) !== Boolean(e.void)) {
+        conflict(String(e.name || 'award'), 'void', vk, cur.void ? 'void' : 'active', e.void ? 'void' : 'active',
+          `award ${e.item || ''}`, { voidVal: Boolean(e.void) });
+      }
+    }
+  }
   return out;
 }
 
@@ -68,9 +98,26 @@ function apply(current, incoming, d, choices) {
       st[m][name] = { ...((incoming[m] || {})[name] || {}) };
     }
   }
+  const sig = (e) => [e.t, e.name, e.item, e.kind, e.type].join('|');
+  const voidKey = (e) => `${e.id ?? ''}|${sig(e)}`;
+  const logByVoidKey = new Map((st.log || []).map((e) => [voidKey(e), e]));
   for (const c of d.conflicts) {
     if (choices[c.id] !== 'theirs') continue;
-    if (c.kind === 'bis') st.bis = c.entry;
+    if (c.kind === 'meta') st[c.field] = c.theirs;
+    else if (c.kind === 'active') {
+      st.active = st.active || {};
+      st.counted = st.counted || {};
+      const act = {};
+      const cnt = {};
+      for (const [id, on] of Object.entries(c.entry || {})) if (on) act[id] = true;
+      for (const [id, on] of Object.entries(c.counted || {})) if (on) cnt[id] = true;
+      for (const id of Object.keys(act)) cnt[id] = true;
+      st.active[c.player] = act;
+      st.counted[c.player] = cnt;
+    } else if (c.kind === 'void') {
+      const target = logByVoidKey.get(c.field);
+      if (target) { if (c.voidVal) target.void = true; else delete target.void; }
+    } else if (c.kind === 'bis') st.bis = c.entry;
     else if (c.kind === 'bisCfg') st.bisCfg = c.entry;
     else if (c.kind === 'prio') {
       if (c.entry === undefined) delete st.prio[c.field]; else st.prio[c.field] = c.entry;
@@ -82,8 +129,7 @@ function apply(current, incoming, d, choices) {
     }
   }
 
-  const sig = (e) => [e.t, e.name, e.item, e.kind, e.type].join('|');
-  const have = new Set(st.log.map(sig));
+  const have = new Set((st.log || []).map(sig));
   for (const e of incoming.log || []) {
     if (have.has(sig(e))) continue;
     st.nextId = (st.nextId || 0) + 1;
