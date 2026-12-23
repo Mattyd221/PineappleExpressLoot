@@ -49,6 +49,9 @@ function PEL:Init()
   local db = PineappleLootDB
   db.schema = db.schema or 1
   db.state = db.state or R.newState()
+  db.state.drops = db.state.drops or {}
+  db.state.nextDropId = db.state.nextDropId or 0
+  db.dropSeen = db.dropSeen or {}
   db.settings = db.settings or newDB().settings
   db.settings.officers = db.settings.officers or {}
   db.settings.officerRankIndex = nil   -- old saved cutoff (was 1); the guild's rule is fixed in code now

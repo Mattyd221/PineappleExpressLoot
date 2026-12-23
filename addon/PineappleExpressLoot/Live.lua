@@ -24,11 +24,11 @@ local DEBOUNCE = 3         -- seconds to wait after a change before sending
 -- in game, and raiders never use them. They still move with the Sync export string.
 -- held: the master looter's tradable loot (Trades > Tradable now); dismissed: mismatches set aside.
 local KEYS = { "cfg", "currentWeek", "winsWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
-               "nextId", "log", "archive", "trades", "prio", "bisCfg", "held", "dismissed" }
+               "nextId", "log", "archive", "trades", "drops", "nextDropId", "prio", "bisCfg", "held", "dismissed" }
 L.KEYS = KEYS
 local LABELS = { players = "roster", wins = "wins and plus ones", weeks = "reserve weeks", spent = "reserve weeks",
                  active = "this week's reserves", counted = "this week's reserves", log = "awards", archive = "reset history",
-                 trades = "trades", prio = "prio", bisCfg = "BiS settings", cfg = "loot rules", dismissed = "dismissed mismatches" }
+                 trades = "trades", drops = "raid drops", prio = "prio", bisCfg = "BiS settings", cfg = "loot rules", dismissed = "dismissed mismatches" }
 
 L.pending = nil            -- { doc, from, at } waiting for an officer's review
 L.status = { sent = nil, sentTo = nil, got = nil, gotFrom = nil, progress = nil }
@@ -59,9 +59,11 @@ local function payload(src)
   end
   if d.currentWeek == U.null then d.currentWeek = nil end
   d.nextId = d.nextId or 0
+  d.nextDropId = d.nextDropId or 0
   d.log = U.array(st.log or {})
   d.archive = U.array(st.archive or {})
   d.trades = U.array(st.trades or {})
+  d.drops = U.array(st.drops or {})
   if type(d.held) == "table" and type(d.held.items) == "table" then U.array(d.held.items) end
   return d
 end

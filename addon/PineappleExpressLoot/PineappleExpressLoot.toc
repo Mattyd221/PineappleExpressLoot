@@ -20,6 +20,7 @@ BisSims.lua
 Announce.lua
 Roll.lua
 MyRolls.lua
+Drops.lua
 Bags.lua
 Sync.lua
 Live.lua

@@ -25,6 +25,7 @@ local function itemNames()
     for _, per in pairs(m or {}) do for id in pairs(per) do ids[tonumber(id) or id] = true end end
   end
   for _, e in ipairs(st.log or {}) do if e.item then ids[e.item] = true end end
+  for _, e in ipairs(st.drops or {}) do if e.item then ids[e.item] = true end end
   for id in pairs(st.prio or {}) do ids[tonumber(id) or id] = true end
   if PEL.Roll and PEL.Roll.info then
     for id in pairs(ids) do
@@ -53,9 +54,11 @@ function S.snapshot()
     counted = st.counted,
     applied = st.applied or {},
     nextId = st.nextId or 0,
+    nextDropId = st.nextDropId or 0,
     log = U.array(st.log),
     archive = U.array(st.archive),
     trades = U.array(st.trades or {}),
+    drops = U.array(st.drops or {}),
     prio = st.prio or {},
     bis = U.array(st.bis or {}),
     bisCfg = st.bisCfg or { maxRank = 3, bySpec = false },
@@ -103,7 +106,7 @@ function S.normalizeDoc(doc)
   local pr = {}
   for k, v in pairs(doc.prio or {}) do pr[tonumber(k) or k] = v end
   doc.prio = pr
-  for _, k in ipairs({ "log", "archive", "trades", "bis" }) do if type(doc[k]) ~= "table" then doc[k] = {} end end
+  for _, k in ipairs({ "log", "archive", "trades", "drops", "bis" }) do if type(doc[k]) ~= "table" then doc[k] = {} end end
   return doc
 end
 
@@ -111,10 +114,10 @@ local function val(v) if v == nil or v == U.null then return nil end return v en
 
 local function label(player, path) return player .. " · " .. path end
 
--- Compare the document with local data. Returns { new = {names}, conflicts = {...}, logAdds = n }.
+-- Compare the document with local data. Returns { new = {names}, conflicts = {...}, logAdds = n, dropAdds = n }.
 function S.diff(doc)
   local st = PEL.state
-  local d = { new = {}, conflicts = {}, logAdds = 0, exportedAt = doc.exportedAt, exportedBy = doc.exportedBy }
+  local d = { new = {}, conflicts = {}, logAdds = 0, dropAdds = 0, exportedAt = doc.exportedAt, exportedBy = doc.exportedBy }
   local function conflict(player, kind, field, mine, theirs, text)
     if mine ~= theirs then
       d.conflicts[#d.conflicts + 1] = { player = player, kind = kind, field = field, mine = mine, theirs = theirs,
@@ -189,6 +192,14 @@ function S.diff(doc)
   for _, e in ipairs(doc.log or {}) do
     if not have[sig(e)] then d.logAdds = d.logAdds + 1 end
   end
+  local haveDrop = {}
+  local function dropSig(x)
+    return table.concat({ tostring(x.id or ""), tostring(x.t), tostring(x.zone), tostring(x.boss), tostring(x.item), tostring(x.qty or 1) }, "|")
+  end
+  for _, x in ipairs(st.drops or {}) do haveDrop[dropSig(x)] = true end
+  for _, x in ipairs(doc.drops or {}) do
+    if not haveDrop[dropSig(x)] then d.dropAdds = d.dropAdds + 1 end
+  end
   return d
 end
 
@@ -249,9 +260,33 @@ function S.apply(doc, d)
       st.log[#st.log + 1] = e
     end
   end
+  st.drops = st.drops or {}
+  local haveDrop, usedDropIds = {}, {}
+  local function dropSig(x)
+    return table.concat({ tostring(x.id or ""), tostring(x.t), tostring(x.zone), tostring(x.boss), tostring(x.item), tostring(x.qty or 1) }, "|")
+  end
+  for _, x in ipairs(st.drops) do
+    haveDrop[dropSig(x)] = true
+    if x.id then usedDropIds[x.id] = true end
+  end
+  for _, x in ipairs(doc.drops or {}) do
+    if not haveDrop[dropSig(x)] then
+      local copy = {}
+      for k, v in pairs(x) do if v ~= U.null then copy[k] = v end end
+      if copy.id and not usedDropIds[copy.id] then
+        st.nextDropId = math.max(st.nextDropId or 0, tonumber(copy.id) or 0)
+      else
+        st.nextDropId = (st.nextDropId or 0) + 1
+        copy.id = st.nextDropId
+      end
+      usedDropIds[copy.id] = true
+      haveDrop[dropSig(copy)] = true
+      st.drops[#st.drops + 1] = copy
+    end
+  end
   st.applied = st.applied or {}
   for k, v in pairs(doc.applied or {}) do st.applied[k] = v end
-  PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds })
+  PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds, drops = d.dropAdds })
   PEL:Fire("DATA")
   return true
 end
