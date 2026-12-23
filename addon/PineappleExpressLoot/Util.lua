@@ -266,10 +266,11 @@ function U.sortedKeys(t)
   return keys
 end
 
--- Monday of the current week as YYYY-MM-DD (uses os-free WoW date()).
+-- Monday of the current week (UTC) as YYYY-MM-DD, matching the companion website
+-- so officers in different timezones always agree on the same raid week.
 function U.weekId(now)
   now = now or time()
-  local wday = tonumber(date("%w", now))   -- 0 = Sunday
-  local back = (wday + 6) % 7              -- days since Monday
-  return date("%Y-%m-%d", now - back * 86400)
+  local wday = tonumber(date("!%w", now))   -- 0 = Sunday (UTC)
+  local back = (wday + 6) % 7               -- days since Monday
+  return date("!%Y-%m-%d", now - back * 86400)
 end

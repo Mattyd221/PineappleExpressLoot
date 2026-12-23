@@ -327,6 +327,10 @@ function A.RollWeek(now)
     end
   end
   st.winsWeek = week
+  -- Automatic weekly housekeeping shouldn't inflate state.rev on a solo/offline officer
+  -- ahead of an active raid Master Looter.
+  if PEL.Live then PEL.Live._suppressRev = true end
   PEL:Fire("DATA")
+  if PEL.Live then PEL.Live._suppressRev = false end
   return true
 end

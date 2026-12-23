@@ -3312,4 +3312,30 @@ do
   end)
   if not okVw then realprint("void week: " .. tostring(errVw)) fail = fail + 1 end
 end
+
+-- WS9: Util.weekId uses UTC Monday and RollWeek suppresses rev inflation
+do
+  local okWk, errWk = pcall(function()
+    local U, A, R = PEL.Util, PEL.Awards, PEL.Rules
+    -- Exact UTC epoch timestamps around Monday 2026-12-21 00:00:00 UTC (1797811200)
+    -- Verify 2026-12-20 23:59:59 UTC is still week 2026-12-14, and 2026-12-21 00:00:00 UTC is week 2026-12-21
+    local monUtc = 1797811200
+    -- Confirm epoch math against Lua's UTC date directly
+    check("weekId utc: epoch sanity check", os.date("!%Y-%m-%d %H:%M:%S", monUtc) == "2026-12-21 00:00:00")
+    check("weekId utc: Sunday 23:59:59 UTC stays in prior week", U.weekId(monUtc - 1) == "2026-12-14")
+    check("weekId utc: Monday 00:00:00 UTC starts new week", U.weekId(monUtc) == "2026-12-21")
+    check("weekId utc: Sunday 23:00 UTC (US afternoon) matches same week regardless of local TZ", U.weekId(monUtc - 3600) == "2026-12-14")
+
+    -- RollWeek does not bump state.rev on background housekeeping
+    local savedState = PEL.state
+    local st = R.newState()
+    st.rev = 10
+    st.winsWeek = "2026-12-14"
+    PEL.state = st
+    check("weekId utc: RollWeek transitions winsWeek without inflating state.rev",
+      A.RollWeek(monUtc + 3600) == true and st.winsWeek == "2026-12-21" and st.rev == 10)
+    PEL.state = savedState
+  end)
+  if not okWk then realprint("weekId utc: " .. tostring(errWk)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
