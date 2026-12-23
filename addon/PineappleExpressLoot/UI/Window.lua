@@ -4969,7 +4969,8 @@ local detachedCount = 0
 local DETACHED_SIZE = { roll = { 780, 520 }, bags = { 480, 420 } }
 function UI:BuildDetached(sec)
   detachedCount = detachedCount + 1
-  local f = CreateFrame("Frame", "PineappleLootWindow_" .. sec.key, UIParent)
+  local frameName = "PineappleLootWindow_" .. sec.key
+  local f = CreateFrame("Frame", frameName, UIParent)
   local size = DETACHED_SIZE[sec.key] or { 830, 560 }
   f:SetSize(size[1], size[2])
   layered(f, "DIALOG", "LOW") -- its own layer, so the main window never draws through it
@@ -4984,10 +4985,13 @@ function UI:BuildDetached(sec)
   makeMovable(f, sec.key)
   edged(f, C.bg, C.outer)
   outline(f, C.outer)
-  -- the small pop-outs (Roll, Bags) close with Escape too; closing the Roll
-  -- window never cancels the roll, it only hides it
-  if (sec.key == "roll" or sec.key == "bags") and UISpecialFrames then
-    table.insert(UISpecialFrames, "PineappleLootWindow_" .. sec.key)
+  -- every detached window closes with Escape (never cancels a roll, only hides it)
+  if UISpecialFrames then
+    local seen = false
+    for _, n in ipairs(UISpecialFrames) do
+      if n == frameName then seen = true break end
+    end
+    if not seen then table.insert(UISpecialFrames, frameName) end
   end
   local role = titleBar(f, sec.label)
   local content = CreateFrame("Frame", nil, f)

@@ -2377,4 +2377,74 @@ do
   end)
   if not okTM then realprint("trades mismatches: " .. tostring(errTM)) fail = fail + 1 end
 end
+
+-- Detached windows: UISpecialFrames (Escape close) positive and negative tests
+do
+  local okEsc, errEsc = pcall(function()
+    local UIx = PEL.UI
+    local savedRole = PEL.db.roleOverride
+    local savedSpecial = UISpecialFrames
+    local savedDetached = UIx.detached
+    local savedFrame, savedCurrent = UIx.frame, UIx.current
+    local function countIn(list, name)
+      local n = 0
+      for _, v in ipairs(list or {}) do if v == name then n = n + 1 end end
+      return n
+    end
+
+    -- simulate main window closed so every section detaches cleanly
+    local fakeMain = { shown = false }
+    function fakeMain:IsShown() return self.shown end
+    function fakeMain:Show() self.shown = true end
+    function fakeMain:Hide() self.shown = false end
+    UIx.frame = fakeMain
+
+    UISpecialFrames = {}
+    UIx.detached = {}
+    PEL.db.roleOverride = "officer"
+    for _, key in ipairs({ "prefs", "reserves", "dist", "trades", "auto", "rules" }) do
+      UIx:Detach(key)
+      check("detached " .. key .. " registered in UISpecialFrames", countIn(UISpecialFrames, "PineappleLootWindow_" .. key) == 1)
+    end
+    -- opening a detached tab again does not duplicate UISpecialFrames entries
+    UIx:Detach("prefs", "Auto roll")
+    UIx:BuildDetached({ key = "prefs", label = "Settings", tabs = { "General" } })
+    check("detached prefs not duplicated in UISpecialFrames", countIn(UISpecialFrames, "PineappleLootWindow_prefs") == 1)
+
+    -- negative: if main window is already showing a section, Detach does not spawn a detached window
+    UISpecialFrames = {}
+    UIx.detached = {}
+    fakeMain.shown = true
+    UIx.current = "reserves"
+    UIx:Detach("reserves")
+    check("Detach skips popout when main window already shows that section", UIx.detached.reserves == nil and countIn(UISpecialFrames, "PineappleLootWindow_reserves") == 0)
+    fakeMain.shown = false
+
+    -- negative: raider detaching staff-only sections does not create frame or register Escape
+    UISpecialFrames = {}
+    UIx.detached = {}
+    PEL.db.roleOverride = "raider"
+    UIx:Detach("trades")
+    UIx:Detach("auto")
+    check("raider cannot register detached staff windows in UISpecialFrames",
+      countIn(UISpecialFrames, "PineappleLootWindow_trades") == 0
+      and countIn(UISpecialFrames, "PineappleLootWindow_auto") == 0
+      and UIx.detached.trades == nil and UIx.detached.auto == nil)
+    -- positive: raider can still detach Settings (e.g. Minimap > Settings / /pxl autoroll) and close with Escape
+    UIx:Detach("prefs", "Auto roll")
+    check("raider detached Settings registered in UISpecialFrames", countIn(UISpecialFrames, "PineappleLootWindow_prefs") == 1)
+
+    -- negative: missing UISpecialFrames global does not crash BuildDetached
+    UISpecialFrames = nil
+    UIx.detached = {}
+    local okNil = pcall(function() UIx:Detach("reserves") end)
+    check("BuildDetached handles nil UISpecialFrames safely", okNil and UIx.detached.reserves ~= nil)
+
+    UIx.frame, UIx.current = savedFrame, savedCurrent
+    UISpecialFrames = savedSpecial
+    UIx.detached = savedDetached
+    PEL.db.roleOverride = savedRole
+  end)
+  if not okEsc then realprint("detached escape: " .. tostring(errEsc)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
