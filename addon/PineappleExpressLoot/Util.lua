@@ -231,6 +231,34 @@ function U.key(name)
   return U.first(name):lower()
 end
 
+-- Strip "-Realm" suffix and normalize spaces, keeping two-word names intact
+-- ("John Doe-Forever" -> "John Doe").
+function U.stripRealm(name)
+  if type(name) ~= "string" then return "" end
+  local s = name:gsub("%-.*$", "")
+  s = s:gsub("^%s+", ""):gsub("%s+$", ""):gsub("%s+", " ")
+  return s
+end
+
+-- Full-name comparison key ("John Doe-Forever" -> "john doe").
+function U.fullKey(name)
+  return U.stripRealm(name):lower()
+end
+
+-- True when two names refer to the same player:
+--   - Exact full-name match (ignoring -Realm and case), OR
+--   - One name is a single-word shorthand matching the first word of a two-word name.
+-- Two distinct two-word names ("John Doe" vs "John Smith") return false.
+function U.samePlayer(a, b)
+  local fa, fb = U.fullKey(a), U.fullKey(b)
+  if fa == "" or fb == "" then return false end
+  if fa == fb then return true end
+  local aMulti = fa:find(" ", 1, true) ~= nil
+  local bMulti = fb:find(" ", 1, true) ~= nil
+  if aMulti and bMulti then return false end
+  return U.key(a) == U.key(b)
+end
+
 function U.sortedKeys(t)
   local keys = {}
   for k in pairs(t) do keys[#keys + 1] = k end

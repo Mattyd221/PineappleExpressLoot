@@ -71,16 +71,31 @@ end
 -- Names
 ----------------------------------------------------------------------
 function PEL:BuildNameIndex()
+  self.fullNameIndex = {}
   self.nameIndex = {}
   for name in pairs(self.state.players) do
-    self.nameIndex[U.key(name)] = name
+    self.fullNameIndex[U.fullKey(name)] = name
+    local k = U.key(name)
+    if self.nameIndex[k] == nil then
+      self.nameIndex[k] = name
+    elseif self.nameIndex[k] ~= name then
+      -- two or more roster players share this first word: single-word lookup is ambiguous
+      self.nameIndex[k] = false
+    end
   end
 end
 
 -- Map any spelling of a character name onto the name used in saved data.
 function PEL:Canonical(name)
   if not name then return nil end
-  return self.nameIndex[U.key(name)] or name
+  local fk = U.fullKey(name)
+  if self.fullNameIndex and self.fullNameIndex[fk] then return self.fullNameIndex[fk] end
+  -- single-word shorthand ("Form" / "Form-Realm") maps only if unambiguous
+  if fk ~= "" and not fk:find(" ", 1, true) then
+    local hit = self.nameIndex and self.nameIndex[U.key(name)]
+    if hit then return hit end
+  end
+  return name
 end
 
 function PEL:Me()
@@ -103,7 +118,9 @@ end
 -- rank below Officer (2). Brenden, Dec 22.
 PEL.OFFICER_MAX_RANK = 2
 function PEL:RealOfficer()
-  if self.db and self.db.settings and self.db.settings.officers[U.key(UnitName and UnitName("player") or "")] then return true end
+  local me = UnitName and UnitName("player") or ""
+  local offs = self.db and self.db.settings and self.db.settings.officers
+  if offs and (offs[U.fullKey(me)] or offs[U.key(me)]) then return true end
   if IsInGuild and IsInGuild() and GetGuildInfo then
     local _, _, rankIndex = GetGuildInfo("player")
     if rankIndex and rankIndex <= PEL.OFFICER_MAX_RANK then return true end
@@ -155,7 +172,7 @@ function PEL:RealMasterLooter()
       local me = UnitName and UnitName("player")
       for i = 1, GetNumGroupMembers() do
         local name, _, _, _, _, _, _, _, _, _, isML = GetRaidRosterInfo(i)
-        if isML and name and me and (name == me or U.key(name) == U.key(me)) then return true end
+        if isML and name and me and (name == me or U.samePlayer(name, me)) then return true end
       end
     end
   end

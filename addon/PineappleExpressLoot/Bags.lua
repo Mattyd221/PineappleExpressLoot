@@ -237,7 +237,7 @@ local function candidateIndex(slot, name)
   for i = 1, 40 do
     local c = GetMasterLootCandidate(slot, i)
     if not c then break end
-    if U.key(c) == U.key(name) then return i end
+    if U.samePlayer(c, name) then return i end
   end
 end
 

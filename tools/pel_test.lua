@@ -2119,7 +2119,7 @@ do
     local ml = PEL.IsMasterLooter
     PEL.IsMasterLooter = function() return true end
     check("roster: add cleans the name", A:AddPlayer("  form   issues ", "warrior") and PEL.state.players["Form Issues"] and PEL.state.players["Form Issues"].class == "WARRIOR")
-    check("roster: same first word is the same player", not A:AddPlayer("Form Other", "MAGE"))
+    check("roster: duplicate full name refused", not A:AddPlayer("form issues", "MAGE"))
     check("roster: unknown class refused", not A:AddPlayer("Guy Diamondz", "DEATHKNIGHT"))
     A:AddPlayer("Guy Diamondz", "")
     R.lockWeek(PEL.state, 1, { ["Form Issues"] = { 111, 222 } })
@@ -2714,5 +2714,85 @@ do
     Roll.myRanges, UnitName, RandomRoll = savedMR, savedUN, savedRR
   end)
   if not okLock then realprint("choice lock: " .. tostring(errLock)) fail = fail + 1 end
+end
+
+-- WS2: Two-word character name disambiguation (positive and negative)
+do
+  local okNm, errNm = pcall(function()
+    local U, A, Rl, T, G = PEL.Util, PEL.Awards, PEL.Roll, PEL.Trade, PEL.Gear
+    -- Util helpers
+    check("names: stripRealm & fullKey preserve two-word names",
+      U.stripRealm("John Doe-Forever") == "John Doe" and U.fullKey("John Doe-Forever") == "john doe")
+    check("names: samePlayer matches realm variants and single-word shorthand",
+      U.samePlayer("John Doe", "John Doe-Forever") and U.samePlayer("Form", "Form Issues") and U.samePlayer("Form Issues", "Form"))
+    check("names: samePlayer separates two-word names sharing first word",
+      not U.samePlayer("John Doe", "John Smith") and not U.samePlayer("John Doe-Forever", "John Smith-Forever"))
+
+    -- Roster & Canonical with two players sharing first word
+    local savedState = PEL.state
+    local savedRole = PEL.db.roleOverride
+    local savedIG = IsInGroup
+    IsInGroup = function() return false end
+    PEL.db.roleOverride = "officer"
+    PEL.state = PEL.Rules.newState()
+    PEL:BuildNameIndex()
+
+    check("names: can add John Doe and John Smith to roster",
+      A:AddPlayer("John Doe", "WARRIOR") and A:AddPlayer("John Smith", "MAGE")
+      and PEL.state.players["John Doe"] ~= nil and PEL.state.players["John Smith"] ~= nil)
+    check("names: duplicate full name still refused", not A:AddPlayer("john doe", "ROGUE"))
+    check("names: Canonical resolves full names with realm accurately",
+      PEL:Canonical("John Doe-Forever") == "John Doe" and PEL:Canonical("John Smith-Forever") == "John Smith")
+    check("names: ambiguous single-word 'John' does not falsely map to either",
+      PEL:Canonical("John") == "John")
+    -- Unambiguous single-word shorthand still works when only one player has that first word
+    A:AddPlayer("Unique Person", "PRIEST")
+    check("names: unambiguous single-word maps to Unique Person", PEL:Canonical("Unique-Forever") == "Unique Person")
+    -- Non-roster two-word name sharing first word with roster player does NOT rewrite to roster player
+    check("names: non-roster 'Unique Other' does not collapse to 'Unique Person'",
+      PEL:Canonical("Unique Other") == "Unique Other")
+
+    -- Roll session: non-roster two-word players sharing first word roll independently
+    local savedSess, savedCan = Rl.session, Rl.canRun
+    Rl.canRun = function() return true end
+    Rl.session = { id = 950, item = { id = 5000, category = "armor" }, interest = {}, rolls = {}, lockedChoice = {} }
+    Rl:OnAddon("I;950;MS", "Alex Alpha-Forever")
+    Rl:OnAddon("I;950;MS", "Alex Beta-Forever")
+    Rl:OnSystem("Alex Alpha rolls 40 (1-100)")
+    Rl:OnSystem("Alex Beta rolls 85 (1-100)")
+    check("names: two non-roster PUGs sharing first word keep separate rolls",
+      Rl.session.rolls["Alex Alpha"] and Rl.session.rolls["Alex Alpha"].value == 40
+      and Rl.session.rolls["Alex Beta"] and Rl.session.rolls["Alex Beta"].value == 85)
+    Rl.session, Rl.canRun = savedSess, savedCan
+
+    -- Trade: trading John Smith does NOT clear John Doe's pending queue or award
+    local savedPending = T.pending
+    T.pending = {}
+    T:Queue("John Doe", 7001, "[Sword]")
+    T:Queue("John Smith", 7001, "[Sword]")
+    check("names: pending trade queues stay separate", T:Waiting("John Doe") == 1 and T:Waiting("John Smith") == 1)
+    local awDoe = A:Add("John Doe", 7001, "MS")
+    local awSmith = A:Add("John Smith", 7001, "MS")
+    T:MarkGiven(awSmith, "trade")
+    check("names: marking John Smith given leaves John Doe untouched",
+      awSmith.given == "trade" and awDoe.given == nil and T:Waiting("John Doe") == 1 and T:Waiting("John Smith") == 0)
+    T.pending = savedPending
+
+    -- Gear: snapshots for John Doe and John Smith stay isolated
+    local savedGear = PEL.db.gear
+    PEL.db.gear = {}
+    G.save("John Doe", { [1] = 11111 })
+    G.save("John Smith", { [1] = 22222 })
+    check("names: gear snapshots isolated per full name",
+      G.get("John Doe") and G.get("John Doe").slots[1] == 11111
+      and G.get("John Smith") and G.get("John Smith").slots[1] == 22222)
+    PEL.db.gear = savedGear
+
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+    PEL.db.roleOverride = savedRole
+    IsInGroup = savedIG
+  end)
+  if not okNm then realprint("names: " .. tostring(errNm)) fail = fail + 1 end
 end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

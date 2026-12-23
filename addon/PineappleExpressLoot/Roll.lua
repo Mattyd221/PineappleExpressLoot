@@ -89,7 +89,7 @@ function Roll.classOf(name)
   for i = 1, GetNumGroupMembers() or 0 do units[#units + 1] = (raid and "raid" or "party") .. i end
   for _, unit in ipairs(units) do
     local nm = UnitName(unit)
-    if nm and U.key(nm) == U.key(name) then
+    if nm and U.samePlayer(nm, name) then
       local _, token = UnitClass(unit)
       return token
     end
@@ -334,30 +334,49 @@ function Roll:Clear()
   PEL:Fire("ROLL")
 end
 
--- Roster name if known, else the bare character name (no realm, no extra words),
--- so a sender and their roll message land on one entry.
+-- Roster name if known, else the bare character name (no realm),
+-- so a sender and their roll message land on one entry without colliding
+-- distinct two-word names that share the same first word ("John Doe" vs "John Smith").
 local function rollName(name, s)
-  local canon = PEL:Canonical(name)
+  local clean = U.stripRealm(name)
+  if clean == "" then clean = name end
+  local canon = PEL:Canonical(clean)
   if PEL.state.players[canon] then return canon end
-  -- not on the roster: keep the name as received, and fold together the
-  -- same person reported in two spellings ("Form" and "Form Issues")
-  local key = U.key(name)
   if s then
+    local fk = U.fullKey(clean)
+    local isMulti = fk:find(" ", 1, true) ~= nil
+    -- 1) exact full-name match (case-insensitive, realm-stripped)
     for _, tbl in ipairs({ s.interest, s.rolls }) do
       for existing in pairs(tbl) do
-        if existing ~= name and U.key(existing) == key then
-          if #name > #existing then
-            for _, t2 in ipairs({ s.interest, s.rolls }) do
-              if t2[existing] ~= nil then t2[name] = t2[existing] t2[existing] = nil end
-            end
-            return name
-          end
-          return existing
+        if U.fullKey(existing) == fk then return existing end
+      end
+    end
+    -- 2) fold single-word shorthand with a two-word name only if unambiguous in this session
+    local k = U.key(clean)
+    local multiCount, match = 0, nil
+    local seen = {}
+    for _, tbl in ipairs({ s.interest, s.rolls }) do
+      for existing in pairs(tbl) do
+        if not seen[existing] and U.key(existing) == k then
+          seen[existing] = true
+          local efk = U.fullKey(existing)
+          local eMulti = efk:find(" ", 1, true) ~= nil
+          if eMulti then multiCount = multiCount + 1 end
+          if isMulti ~= eMulti then match = existing end
         end
       end
     end
+    if match and (isMulti and multiCount == 0 or (not isMulti and multiCount == 1)) then
+      if #clean > #match then
+        for _, t2 in ipairs({ s.interest, s.rolls, s.lockedChoice }) do
+          if t2 and t2[match] ~= nil then t2[clean] = t2[match] t2[match] = nil end
+        end
+        return clean
+      end
+      return match
+    end
   end
-  return name
+  return clean
 end
 
 -- Interest from addon messages. Anyone who rolled without one is read from the
@@ -488,7 +507,7 @@ local function candidateIndex(slot, name)
   for i = 1, 40 do
     local c = GetMasterLootCandidate(slot, i)
     if not c then break end
-    if U.key(c) == U.key(name) then return i end
+    if U.samePlayer(c, name) then return i end
   end
 end
 
@@ -637,7 +656,7 @@ function Roll:Award(name, asDE)
   endLocal(s.id, "A", name .. ";" .. s.item.id)
   -- the winner's own game shows the toast when this message arrives; show it here
   -- too when the winner is me, or when no group message can carry it (solo test)
-  if U.key(name) == U.key(UnitName and UnitName("player") or "") or not (IsInGroup and IsInGroup()) then
+  if U.samePlayer(name, UnitName and UnitName("player") or "") or not (IsInGroup and IsInGroup()) then
     Roll.toast(s.item.id, s.id)
   end
   s.closed = true
@@ -740,31 +759,32 @@ end
 function Roll.isAuthorizedSender(sender)
   if not sender or sender == "" then return false end
   if not (IsInGroup and IsInGroup()) then return true end
-  local key = U.key(sender)
-  if PEL.db and PEL.db.settings and PEL.db.settings.officers and PEL.db.settings.officers[key] then return true end
+  local fkey, key = U.fullKey(sender), U.key(sender)
+  local offs = PEL.db and PEL.db.settings and PEL.db.settings.officers
+  if offs and (offs[fkey] or offs[key]) then return true end
   if PEL.Live and PEL.Live.masterLooterName then
     local ml = PEL.Live.masterLooterName()
-    if ml and U.key(ml) == key then return true end
+    if ml and U.samePlayer(ml, sender) then return true end
   end
   if IsInRaid and IsInRaid() and GetRaidRosterInfo and GetNumGroupMembers then
     for i = 1, GetNumGroupMembers() or 0 do
       local name, rank, _, _, _, _, _, _, _, _, isML = GetRaidRosterInfo(i)
-      if name and U.key(name) == key then
+      if name and U.samePlayer(name, sender) then
         if isML or (rank and rank >= 1) then return true end
       end
     end
   elseif GetNumGroupMembers and UnitName and UnitIsGroupLeader then
-    if U.key(UnitName("player") or "") == key and UnitIsGroupLeader("player") then return true end
+    if U.samePlayer(UnitName("player") or "", sender) and UnitIsGroupLeader("player") then return true end
     for i = 1, GetNumGroupMembers() or 0 do
       local u = "party" .. i
       local name = UnitName(u)
-      if name and U.key(name) == key and UnitIsGroupLeader(u) then return true end
+      if name and U.samePlayer(name, sender) and UnitIsGroupLeader(u) then return true end
     end
   end
   if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
     for i = 1, GetNumGuildMembers() or 0 do
       local name, _, rankIndex = GetGuildRosterInfo(i)
-      if name and U.key(name) == key and rankIndex and rankIndex <= (PEL.OFFICER_MAX_RANK or 2) then return true end
+      if name and U.samePlayer(name, sender) and rankIndex and rankIndex <= (PEL.OFFICER_MAX_RANK or 2) then return true end
     end
   end
   return false
@@ -787,7 +807,7 @@ function Roll:OnAddon(text, sender)
     if PEL.MyRolls then PEL.MyRolls.onDrops(a) end
   elseif op == "E" or op == "A" then
     if not Roll.isAuthorizedSender(sender) then return end
-    if op == "A" and b ~= "" and U.key(b) == U.key(UnitName and UnitName("player") or "") then
+    if op == "A" and b ~= "" and U.samePlayer(b, UnitName and UnitName("player") or "") then
       Roll.toast(tonumber(c) or (self.incoming and self.incoming.itemId), a)
     end
     if self.incoming and self.incoming.id == a then self.incoming = nil PEL:Fire("ROLL_POPUP") end

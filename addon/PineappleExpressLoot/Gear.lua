@@ -55,8 +55,8 @@ local function store()
 end
 
 function G.save(name, slots)
-  local key = U.key(name)
-  local e = store()[key] or { name = U.first(name), slots = {} }
+  local key = U.fullKey(name)
+  local e = store()[key] or { name = U.stripRealm(name), slots = {} }
   for inv, id in pairs(slots) do e.slots[inv] = id end
   e.t = time()
   store()[key] = e
@@ -64,7 +64,18 @@ function G.save(name, slots)
 end
 
 function G.get(name)
-  return store()[U.key(name or "")]
+  local s = store()
+  local fk = U.fullKey(name or "")
+  if s[fk] then return s[fk] end
+  -- fallback for single-word queries or legacy first-word entries when unambiguous
+  if fk ~= "" and not fk:find(" ", 1, true) then
+    local hit, count = nil, 0
+    for k, v in pairs(s) do
+      if U.key(k) == fk then hit = v count = count + 1 end
+    end
+    if count == 1 then return hit end
+  end
+  return s[U.key(name or "")]
 end
 
 function G.count()
@@ -108,7 +119,7 @@ end
 
 function G.onMessage(prefix, text, channelName, sender)
   if prefix ~= PREFIX or not text or not sender then return end
-  if U.key(sender) == U.key(PEL:Me() or "") then return end
+  if U.samePlayer(sender, PEL:Me() or "") then return end
   if text == "?" then
     G.broadcast(false)
   elseif text:sub(1, 2) == "G;" then

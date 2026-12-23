@@ -228,7 +228,7 @@ function A:AddPlayer(name, class)
   name, class = cleanName(name), tostring(class or ""):upper()
   if name == "" then return false, "Enter a name." end
   if class ~= "" and not CLASS_OK[class] then return false, "Unknown class." end
-  local existing = PEL.nameIndex and PEL.nameIndex[U.key(name)]
+  local existing = PEL.fullNameIndex and PEL.fullNameIndex[U.fullKey(name)]
   if existing then return false, existing .. " is already on the roster." end
   R.addPlayer(PEL.state, name, { class = class ~= "" and class or nil })
   return rosterDone("roster_add", { player = name, class = class })
@@ -244,7 +244,7 @@ function A:EditPlayer(name, newName, class)
   if class ~= "" and not CLASS_OK[class] then return false, "Unknown class." end
   if newName ~= name then
     -- another spelling of someone else (same first word) would merge two people
-    local other = PEL.nameIndex and PEL.nameIndex[U.key(newName)]
+    local other = PEL.fullNameIndex and PEL.fullNameIndex[U.fullKey(newName)]
     if other and other ~= name then return false, other .. " is already on the roster." end
     local ok, why = R.renamePlayer(PEL.state, name, newName)
     if not ok then return false, why end
