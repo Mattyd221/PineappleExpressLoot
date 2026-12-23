@@ -4087,7 +4087,7 @@ end
 UI.style = { C = C, button = button, label = label, box = box, chip = chip, edged = edged, outline = outline, fill = fill, setColor = setColor, hex = hex, setFont = setFont }
 local SECTIONS = {
   -- popout: never drawn inside the main window; its menu entry opens its own window
-  { key = "roll", label = "Roll", popout = true, tabs = { "Roll order" } },
+  { key = "roll", label = "Roll", ml = true, popout = true, tabs = { "Roll order" } },
   { key = "reserves", label = "Reserves", tabs = { "By player", "By item", "Roster", "Import" } },
   -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
@@ -4823,6 +4823,7 @@ local function visibleTabs(sec)
   return out
 end
 UI.allowed, UI.tabAllowed, UI.visibleTabs, UI.TAB_ACCESS = allowed, tabAllowed, visibleTabs, TAB_ACCESS
+UI.section = function(k) return byKey[k] end
 
 local function managed(sec)
   if not allowed(sec) then
@@ -4935,6 +4936,12 @@ function UI:RefreshAll()
         d.view:Refresh()
       end
     end
+  end
+  if self.rollStrip and self.rollStrip:IsShown() and not allowed(byKey.roll) and not (PEL.Roll and PEL.Roll.canRun()) then
+    self.rollStrip:Hide()
+  end
+  if self.bags and self.bags:IsShown() and not allowed(byKey.bags) then
+    self.bags:Hide()
   end
 end
 
@@ -5536,6 +5543,10 @@ end
 function UI:ToggleRoll()
   local f = self.rollStrip
   if f and f:IsShown() then f:Hide() return end
+  if not allowed(byKey.roll) and not (PEL.Roll and PEL.Roll.canRun()) then
+    PEL:Print("Only the master looter or an officer can open Roll.")
+    return
+  end
   self:ShowRoll()
 end
 

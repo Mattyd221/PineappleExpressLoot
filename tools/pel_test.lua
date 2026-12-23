@@ -2447,4 +2447,80 @@ do
   end)
   if not okEsc then realprint("detached escape: " .. tostring(errEsc)) fail = fail + 1 end
 end
+
+-- Roll sidebar & ML Roll Strip role gating (positive and negative tests)
+do
+  local okRG, errRG = pcall(function()
+    local UIx = PEL.UI
+    local savedRole = PEL.db.roleOverride
+    local savedIsOff, savedIsML = PEL.IsOfficer, PEL.IsMasterLooter
+    local savedInGroup = IsInGroup
+    local savedStrip = UIx.rollStrip
+    local savedFrame = UIx.frame
+
+    local rollSec = UIx.section("roll")
+    check("roll section exists and is marked ml", rollSec ~= nil and rollSec.ml == true)
+
+    local fakeStrip = { shown = false }
+    function fakeStrip:IsShown() return self.shown end
+    function fakeStrip:Show() self.shown = true end
+    function fakeStrip:Hide() self.shown = false end
+    function fakeStrip:Refresh() end
+    function fakeStrip:Raise() end
+    UIx.rollStrip = fakeStrip
+
+    local fakeMain = { shown = false }
+    function fakeMain:IsShown() return self.shown end
+    function fakeMain:Show() self.shown = true end
+    function fakeMain:Hide() self.shown = false end
+    UIx.frame = fakeMain
+
+    -- negative: raider in a group cannot see Roll in sidebar, nor open via Select/Detach/ToggleRoll
+    PEL.db.roleOverride = "raider"
+    IsInGroup = function() return true end
+    check("roll: hidden from raider in sidebar (allowed=false)", not UIx.allowed(rollSec))
+    fakeStrip.shown = false
+    printed = {}
+    UIx:Select("roll")
+    check("roll: raider Select('roll') refused and strip stays hidden", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
+    printed = {}
+    UIx:Detach("roll")
+    check("roll: raider /pxl roll (Detach) refused and strip stays hidden", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
+    printed = {}
+    UIx:ToggleRoll()
+    check("roll: raider ToggleRoll keybinding refused in group", not fakeStrip.shown and printed[#printed] and printed[#printed]:find("Only the master looter or an officer") ~= nil)
+
+    -- positive: officer and non-officer ML are allowed and can open Roll Strip
+    PEL.db.roleOverride = "officer"
+    check("roll: officer allowed in sidebar", UIx.allowed(rollSec))
+    UIx:Select("roll")
+    check("roll: officer Select('roll') shows Roll Strip", fakeStrip.shown)
+    UIx:ToggleRoll()
+    check("roll: officer ToggleRoll hides open Roll Strip", not fakeStrip.shown)
+
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return false end
+    PEL.IsMasterLooter = function() return true end
+    check("roll: non-officer master looter allowed in sidebar", UIx.allowed(rollSec))
+    UIx:Detach("roll")
+    check("roll: non-officer master looter Detach('roll') shows Roll Strip", fakeStrip.shown)
+
+    -- negative: losing ML/officer role in a group hides an already-open Roll Strip on RefreshAll
+    PEL.IsMasterLooter = function() return false end
+    UIx:RefreshAll()
+    check("roll: RefreshAll hides open Roll Strip when demoted to raider in group", not fakeStrip.shown)
+
+    -- positive: solo player (not in group) can still use ToggleRoll for solo testing
+    IsInGroup = function() return false end
+    UIx:ToggleRoll()
+    check("roll: solo player can still toggle Roll Strip for solo testing", fakeStrip.shown)
+
+    UIx.rollStrip = savedStrip
+    UIx.frame = savedFrame
+    IsInGroup = savedInGroup
+    PEL.IsOfficer, PEL.IsMasterLooter = savedIsOff, savedIsML
+    PEL.db.roleOverride = savedRole
+  end)
+  if not okRG then realprint("roll gating: " .. tostring(errRG)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
