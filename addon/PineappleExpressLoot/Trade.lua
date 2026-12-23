@@ -84,6 +84,10 @@ local MESSAGES = {
 }
 
 function T:Start(name)
+  if InCombatLockdown and InCombatLockdown() then
+    PEL:Print("Can't open a trade during combat.")
+    return false, "combat"
+  end
   local status, unit = self:Status(name)
   if status ~= "ready" then
     PEL:Print(string.format(MESSAGES[status] or "%s can't be traded with right now.", name))

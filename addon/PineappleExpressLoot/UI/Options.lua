@@ -7,11 +7,14 @@ local O = {}
 PEL.OptionsPanel = O
 
 -- Close the game's options first, so the two windows don't stack.
+-- HideUIPanel is protected during combat lockdown, so skip it in combat.
 function O.open()
-  if SettingsPanel and SettingsPanel.IsShown and SettingsPanel:IsShown() then
-    if HideUIPanel then HideUIPanel(SettingsPanel) else SettingsPanel:Hide() end
-  elseif InterfaceOptionsFrame and InterfaceOptionsFrame.IsShown and InterfaceOptionsFrame:IsShown() then
-    if HideUIPanel then HideUIPanel(InterfaceOptionsFrame) else InterfaceOptionsFrame:Hide() end
+  if not (InCombatLockdown and InCombatLockdown()) then
+    if SettingsPanel and SettingsPanel.IsShown and SettingsPanel:IsShown() then
+      if HideUIPanel then HideUIPanel(SettingsPanel) else SettingsPanel:Hide() end
+    elseif InterfaceOptionsFrame and InterfaceOptionsFrame.IsShown and InterfaceOptionsFrame:IsShown() then
+      if HideUIPanel then HideUIPanel(InterfaceOptionsFrame) else InterfaceOptionsFrame:Hide() end
+    end
   end
   if PEL.UI and PEL.UI.Open then PEL.UI:Open() end
 end

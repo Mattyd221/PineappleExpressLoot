@@ -2795,4 +2795,58 @@ do
   end)
   if not okNm then realprint("names: " .. tostring(errNm)) fail = fail + 1 end
 end
+
+-- WS3: Combat-lockdown guards in Keys.Listen, Options.open, and Trade:Start (positive & negative)
+do
+  local okCb, errCb = pcall(function()
+    local savedICL = InCombatLockdown
+    -- Keys.Listen
+    local cbVal, cbCalls = "unset", 0
+    InCombatLockdown = function() return true end
+    local okL = PEL.Keys.Listen(function(v) cbVal = v cbCalls = cbCalls + 1 end)
+    check("combat: Keys.Listen refused in combat and invokes callback with nil", okL == false and cbCalls == 1 and cbVal == nil)
+    InCombatLockdown = function() return false end
+    local cancelCalled = false
+    local okL2 = PEL.Keys.Listen(function(v) if v == nil then cancelCalled = true end end)
+    check("combat: Keys.Listen succeeds out of combat", okL2 == true)
+    InCombatLockdown = function() return true end
+    PEL.Keys.CancelListen()
+    check("combat: CancelListen in combat cancels safely without error", cancelCalled == true)
+
+    -- Options.open: skips HideUIPanel in combat, uses it out of combat
+    local oHide, oOpen = _G.HideUIPanel, PEL.UI.Open
+    local hidden, opened = false, false
+    _G.SettingsPanel = { IsShown = function() return true end, Hide = function() hidden = true end }
+    _G.HideUIPanel = function(f) f:Hide() end
+    PEL.UI.Open = function() opened = true end
+    InCombatLockdown = function() return true end
+    PEL.OptionsPanel.open()
+    check("combat: Options.open skips HideUIPanel in combat and still opens /pxl", not hidden and opened)
+    hidden, opened = false, false
+    InCombatLockdown = function() return false end
+    PEL.OptionsPanel.open()
+    check("combat: Options.open closes SettingsPanel out of combat", hidden and opened)
+    _G.HideUIPanel, _G.SettingsPanel, PEL.UI.Open = oHide, nil, oOpen
+
+    -- Trade:Start: blocks in combat without calling InitiateTrade
+    local oInit, oUN, oNGM, oIR, oUIC, oCID = InitiateTrade, UnitName, GetNumGroupMembers, IsInRaid, UnitIsConnected, CheckInteractDistance
+    local traded = false
+    InitiateTrade = function() traded = true end
+    UnitName = function(u) return u == "raid1" and "Seebo" or "Form" end
+    GetNumGroupMembers = function() return 1 end
+    IsInRaid = function() return true end
+    UnitIsConnected = function() return true end
+    CheckInteractDistance = function() return true end
+    InCombatLockdown = function() return true end
+    local okT, whyT = PEL.Trade:Start("Seebo")
+    check("combat: Trade:Start blocked in combat", okT == false and whyT == "combat" and not traded)
+    InCombatLockdown = function() return false end
+    local okT2, whyT2 = PEL.Trade:Start("Seebo")
+    check("combat: Trade:Start works out of combat", okT2 == true and whyT2 == "ready" and traded)
+    InitiateTrade, UnitName, GetNumGroupMembers, IsInRaid, UnitIsConnected, CheckInteractDistance = oInit, oUN, oNGM, oIR, oUIC, oCID
+
+    InCombatLockdown = savedICL
+  end)
+  if not okCb then realprint("combat guards: " .. tostring(errCb)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

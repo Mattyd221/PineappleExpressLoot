@@ -96,26 +96,52 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
 ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+ev:RegisterEvent("PLAYER_REGEN_DISABLED")
 ev:SetScript("OnEvent", function(_, event)
-  if event == "PLAYER_LOGIN" or pending then pending = false K.Apply() end
+  if event == "PLAYER_REGEN_DISABLED" then
+    K.CancelListen()
+  elseif event == "PLAYER_LOGIN" or pending then
+    pending = false
+    K.Apply()
+  end
 end)
 PEL:On("PROFILE", function() K.Apply() end)
 
 -- Listen for the next key press. cb(keyString) is called once; ESC cancels with nil.
-local catcher
+-- Guarded against combat lockdown so SetPropagateKeyboardInput is never called in combat.
+local catcher, activeCb
 function K.Listen(cb)
+  if InCombatLockdown and InCombatLockdown() then
+    PEL:Print("Can't change keybindings during combat.")
+    if cb then cb(nil) end
+    return false
+  end
   catcher = catcher or CreateFrame("Frame", nil, UIParent)
   catcher:SetAllPoints(UIParent)
   catcher:SetFrameStrata("TOOLTIP")
   catcher:EnableKeyboard(true)
   if catcher.SetPropagateKeyboardInput then pcall(catcher.SetPropagateKeyboardInput, catcher, false) end
+  activeCb = cb
   catcher:SetScript("OnKeyDown", function(self, key)
     local s = K.keyString(key, IsAltKeyDown and IsAltKeyDown(), IsControlKeyDown and IsControlKeyDown(), IsShiftKeyDown and IsShiftKeyDown())
     if not s then return end
-    self:EnableKeyboard(false)
-    self:Hide()
-    cb(s ~= "ESCAPE" and s or nil)
+    local fn = activeCb
+    activeCb = nil
+    K.CancelListen()
+    if fn then fn(s ~= "ESCAPE" and s or nil) end
   end)
   catcher:Show()
+  return true
 end
-function K.CancelListen() if catcher then catcher:EnableKeyboard(false) catcher:Hide() end end
+function K.CancelListen()
+  local fn = activeCb
+  activeCb = nil
+  if catcher then
+    catcher:Hide()
+    if not (InCombatLockdown and InCombatLockdown()) then
+      catcher:EnableKeyboard(false)
+      if catcher.SetPropagateKeyboardInput then pcall(catcher.SetPropagateKeyboardInput, catcher, true) end
+    end
+  end
+  if fn then fn(nil) end
+end
