@@ -469,23 +469,26 @@ end
 
 -- kind: "RESERVE", "MS", "OS" or "TM" (transmog: counted, never capped, never uses weeks). A win uses up that item's weeks but never
 -- deletes them: the total stays in weeks[][] and the win is logged with the
--- weeks it consumed.
-function M.recordWin(state, name, item, kind, note)
+-- weeks it consumed. opts.historical = true records a prior-week fix without touching current wins or spent weeks.
+function M.recordWin(state, name, item, kind, note, opts)
+  opts = opts or {}
   local w = state.wins[name]
-  local used = M.weeksFor(state, name, item.id)
-  if kind == "RESERVE" then
-    w.reserve = w.reserve + 1
-  elseif kind == "MS" then
-    local field = (item.category == "armor") and "msArmor" or "msWeapon"
-    w[field] = w[field] + 1
-  elseif kind == "OS" then
-    w.os = (w.os or 0) + 1
-  elseif kind == "TM" then
-    w.tm = (w.tm or 0) + 1
-  end
-  if state.cfg.consumeWeeksOnWin and used > 0 and kind ~= "TM" and kind ~= "DE" then
-    state.spent[name] = state.spent[name] or {}
-    state.spent[name][item.id] = (state.spent[name][item.id] or 0) + used
+  local used = opts.historical and (opts.weeks or 0) or M.weeksFor(state, name, item.id)
+  if not opts.historical then
+    if kind == "RESERVE" then
+      w.reserve = w.reserve + 1
+    elseif kind == "MS" then
+      local field = (item.category == "armor") and "msArmor" or "msWeapon"
+      w[field] = w[field] + 1
+    elseif kind == "OS" then
+      w.os = (w.os or 0) + 1
+    elseif kind == "TM" then
+      w.tm = (w.tm or 0) + 1
+    end
+    if state.cfg.consumeWeeksOnWin and used > 0 and kind ~= "TM" and kind ~= "DE" then
+      state.spent[name] = state.spent[name] or {}
+      state.spent[name][item.id] = (state.spent[name][item.id] or 0) + used
+    end
   end
   state.log[#state.log + 1] = { type = "win", name = name, item = item.id,
                                 kind = kind, weeks = used, note = note }
@@ -542,10 +545,18 @@ function M.renamePlayer(state, old, new)
   for _, k in ipairs(PER_PLAYER) do
     if state[k] then state[k][new], state[k][old] = state[k][old], nil end
   end
-  for _, e in ipairs(state.log or {}) do if e.name == old then e.name = new end end
+  for _, e in ipairs(state.log or {}) do
+    if e.name == old then e.name = new end
+    if type(e.rolls) == "table" then
+      for _, r in ipairs(e.rolls) do if r.n == old then r.n = new end end
+    end
+  end
   for _, t in ipairs(state.trades or {}) do
     if t.from == old then t.from = new end
     if t.to == old then t.to = new end
+  end
+  for _, d in ipairs(state.drops or {}) do
+    if d.auto == old then d.auto = new end
   end
   return true
 end

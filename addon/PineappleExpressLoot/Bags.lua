@@ -322,13 +322,14 @@ function Bags:OnLootOpened()
   for _, it in ipairs(items) do
     local rule = (not inCombat) and s.autoEnabled and Bags:RuleFor(it.itemId, it.quality)
     local idx = rule and candidateIndex(it.slot, rule.target)
+    local usedKeepFallback = false
     if rule and not idx then
       -- the target can't take it: follow the fallback choice
       local mode = s.autoFallback or "keep"
       if mode == "keep" then
         local me = UnitName and UnitName("player")
         idx = me and candidateIndex(it.slot, me)
-        if idx then rule = { target = me } end
+        if idx then rule = { target = me } usedKeepFallback = true end
       elseif mode == "ask" then
         PEL:Print("Auto-loot: " .. rule.target .. " can't take " .. it.link .. ". Left on the corpse for you to decide.")
       end
@@ -339,8 +340,16 @@ function Bags:OnLootOpened()
         given[#given + 1] = it.link .. " -> " .. rule.target
         sent = sent + 1
         byTarget[rule.target] = (byTarget[rule.target] or 0) + 1
-        if slotDrops[it.slot] and PEL.Drops and PEL.Drops.TagAutoLoot then
-          if PEL.Drops:TagAutoLoot(slotDrops[it.slot], rule.target) then dropsTagged = true end
+        -- Do not mark fallback "keep" items held by ML as terminal auto-loots (they still need rolling/awarding).
+        if not usedKeepFallback and PEL.Drops and PEL.Drops.TagAutoLoot then
+          local dropEntry = slotDrops[it.slot]
+          if not dropEntry and PEL.Drops.FindUntaggedDrop then
+            dropEntry = PEL.Drops:FindUntaggedDrop(it.itemId, it.sources)
+          end
+          if dropEntry and PEL.Drops:TagAutoLoot(dropEntry, rule.target) then
+            dropsTagged = true
+            if not slotDrops[it.slot] then newDrops[#newDrops + 1] = dropEntry end
+          end
         end
       else left[#left + 1] = it end
     else
@@ -376,6 +385,10 @@ function Bags:OnLootOpened()
 end
 
 function Bags:PostNow()
+  if not (PEL.CanManage and PEL:CanManage()) then
+    PEL:Print("Only officers or the master looter can announce loot.")
+    return
+  end
   local items = lootItems()
   if #items == 0 then PEL:Print("Open a loot window first.") return end
   local threshold = GetLootThreshold and GetLootThreshold() or 2

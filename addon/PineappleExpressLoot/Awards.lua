@@ -63,18 +63,30 @@ function A.ensurePlayer(name)
   return canon
 end
 
-function A:Add(name, itemId, kind, category, note)
+function A:Add(name, itemId, kind, category, note, extra)
+  -- In a group, only the master looter may record awards so shared state never diverges.
+  if (IsInGroup and IsInGroup()) and not A.canEdit() then
+    PEL:Print("While in a group, only the master looter can record awards.")
+    return nil, "not master looter"
+  end
   local state = PEL.state
   local canon = PEL:Canonical(name)
   if not state.players[canon] then canon = A.ensurePlayer(name) end
   if not canon or not state.players[canon] then return nil, "unknown player" end
   kind = (kind or "MS"):upper()
   category = category or A.categoryFor(itemId)
-  R.recordWin(state, canon, { id = tonumber(itemId), category = category }, kind, note)
+  extra = extra or {}
+  R.recordWin(state, canon, { id = tonumber(itemId), category = category }, kind, note,
+    extra.historical and { historical = true, weeks = extra.weeks or 0 } or nil)
   local e = state.log[#state.log]
   state.nextId = (state.nextId or 0) + 1
-  e.id, e.t, e.by = state.nextId, time(), PEL:Me()
-  e.category, e.field, e.winsWeek = category, winField(kind, category), state.winsWeek
+  e.id, e.t, e.by = state.nextId, extra.t or time(), PEL:Me()
+  e.uid = string.format("%d:%s:%d", e.t, e.by or "", e.id)
+  e.category, e.field, e.winsWeek = category, winField(kind, category), extra.winsWeek or state.winsWeek
+  if extra.editedFrom ~= nil then e.editedFrom = extra.editedFrom end
+  if extra.rolls ~= nil then e.rolls = extra.rolls end
+  if extra.given ~= nil then e.given = extra.given end
+  if extra.waiting ~= nil then e.waiting = extra.waiting end
   PEL:Audit("award", { id = e.id, player = canon, item = itemId, kind = kind })
   PEL:Fire("DATA")
   if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
@@ -112,16 +124,19 @@ end
 A.isCurrentWeek = isCurrentWinsWeek
 
 -- Reverse an award's effect and mark it void.
+-- Prior-week awards are purely historical: voiding them touches neither current-week wins nor state.spent.
 function A:Void(e)
   if not needOfficer() then return false end
   if not e or e.void then return false end
   local state = PEL.state
+  local curWeek = isCurrentWinsWeek(e)
   local w = state.wins[e.name]
-  if w and e.field and isCurrentWinsWeek(e) then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
-  if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and state.spent[e.name] then
+  if curWeek and w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
+  if curWeek and (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and state.spent[e.name] then
     state.spent[e.name][e.item] = math.max((state.spent[e.name][e.item] or 0) - e.weeks, 0)
   end
   e.void = true
+  if PEL.Trade and PEL.Trade.Unqueue then PEL.Trade:Unqueue(e.name, e.item) end
   PEL:Audit("void", { id = e.id, player = e.name })
   PEL:Fire("DATA")
   if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
@@ -130,7 +145,7 @@ end
 
 -- Change who won it, or the type. Done as void + new award so both are in history.
 -- The new award keeps the original date and rolls, and an item still waiting to be
--- traded waits for the new winner instead.
+-- traded waits for the new winner instead. Prior-week edits leave current wins and spent weeks untouched.
 function A:Change(e, newName, newKind)
   if not needOfficer() then return nil end
   if not e or e.void then return nil, "already void" end
@@ -139,30 +154,31 @@ function A:Change(e, newName, newKind)
   if not canon or not PEL.state.players[canon] then return nil, "unknown player" end
   local moved = canon ~= e.name
   local kind = newKind or e.kind
+  local curWeek = A.isCurrentWeek(e)
   -- a reserve win passed to someone who didn't reserve it is a main spec win for them
   if not newKind and moved and kind == "RESERVE" and not (PEL.state.active[canon] and PEL.state.active[canon][e.item]) then kind = "MS" end
+  local queued = moved and PEL.Trade and PEL.Trade:Unqueue(e.name, e.item) or nil
   if not self:Void(e) then return nil, "could not change it" end
-  local n = self:Add(canon, e.item, kind, e.category, "edited from #" .. tostring(e.id))
-  if not n then return nil, "could not add it" end
-  n.editedFrom, n.t, n.rolls = e.id, e.t or n.t, e.rolls
-  -- an award from an earlier week stays there: fixing it gives nobody a +1 this week
-  if not A.isCurrentWeek(e) then
-    local w = PEL.state.wins[canon]
-    if w and n.field then w[n.field] = math.max((w[n.field] or 0) - 1, 0) end
-    n.winsWeek = e.winsWeek or U.weekId(e.t)
-  end
+  local extra = {
+    editedFrom = e.id,
+    t = e.t,
+    rolls = e.rolls,
+    historical = not curWeek,
+    weeks = not curWeek and 0 or nil,
+    winsWeek = not curWeek and (e.winsWeek or U.weekId(e.t)) or nil,
+  }
   if not moved then
-    n.given, n.waiting = e.given, e.waiting
+    extra.given, extra.waiting = e.given, e.waiting
   else
-    local queued = PEL.Trade and PEL.Trade:Unqueue(e.name, e.item)
     if e.waiting or queued then
-      n.waiting = true
+      extra.waiting = true
       if PEL.Trade then PEL.Trade:Queue(canon, e.item, queued and queued.link) end
     elseif e.given and time() - (e.t or 0) > 14 * 3600 then
-      n.given = "manual"   -- an old award put right: nothing left to hand over
+      extra.given = "manual"   -- an old award put right: nothing left to hand over
     end
   end
-  PEL:Fire("DATA")
+  local n = self:Add(canon, e.item, kind, e.category, "edited from #" .. tostring(e.id), extra)
+  if not n then return nil, "could not add it" end
   return n
 end
 
@@ -209,17 +225,20 @@ function A:ClearAwards()
   local n = 0
   for _, e in ipairs(PEL.state.log) do
     if e.type == "win" and not e.void then
+      local curWeek = isCurrentWinsWeek(e)
       local w = PEL.state.wins[e.name]
-      if w and e.field and isCurrentWinsWeek(e) then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
-      if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and PEL.state.spent[e.name] then
+      if curWeek and w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
+      if curWeek and (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and PEL.state.spent[e.name] then
         PEL.state.spent[e.name][e.item] = math.max((PEL.state.spent[e.name][e.item] or 0) - e.weeks, 0)
       end
       e.void = true
+      if PEL.Trade and PEL.Trade.Unqueue then PEL.Trade:Unqueue(e.name, e.item) end
       n = n + 1
     end
   end
   PEL:Audit("awards_clear", { count = n })
   PEL:Fire("DATA")
+  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
   return true, n
 end
 
@@ -322,6 +341,10 @@ function A:EditPlayer(name, newName, class)
     if other and other ~= name then return false, other .. " is already on the roster." end
     local ok, why = R.renamePlayer(PEL.state, name, newName)
     if not ok then return false, why end
+    if PEL.Trade and PEL.Trade.MigratePending then PEL.Trade:MigratePending(name, newName) end
+    for _, h in ipairs((PEL.db and PEL.db.history) or {}) do
+      if h.name == name then h.name = newName end
+    end
   end
   PEL.state.players[newName].class = class ~= "" and class or nil
   return rosterDone("roster_edit", { player = name, name = newName, class = class })

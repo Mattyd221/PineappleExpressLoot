@@ -303,7 +303,10 @@ function PEL:SplitPlayerArg(text)
 end
 
 function PEL:SetSpec(name, spec)
-  if not self:IsOfficer() then self:Print("Only officers can change specs.") return false end
+  if not (self.Awards and self.Awards.canEdit and self.Awards.canEdit()) then
+    self:Print("Only the master looter, or an officer outside a group, can change specs.")
+    return false
+  end
   local canon = self:Canonical(name)
   local pl = self.state.players[canon]
   if not pl then self:Print(name .. " is not on the roster.") return false end
@@ -314,7 +317,10 @@ function PEL:SetSpec(name, spec)
   return true
 end
 function PEL:SetClass(name, class)
-  if not self:IsOfficer() then self:Print("Only officers can change classes.") return false end
+  if not (self.Awards and self.Awards.canEdit and self.Awards.canEdit()) then
+    self:Print("Only the master looter, or an officer outside a group, can change classes.")
+    return false
+  end
   local canon = self:Canonical(name)
   local pl = self.state.players[canon]
   if not pl then self:Print(name .. " is not on the roster.") return false end

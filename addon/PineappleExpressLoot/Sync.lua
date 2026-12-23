@@ -222,27 +222,39 @@ function S.diff(doc)
                                         theirs = cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }), entry = tc, text = "BiS settings" }
     end
   end
-  -- Log entries missing here (matched on time, player, item and type) + void state diffs (matched with id).
-  local have, byId = {}, {}
-  local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
-  local function voidKey(e) return tostring(e.id or "") .. "|" .. sig(e) end
+  -- Log entries missing here (matched by stable uid when present, else content signature
+  -- with multiplicity order) + void state diffs (independent of local reassigned id).
+  local function entrySig(e)
+    if e.type == "adjust" then
+      return table.concat({ tostring(e.t), tostring(e.name), tostring(e.field), tostring(e.from), tostring(e.to), "adjust" }, "|")
+    end
+    return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|")
+  end
+  local byUid, bySig, sigCursor = {}, {}, {}
   for _, e in ipairs(st.log) do
-    have[sig(e)] = true
-    byId[voidKey(e)] = e
+    if e.uid and e.uid ~= "" then byUid[e.uid] = e end
+    local k = entrySig(e)
+    bySig[k] = bySig[k] or {}
+    bySig[k][#bySig[k] + 1] = e
   end
   for _, e in ipairs(doc.log or {}) do
-    local k = sig(e)
-    if not have[k] then
+    local k = entrySig(e)
+    local cur = (e.uid and e.uid ~= "" and byUid[e.uid]) or nil
+    if not cur then
+      local list = bySig[k]
+      if list then
+        sigCursor[k] = (sigCursor[k] or 0) + 1
+        cur = list[sigCursor[k]]
+      end
+    end
+    if not cur then
       d.logAdds = d.logAdds + 1
     else
-      local vk = voidKey(e)
-      local cur = byId[vk]
-      if cur then
-        local mv, tv = cur.void and true or false, e.void and true or false
-        if mv ~= tv then
-          conflict(tostring(e.name or "award"), "void", vk, mv and "void" or "active", tv and "void" or "active",
-            "award " .. tostring(e.item or ""), { entry = cur, voidVal = tv })
-        end
+      local mv, tv = cur.void and true or false, e.void and true or false
+      if mv ~= tv then
+        local vk = (e.uid and e.uid ~= "" and e.uid) or (tostring(cur.id or "") .. "|" .. k)
+        conflict(tostring(e.name or "award"), "void", vk, mv and "void" or "active", tv and "void" or "active",
+          "award " .. tostring(e.item or ""), { entry = cur, voidVal = tv })
       end
     end
   end
@@ -344,16 +356,32 @@ function S.apply(doc, d)
       end
     end
   end
-  local have = {}
-  local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
-  for _, e in ipairs(st.log) do have[sig(e)] = true end
+  local function entrySig(e)
+    if e.type == "adjust" then
+      return table.concat({ tostring(e.t), tostring(e.name), tostring(e.field), tostring(e.from), tostring(e.to), "adjust" }, "|")
+    end
+    return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|")
+  end
+  local haveUid, haveCount, seenCount = {}, {}, {}
+  for _, e in ipairs(st.log) do
+    if e.uid and e.uid ~= "" then haveUid[e.uid] = true end
+    local k = entrySig(e)
+    haveCount[k] = (haveCount[k] or 0) + 1
+  end
   for _, e in ipairs(doc.log or {}) do
-    if not have[sig(e)] then
+    local k = entrySig(e)
+    seenCount[k] = (seenCount[k] or 0) + 1
+    local matched = (e.uid and e.uid ~= "" and haveUid[e.uid]) or (seenCount[k] <= (haveCount[k] or 0))
+    if not matched then
       st.nextId = (st.nextId or 0) + 1
       e.id = e.type == "win" and st.nextId or e.id
       e.imported = true
+      if e.uid and e.uid ~= "" then haveUid[e.uid] = true end
       st.log[#st.log + 1] = e
     end
+  end
+  if tonumber(doc.rev) and tonumber(doc.rev) > (tonumber(st.rev) or 0) then
+    st.rev = tonumber(doc.rev)
   end
   if PEL.Drops and PEL.Drops.merge then
     PEL.Drops.merge(st, doc)

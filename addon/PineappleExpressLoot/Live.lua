@@ -272,9 +272,9 @@ function L.changed(delay)
   elseif PEL.state and ((inGroup() and PEL:RealMasterLooter()) or (not inGroup() and PEL:IsOfficer())) then
     revDirty = true
     if not (C_Timer and C_Timer.After) then L.bumpRev()
-    elseif not inGroup() and not revTimer then
+    elseif not revTimer then
       revTimer = true
-      C_Timer.After(1, function() revTimer = false L.bumpRev() end)
+      C_Timer.After(inGroup() and 0.5 or 1, function() revTimer = false L.bumpRev() end)
     end
   end
   if not inGroup() or not PEL:RealMasterLooter() or isProbeBlocking() then return end
@@ -376,11 +376,14 @@ end
 local parts = {}               -- [sender] = { id, total, got, chunks }
 local lastAnswer = 0
 
-local function decode(packed)
+local function decode(packed, expectedFp)
   local raw = lib():DecodeForWoWAddonChannel(packed)
   if not raw then return nil, "could not decode" end
   local json = lib():DecompressDeflate(raw)
   if not json then return nil, "could not decompress" end
+  if expectedFp and expectedFp ~= "" and tostring(lib():Adler32(json)) ~= tostring(expectedFp) then
+    return nil, "checksum mismatch"
+  end
   local doc, err = U.jsonDecode(json)
   if not doc then return nil, err end
   doc = PEL.Sync.normalizeDoc(doc)
@@ -388,12 +391,22 @@ local function decode(packed)
   return doc
 end
 
+local function deepCopy(v, seen)
+  if type(v) ~= "table" then return v end
+  seen = seen or {}
+  if seen[v] then return seen[v] end
+  local out = {}
+  seen[v] = out
+  for k, val in pairs(v) do out[k] = deepCopy(val, seen) end
+  return out
+end
+
 -- Replace local data with the master looter's copy. The old data is kept for undo.
 -- take = { [key] = true } limits it to those parts (nil = every part).
 function L.mirror(doc, from, take)
   local st = PEL.state
   local backup = {}
-  for _, k in ipairs(KEYS) do backup[k] = st[k] end
+  for _, k in ipairs(KEYS) do backup[k] = deepCopy(st[k]) end
   local snap = { at = time(), data = backup }
   local stack = db().liveBackups
   if type(stack) ~= "table" then stack = {} db().liveBackups = stack end
@@ -513,12 +526,14 @@ function L.receive(doc, from, forced)
     -- a master looter on 1.0.28 or older doesn't count changes: go by the awards instead
     if doc.rev == nil then myInfo.rev = 0 end
     if L.compareFreshness(incInfo, myInfo) < 0 then
-      L.staleBlocked = { from = plain(from), incoming = incInfo, mine = myInfo, at = time() }
+      L.staleBlocked = { from = plain(from), incoming = incInfo, mine = myInfo, doc = doc, at = time() }
       local bfp = tostring(incInfo.rev) .. ":" .. tostring(incInfo.logCount) .. ":" .. tostring(plain(from))
       if lastBlockedFp ~= bfp then
         lastBlockedFp = bfp
-        PEL:Print("Ignored older loot data from " .. tostring(plain(from)) .. " (their rev " .. incInfo.rev
-          .. " vs your rev " .. myInfo.rev .. "). They may have crashed — open Distribution > Export & Sync if they need your copy.")
+        if PEL:IsOfficer() then
+          PEL:Print("Ignored older loot data from " .. tostring(plain(from)) .. " (their rev " .. incInfo.rev
+            .. " vs your rev " .. myInfo.rev .. "). They may have crashed — open Distribution > Export & Sync to accept their copy or recover yours.")
+        end
       end
       PEL:Fire("LIVE")
       return "blocked"
@@ -540,6 +555,17 @@ function L.receive(doc, from, forced)
       ". Open Distribution > Export & Sync and click Undo last update to undo.")
   end
   return (#kept > 0) and "merged" or "mirrored", kept, replaced
+end
+
+-- Officer escape hatch: explicitly accept a previously blocked ML snapshot.
+function L.acceptBlocked()
+  local b = L.staleBlocked
+  if not (b and b.doc) then return false, "nothing blocked" end
+  local doc, from = b.doc, b.from
+  L.staleBlocked = nil
+  L.mirror(doc, from)
+  PEL:Print("Accepted loot data from " .. tostring(from) .. ".")
+  return true
 end
 
 -- After an officer reviews and applies an import, treat the result as in step.
@@ -587,9 +613,9 @@ function L.onMessage(text, sender)
   end
   local pTarget = text:match("^P|(.+)$")
   if pTarget then
-    -- ML explicitly asked this officer to send their backup copy
+    -- ML explicitly asked this officer to send their backup copy (bounded drop window)
     if same(sender, L.masterLooterName()) and same(pTarget, UnitName and UnitName("player")) and PEL.RealOfficer and PEL:RealOfficer() then
-      sendPacked("B")
+      sendPacked("B", L.DROP_AGE_FULL)
     end
     return
   end
@@ -602,7 +628,7 @@ function L.onMessage(text, sender)
     if not p.chunks[bi] then p.chunks[bi] = bdata p.got = p.got + 1 end
     if p.got < p.total then return end
     recoveryParts[sender] = nil
-    local doc, err = decode(table.concat(p.chunks))
+    local doc, err = decode(table.concat(p.chunks), p.fp)
     if not doc then PEL:Print("Could not read recovery data from " .. plain(sender) .. ": " .. tostring(err)) return end
     L.staleHold = nil
     L.recoveringFrom = nil
@@ -623,7 +649,7 @@ function L.onMessage(text, sender)
   if not p.chunks[i] then p.chunks[i] = data p.got = p.got + 1 end
   if p.got < p.total then return end
   parts[sender] = nil
-  local doc, err = decode(table.concat(p.chunks))
+  local doc, err = decode(table.concat(p.chunks), p.fp)
   if not doc then PEL:Print("Could not read the update from " .. plain(sender) .. ": " .. tostring(err)) return end
   L.receive(doc, sender, p.forced)
 end

@@ -110,7 +110,10 @@ end
 
 -- mode "merge" replaces rows for the same class, spec, slot and list; "replace" archives the old data.
 function B.apply(entries, mode)
-  if not PEL:IsOfficer() then PEL:Print("Only officers can import BiS lists.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can import BiS lists.")
+    return false
+  end
   local st = PEL.state
   if mode == "replace" then
     st.bisArchive = st.bisArchive or {}

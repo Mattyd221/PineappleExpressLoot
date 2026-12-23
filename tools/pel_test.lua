@@ -3578,10 +3578,10 @@ do
     local curRes = A:Add("Seebo", 6002, "RESERVE", "armor")
     check("void week: setup has 1 msArmor and 1 reserve this week", st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 1)
 
-    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count
+    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count OR touch state.spent (v1.0.30 historical rule)
     check("void week: Void(oldAward) succeeds", A:Void(oldAward) == true and oldAward.void == true)
-    check("void week: current-week reserve count untouched, spent weeks still restored",
-      st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 0)
+    check("void week: current-week reserve count and prior-week spent both untouched",
+      st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 2)
 
     -- Positive: voiding a current-week award DOES decrement this week's win count
     check("void week: Void(curMS) decrements current-week msArmor",
@@ -4081,10 +4081,11 @@ do
       check("drops catchup: officer replies with B; drops and BC; clear tombstones", #wire == 4)
       local bMsgs = wire
 
-      -- MLTwo receives officer's B;/BC; (first verify spoofed B; from PlainRaider is rejected)
+      -- MLTwo requests catch-up and receives officer's B;/BC; (first verify spoofed B; from PlainRaider is rejected)
       freshState()
       UnitName = function() return "MLTwo" end
       GetLootMethod = function() return "master", 0, 2 end
+      D:RequestCatchUp()
       check("drops catchup: MLTwo rejects spoofed B; from plain raider", D:OnAddon(bMsgs[1], "PlainRaider") == false and #PEL.state.drops == 0)
       for _, msg in ipairs(bMsgs) do D:OnAddon(msg, "MLOne") end
       check("drops catchup: MLTwo recovers all 3 drops and clear tombstone from officer",

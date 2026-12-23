@@ -64,6 +64,38 @@ function T:Waiting(name)
   return e and #e.items or 0
 end
 
+-- Move queued items when a player is renamed on the roster.
+function T:MigratePending(oldName, newName)
+  local e, oldKey = pendingEntry(self, oldName or "")
+  if not e then return false end
+  local newKey = U.fullKey(newName or "")
+  if newKey == "" then return false end
+  self.pending[oldKey] = nil
+  local dst = self.pending[newKey]
+  if dst then
+    for _, it in ipairs(e.items) do dst.items[#dst.items + 1] = it end
+  else
+    e.name = newName
+    self.pending[newKey] = e
+  end
+  PEL:Fire("TRADE")
+  return true
+end
+
+-- Dismiss a mismatch card (same edit rule as awards: ML in group, or officer solo).
+function T:DismissMismatch(key)
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can dismiss mismatches.")
+    return false
+  end
+  local st = PEL.state
+  st.dismissed = st.dismissed or {}
+  st.dismissed[key] = true
+  PEL:Audit("mismatch_dismiss", { key = key })
+  PEL:Fire("DATA")
+  return true
+end
+
 ----------------------------------------------------------------------
 -- Who can I trade right now?
 ----------------------------------------------------------------------
@@ -135,6 +167,11 @@ function T:FindInBags(itemId, used)
 end
 
 function T:OnTradeShow()
+  -- If a previous trade finished just before this one opened (before its 1s close
+  -- timer settled), finalize it synchronously so nothing is lost.
+  if self.inTrade and self.completed and not self.done then
+    self:Finish()
+  end
   self.completed = false
   self.inTrade = nil
   self.done = false
@@ -237,11 +274,12 @@ function T:Finish()
       -- item on to someone else is seen
       local loot = matched or T.awardedTonight(id)
       if ml or loot then
+        local canonTo = PEL:Canonical(U.stripRealm(t.name))
         st.trades = st.trades or {}
-        table.insert(st.trades, { t = time(), from = PEL:Me(), to = t.name, itemId = id })
+        table.insert(st.trades, { t = time(), from = PEL:Me(), to = canonTo, itemId = id })
         recorded = recorded + 1
         -- the master looter keeps the shared record: tell them
-        if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. t.name) end
+        if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. canonTo) end
       end
     end
   end
@@ -256,10 +294,15 @@ function T:Finish()
 end
 
 function T:OnTradeClosed()
-  -- "Trade complete" can arrive just after the window closes, so wait a moment
+  -- "Trade complete" can arrive just after the window closes, so wait a moment.
+  -- Capture the closed trade reference so a rapid back-to-back trade isn't wiped.
+  local closed = self.inTrade
   local function settle()
+    if T.inTrade ~= closed then return end
     T:Finish()
-    T.inTrade, T.completed, T.done = nil, false, false
+    if T.inTrade == closed then
+      T.inTrade, T.completed, T.done = nil, false, false
+    end
   end
   if C_Timer and C_Timer.After then C_Timer.After(1, settle) else settle() end
 end
@@ -310,7 +353,10 @@ end
 
 -- An officer marks an award as handed over by hand (traded outside the addon, etc.).
 function T:MarkGiven(entry, how)
-  if not PEL:CanManage() then PEL:Print("Only officers or the master looter can do that.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can do that.")
+    return false
+  end
   entry.given = how or "manual"
   entry.waiting = nil
   local e, pkey = pendingEntry(self, entry.name or "")

@@ -1886,6 +1886,9 @@ B["dist/All awards"] = function(p)
     if PEL.UI.pendingEdit then editing = PEL.UI.pendingEdit adding = nil PEL.UI.pendingEdit = nil end
     -- everyone reads this page; only the master looter adds, edits or removes
     local officer = PEL.Awards.canEdit()
+    local soloEdit = officer and not (IsInGroup and IsInGroup())
+    cn:SetText(soloEdit and (hex(C.gold) .. "Editing solo — export (PXL1:) in Export & Sync to share with the guild|r")
+      or "Changes are logged and go to the group automatically")
     if not officer then editing, adding = nil, nil end
     local open = officer and (editing or adding)
     -- layout depends on whether the card is showing
@@ -2068,9 +2071,15 @@ B["dist/Sync"] = function(p)
   live:SetWordWrap(true)
   local groupNote = label(p, 12, C.muted)
   local sendBtn = button(p, "Send to group now", 140, 24, function()
-    -- pressing it is a decision: officers who edited their own copy take this one (they can undo)
-    local ok = PEL.Live.send(true, { overrideStale = true })
-    groupNote:SetText(ok and "Sending to the group..." or (hex(C.red) .. "Only the master looter in a group can send.|r"))
+    -- Normal non-forced D send (respects Layer 2 stale protection on officers).
+    local ok, why = PEL.Live.send(true)
+    if ok then
+      groupNote:SetText("Sending to the group...")
+    elseif why == "probing" or why == "stale_hold" then
+      groupNote:SetText(hex(C.gold) .. "Live sync is paused while checking officer data.|r")
+    else
+      groupNote:SetText(hex(C.red) .. "Only the master looter in a group can send.|r")
+    end
   end)
   sendBtn:SetPoint("TOPLEFT", 0, -44)
   local askBtn = button(p, "Ask for latest", 120, 24, function()
@@ -2078,6 +2087,13 @@ B["dist/Sync"] = function(p)
     groupNote:SetText("Asked the master looter for the latest data.")
   end)
   askBtn:SetPoint("TOPLEFT", 0, -44)
+  local acceptBtn = button(p, "Accept ML's copy", 140, 24, function()
+    if PEL.Live.acceptBlocked and PEL.Live.acceptBlocked() then
+      groupNote:SetText("Accepted the master looter's copy.")
+    end
+  end, true)
+  acceptBtn:SetPoint("LEFT", askBtn, "RIGHT", 8, 0)
+  acceptBtn:Hide()
   local undoBtn = button(p, "Undo last update", 130, 24, function()
     if PEL.Live.undo() then groupNote:SetText("Put back your data from before the last update.") end
   end)
@@ -2224,18 +2240,21 @@ B["dist/Sync"] = function(p)
 
   return function()
     local st = PEL.Live.status
+    local grouped = IsInGroup and IsInGroup()
     local ml = PEL:RealMasterLooter()
     local hold = ml and PEL.Live.staleHold
     local blocked = (not ml) and PEL.Live.staleBlocked
     local t = function(x) return x and date("%H:%M", x) or "" end
     sendBtn:SetShown(ml and not hold)
     askBtn:SetShown(not ml)
+    acceptBtn:SetShown(blocked and blocked.doc and PEL:IsOfficer() and true or false)
     recoverBtn:SetShown(hold and true or false)
     forceBtn:SetShown(hold and true or false)
     if hold then recoverBtn:SetText("Recover from " .. tostring(hold.peer)) end
-    local hasUndo = not ml and PEL.db and PEL.db.liveBackup and PEL:IsOfficer()
+    local hasUndo = PEL.db and PEL.db.liveBackup and PEL:CanManage() and not hold
     undoBtn:ClearAllPoints()
-    undoBtn:SetPoint("LEFT", ml and sendBtn or askBtn, "RIGHT", 8, 0)
+    local undoAnchor = (ml and sendBtn) or ((blocked and blocked.doc and PEL:IsOfficer()) and acceptBtn) or askBtn
+    undoBtn:SetPoint("LEFT", undoAnchor, "RIGHT", 8, 0)
     undoBtn:SetShown(hasUndo and true or false)
     if hold then
       live:SetText(hex(C.red) .. "Sharing is paused:|r " .. tostring(hold.peer) .. " has newer loot data ("
@@ -2246,6 +2265,8 @@ B["dist/Sync"] = function(p)
     elseif blocked then
       live:SetText(hex(C.gold) .. "Protected local data:|r ignored an older copy from " .. tostring(blocked.from)
         .. " (their rev " .. tostring(blocked.incoming.rev) .. " vs your rev " .. tostring(blocked.mine.rev) .. ").")
+    elseif not grouped and PEL:IsOfficer() then
+      live:SetText(hex(C.gold) .. "Editing solo:|r changes stay on this computer until you export (PXL1:) above or lead the next raid as master looter.")
     elseif st.got then
       live:SetText(hex(C.green) .. "Up to date|r with " .. tostring(st.gotFrom) .. " as of " .. t(st.got) .. ". Updates arrive automatically.")
     else
@@ -3811,7 +3832,7 @@ local function mismatchCards()
   -- dismissals live in the shared data so the master looter's choices reach everyone
   local dis = dismissedStore()
   local aw = tonight()
-  local canManage = PEL:CanManage()
+  local canEdit = PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()
   for _, e in ipairs(aw) do
     local _, kind = awardStatus(e)
     local key = "a" .. tostring(e.id)
@@ -3819,9 +3840,9 @@ local function mismatchCards()
       local c = { item = e.item, bad = true, right = { text = "Needs a look", kind = "red" },
         steps = { { text = "Dropped", kind = "dark" }, { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = "ms" }, { text = "Never handed over", kind = "red" } },
         note = "The award was logged but no trade or master loot was seen." }
-      if canManage then
+      if canEdit then
         c.buttons = { { text = "Accept trade", fn = function() PEL.Trade:MarkGiven(e, "manual") end },
-                      { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+                      { text = "Dismiss", ghost = true, fn = function() PEL.Trade:DismissMismatch(key) end } }
       end
       cards[#cards + 1] = c
     end
@@ -3833,19 +3854,19 @@ local function mismatchCards()
       -- matched: it went to the winner, or the winner passed it on (shown on Tonight)
       local matched
       for _, e in ipairs(aw) do
-        if e.item == t.itemId and (U.key(e.name) == U.key(t.to) or U.key(e.name) == U.key(t.from or "")) then matched = true break end
+        if e.item == t.itemId and (U.samePlayer(e.name, t.to or "") or U.samePlayer(e.name, t.from or "")) then matched = true break end
       end
       if not matched then
         local c = { item = t.itemId, bad = true, right = { text = "Needs a look", kind = "gold" },
           steps = { { text = "Traded to " .. tostring(t.to), kind = "green" }, { text = "No matching award", kind = "red" } },
           note = "A trade happened for an item nobody was awarded." }
-        if canManage then
+        if canEdit then
           c.buttons = { { text = "Record winner", fn = function()
                             local added = PEL.Awards:Add(t.to, t.itemId, "MS")
                             if added then PEL.Trade:MarkGiven(added, "trade") end
                           end },
-                        { text = "Disenchanted", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end },
-                        { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+                        { text = "Disenchanted", ghost = true, fn = function() PEL.Trade:DismissMismatch(key) end },
+                        { text = "Dismiss", ghost = true, fn = function() PEL.Trade:DismissMismatch(key) end } }
         end
         cards[#cards + 1] = c
       end
@@ -5344,21 +5365,8 @@ function UI:Build()
   edged(f, C.bg, C.outer)
   outline(f, C.outer)
   if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow") end
-  -- Escape always closes the main window, even with popouts or the roll popup
-  -- open. The Roll and Bags pop-outs and the roll popup close on the next Escape.
-  if f.EnableKeyboard and f.SetPropagateKeyboardInput then
-    f:EnableKeyboard(true)
-    f:SetPropagateKeyboardInput(true)
-    f:SetScript("OnKeyDown", function(self, key)
-      if key == "ESCAPE" then
-        pcall(self.SetPropagateKeyboardInput, self, false)
-        self:Hide()
-      else
-        pcall(self.SetPropagateKeyboardInput, self, true)
-      end
-    end)
-    f:HookScript("OnShow", function(self) pcall(self.SetPropagateKeyboardInput, self, true) UI.resetQualityRetry() end)
-  end
+  -- Rely on UISpecialFrames for Escape closing (avoids calling protected SetPropagateKeyboardInput in combat).
+  f:HookScript("OnShow", function() UI.resetQualityRetry() end)
 
   self.role = titleBar(f, "Pineapple Express Loot", true)
 
@@ -5578,10 +5586,18 @@ function UI:Select(secKey, tabName)
   self:RefreshAll()
 end
 
+local function roleBadgeText()
+  local text = PEL:RoleText()
+  if not (IsInGroup and IsInGroup()) and PEL:IsOfficer() then
+    return text .. " \194\183 Solo (export PXL1: to share)"
+  end
+  return text
+end
+
 function UI:RefreshAll()
   if not self.frame then return end
   if self.frame:IsShown() then
-    self.role:SetText(PEL:RoleText())
+    self.role:SetText(roleBadgeText())
     -- lay the side menu out again: sections this role can't use are not shown at all
     do
       local ny, lastGroup = 10, nil
