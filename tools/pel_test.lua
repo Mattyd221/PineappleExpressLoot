@@ -2924,6 +2924,130 @@ do
     check("drops prune: caps stored drops at MAX_DROPS keeping newest",
       pruned == 25 and #big.drops == D.MAX_DROPS and big.drops[#big.drops].id == D.MAX_DROPS + 25)
 
+    -- 12. Mid-corpse ML swap + instant PXLD broadcast + officer catch-up + Live union-merge + tombstones
+    do
+      local savedSend = D.send
+      local savedNGM, savedRRI = GetNumGroupMembers, GetRaidRosterInfo
+      local savedIGuild, savedGGI = IsInGuild, GetGuildInfo
+      local wire = {}
+      D.send = function(msg) wire[#wire + 1] = msg return true end
+
+      IsInGroup = function() return true end
+      IsInRaid = function() return true end
+      IsInGuild = function() return true end
+      GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      GetNumGroupMembers = function() return 3 end
+      local curML = "MLOne"
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "MLOne", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", curML == "MLOne" end
+        if i == 2 then return "MLTwo", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", curML == "MLTwo" end
+        return "PlainRaider", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+      end
+
+      -- ML #1 opens boss corpse with 2x 18803 + 1x 18814 and broadcasts instant PXLD D; messages
+      freshState()
+      UnitName = function() return "MLOne" end
+      GetLootMethod = function() return "master", 0, 1 end
+      local swapGuid = "Creature-0-1-409-1-11502-SWAP"
+      local swapT = time() - 30
+      local _, nSwap, entriesSwap = D:RecordCorpse({
+        { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+        { slot = 2, itemId = 18803, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+        { slot = 3, itemId = 18814, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+      }, { zone = "Molten Core", instType = "raid", lockout = "600001", boss = "Ragnaros", now = swapT, day = "2026-12-22" })
+      wire = {}
+      local nSent = D:Broadcast(entriesSwap)
+      check("drops swap: ML1 broadcasts 3 instant PXLD D; messages with deterministic uid/src",
+        nSwap == 3 and nSent == 3 and #wire == 3 and entriesSwap[1].src ~= nil and entriesSwap[1].uid ~= entriesSwap[2].uid)
+
+      -- Switch perspective to ML #2 (currently officer with empty state & empty local dropSeen)
+      local ml1Msgs = wire
+      wire = {}
+      freshState()
+      UnitName = function() return "MLTwo" end
+      GetLootMethod = function() return "master", nil, 1 end -- MLOne is still ML
+
+      -- Negative: spoofed D; from PlainRaider is rejected
+      local okSpoofD = D:OnAddon(ml1Msgs[1], "PlainRaider")
+      check("drops pxld: spoofed D; from plain raider rejected", okSpoofD == false and #PEL.state.drops == 0)
+
+      -- Positive: real MLOne's D; messages populate MLTwo's state.drops immediately
+      for _, msg in ipairs(ml1Msgs) do D:OnAddon(msg, "MLOne") end
+      check("drops pxld: MLTwo receives all 3 drops instantly from MLOne", #PEL.state.drops == 3)
+
+      -- Now ML swaps mid-corpse to MLTwo; MLOne already looted 1x 18803, so corpse has [18803, 18814] left.
+      -- MLTwo's local PEL.db.dropSeen is EMPTY, yet state.drops src high-water count prevents duplicates!
+      curML = "MLTwo"
+      GetLootMethod = function() return "master", 0, 2 end
+      PEL.db.dropSeen = {}
+      local _, addedAfterSwap = D:RecordCorpse({
+        { slot = 1, itemId = 18803, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+        { slot = 2, itemId = 18814, quality = 4, qty = 1, sources = { swapGuid, 1 } },
+      }, { zone = "Molten Core", instType = "raid", lockout = "600001", boss = "Ragnaros", now = swapT + 20, day = "2026-12-22" })
+      check("drops swap: mid-corpse ML2 re-open with empty local dropSeen adds 0 duplicates",
+        addedAfterSwap == 0 and #PEL.state.drops == 3)
+
+      -- Mid-raid ML catch-up (Q; -> B; / BC;):
+      -- Officer (MLOne) has the 3 drops + a clear tombstone; new ML (MLTwo) has empty drops and sends Q;
+      local officerDrops = PEL.state.drops
+      local officerClears = { ["Onyxia's Lair#123"] = swapT - 10 }
+      freshState()
+      -- MLTwo requests catch-up
+      wire = {}
+      check("drops catchup: newly promoted MLTwo sends Q; request", D:RequestCatchUp() == true and #wire == 1 and wire[1]:sub(1, 2) == "Q;")
+      local qMsg = wire[1]
+
+      -- Officer (MLOne) receives Q; (first verify spoofed Q from PlainRaider is ignored)
+      PEL.state.drops = officerDrops
+      PEL.state.dropClears = officerClears
+      UnitName = function() return "MLOne" end
+      GetLootMethod = function() return "master", nil, 2 end -- MLTwo is now ML
+      wire = {}
+      D:OnAddon(qMsg, "PlainRaider")
+      check("drops catchup: officer ignores spoofed Q; from plain raider", #wire == 0)
+      D:OnAddon(qMsg, "MLTwo")
+      check("drops catchup: officer replies with B; drops and BC; clear tombstones", #wire == 4)
+      local bMsgs = wire
+
+      -- MLTwo receives officer's B;/BC; (first verify spoofed B; from PlainRaider is rejected)
+      freshState()
+      UnitName = function() return "MLTwo" end
+      GetLootMethod = function() return "master", 0, 2 end
+      check("drops catchup: MLTwo rejects spoofed B; from plain raider", D:OnAddon(bMsgs[1], "PlainRaider") == false and #PEL.state.drops == 0)
+      for _, msg in ipairs(bMsgs) do D:OnAddon(msg, "MLOne") end
+      check("drops catchup: MLTwo recovers all 3 drops and clear tombstone from officer",
+        #PEL.state.drops == 3 and PEL.state.dropClears["Onyxia's Lair#123"] == swapT - 10)
+
+      -- Union-merge in Live.mirror: stale ML snapshot missing 2 drops does NOT wipe local drops
+      local staleDoc = S.snapshot()
+      staleDoc.drops = { staleDoc.drops[1] } -- stale ML only has 1 of the 3 drops
+      L.mirror(staleDoc, "MLTwo")
+      check("drops union-merge: Live.mirror with stale 1-drop snapshot preserves all 3 local drops",
+        #PEL.state.drops == 3)
+
+      -- ClearLockout tombstone propagates via Live.mirror and prevents resurrection, while undo restores cleanly
+      local clearedDoc = S.snapshot()
+      clearedDoc.drops = {}
+      clearedDoc.dropClears = { ["Molten Core#600001"] = swapT + 100 }
+      L.mirror(clearedDoc, "MLTwo")
+      check("drops tombstone: Live.mirror with dropClears removes cleared lockout drops", #PEL.state.drops == 0)
+      -- Re-receiving an older snapshot with those drops does NOT resurrect them
+      L.mirror(staleDoc, "MLTwo")
+      check("drops tombstone: older snapshot does not resurrect cleared lockout", #PEL.state.drops == 0)
+      -- Live.undo restores pre-mirror state cleanly
+      check("drops undo: Live.undo restores pre-clear drops", L.undo() == true)
+
+      -- Secret PXLD message skipped safely
+      _G.issecretvalue = function() return true end
+      local okSecMsg = pcall(D.OnAddon, D, ml1Msgs[1], "MLOne")
+      _G.issecretvalue = savedGlobals.issecretvalue
+      check("drops pxld: secret addon message skipped without error", okSecMsg)
+
+      D.send = savedSend
+      GetNumGroupMembers, GetRaidRosterInfo = savedNGM, savedRRI
+      IsInGuild, GetGuildInfo = savedIGuild, savedGGI
+    end
+
     -- Restore globals & state
     PEL.state = savedState
     PEL.db.state = savedState

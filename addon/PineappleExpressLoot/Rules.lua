@@ -340,7 +340,7 @@ function M.newState(overrides)
   for k, v in pairs(M.defaults) do cfg[k] = v end
   if overrides then for k, v in pairs(overrides) do cfg[k] = v end end
   return { cfg = cfg, players = {}, weeks = {}, active = {}, wins = {}, counted = {}, currentWeek = nil,
-           spent = {}, archive = {}, log = {}, drops = {}, nextDropId = 0 }
+           spent = {}, archive = {}, log = {}, drops = {}, nextDropId = 0, dropClears = {} }
 end
 
 function M.addPlayer(state, name, info)

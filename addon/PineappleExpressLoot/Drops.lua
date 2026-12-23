@@ -13,6 +13,8 @@ D.MAX_AGE_DAYS = 90
 D.SEEN_TTL = 24 * 3600
 D.BOSS_WINDOW = 300          -- seconds after boss kill to attribute boss/chest loot
 D.BACKFILL_WINDOW = 900      -- seconds after drop to backfill newly-assigned lockoutId
+D.PREFIX = "PXLD"            -- instant drop delta + mid-raid ML swap catch-up channel
+D.CATCHUP_WINDOW = 24 * 3600 -- how far back officers reply when a new ML requests catch-up
 
 local MONTHS = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" }
 local fmtDate = function(fmt, t)
@@ -23,7 +25,10 @@ end
 local lastBoss = nil          -- { name, zone, t }
 local pendingRaidInfo = false
 local pendingFlush = false
+local pendingDropsUI = false
 local lastRaidInfoReq = 0
+local lastCatchUpReq = 0
+local catchUpPending = false  -- true while a newly promoted ML is accepting officer B; catch-up replies
 
 local function inCombat()
   return InCombatLockdown and InCombatLockdown() and true or false
@@ -110,6 +115,15 @@ function D:NotifyChanged()
   return true
 end
 
+function D:NotifyDropsUI()
+  if inCombat() then
+    pendingDropsUI = true
+    return false
+  end
+  if PEL.Fire then PEL:Fire("DROPS") end
+  return true
+end
+
 function D:OnCombatEnd()
   if pendingRaidInfo then
     pendingRaidInfo = false
@@ -117,22 +131,30 @@ function D:OnCombatEnd()
   end
   if pendingFlush then
     pendingFlush = false
+    pendingDropsUI = false
     if PEL.Fire then
       PEL:Fire("DATA")
       PEL:Fire("DROPS")
     end
+  elseif pendingDropsUI then
+    pendingDropsUI = false
+    if PEL.Fire then PEL:Fire("DROPS") end
   end
 end
 
 -- Test helper to inspect/reset internal state cleanly.
 function D._state()
-  return { lastBoss = lastBoss, pendingRaidInfo = pendingRaidInfo, pendingFlush = pendingFlush }
+  return { lastBoss = lastBoss, pendingRaidInfo = pendingRaidInfo, pendingFlush = pendingFlush,
+           pendingDropsUI = pendingDropsUI, catchUpPending = catchUpPending }
 end
 function D._reset()
   lastBoss = nil
   pendingRaidInfo = false
   pendingFlush = false
+  pendingDropsUI = false
   lastRaidInfoReq = 0
+  lastCatchUpReq = 0
+  catchUpPending = false
 end
 
 ----------------------------------------------------------------------
@@ -200,15 +222,18 @@ function D:BackfillLockout(now)
   local lid = findLockoutId(zone)
   if not lid then return 0 end
   now = now or time()
-  local changed = 0
+  local updated = {}
   for _, d in ipairs(PEL.state.drops) do
     if d.zone == zone and not d.lockout and (now - (d.t or 0)) <= D.BACKFILL_WINDOW then
       d.lockout = lid
-      changed = changed + 1
+      updated[#updated + 1] = d
     end
   end
-  if changed > 0 then self:NotifyChanged() end
-  return changed
+  if #updated > 0 then
+    self:Broadcast(updated)
+    self:NotifyChanged()
+  end
+  return #updated
 end
 
 local function targetInfo()
@@ -318,6 +343,49 @@ local function extractSources(it)
   return out
 end
 
+function D.corpseHash(guid)
+  local s = tostring(guid or "")
+  local ok, lib = pcall(function() return LibStub and LibStub("LibDeflate") end)
+  if ok and lib and lib.Adler32 then
+    return string.format("%08x", lib:Adler32(s))
+  end
+  local h = 5381
+  for i = 1, #s do h = (h * 33 + s:byte(i)) % 2147483647 end
+  return string.format("%08x", h)
+end
+
+function D.uidOf(d)
+  if type(d) == "table" and type(d.uid) == "string" and d.uid ~= "" then return d.uid end
+  return table.concat({
+    "leg", tostring(d.id or ""), tostring(d.t or 0),
+    tostring(d.zone or ""), tostring(d.boss or ""),
+    tostring(d.item or 0), tostring(d.qty or 1),
+  }, ":")
+end
+
+function D.isCleared(d, clears)
+  if type(clears) ~= "table" or not d then return false end
+  local t = tonumber(d.t) or 0
+  local k1 = D.lockoutKey(d)
+  if type(clears[k1]) == "number" and t <= clears[k1] then return true end
+  local day = d.day or fmtDate("%Y-%m-%d", t)
+  if day ~= "" then
+    local k2 = tostring(d.zone or "Raid") .. "#" .. tostring(day)
+    if k2 ~= k1 and type(clears[k2]) == "number" and t <= clears[k2] then return true end
+  end
+  return false
+end
+
+local function stateCountFor(st, src, itemId, now)
+  local total = 0
+  for _, d in ipairs((st and st.drops) or {}) do
+    if d.src == src and d.item == itemId and (now - (d.t or 0)) <= D.SEEN_TTL then
+      total = total + (tonumber(d.qty) or 1)
+    end
+  end
+  return total
+end
+
 function D.prune(state, now)
   state = state or PEL.state
   if not state or type(state.drops) ~= "table" then return 0 end
@@ -337,18 +405,25 @@ function D.prune(state, now)
     removed = removed + 1
   end
   state.drops = out
+  if type(state.dropClears) == "table" then
+    for k, ts in pairs(state.dropClears) do
+      if type(ts) ~= "number" or ts < cutoff then state.dropClears[k] = nil end
+    end
+  end
   return removed
 end
 
 -- Record all qualifying items from a LOOT_OPENED snapshot before auto-loot runs.
--- Returns slotMap (slot -> newly created drop entry) and addedCount.
+-- Uses both local PEL.db.dropSeen AND synced PEL.state.drops (via src hash) so
+-- a mid-corpse Master Looter swap never double-logs remaining items on the boss.
+-- Returns slotMap (slot -> newly created drop entry), addedCount, newEntries.
 function D:RecordCorpse(slots, ctx)
-  if not PEL.db or not PEL.state or type(slots) ~= "table" or #slots == 0 then return {}, 0 end
+  if not PEL.db or not PEL.state or type(slots) ~= "table" or #slots == 0 then return {}, 0, {} end
   local cfg = D.settings()
-  if not cfg.enabled then return {}, 0 end
+  if not cfg.enabled then return {}, 0, {} end
 
   local info = resolveContext(ctx, cfg)
-  if not info then return {}, 0 end
+  if not info then return {}, 0, {} end
 
   local st = PEL.state
   st.drops = st.drops or {}
@@ -404,28 +479,34 @@ function D:RecordCorpse(slots, ctx)
   end
 
   local store = seenStore(info.now)
-  local slotDrops, added = {}, 0
+  local slotDrops, newEntries, added = {}, {}, 0
 
   for _, guid in ipairs(guidOrder) do
     local g = grouped[guid]
+    local src = D.corpseHash(guid)
     store[guid] = store[guid] or { at = info.now, counts = {} }
     local counts = store[guid].counts
     store[guid].at = info.now
 
     for _, itemId in ipairs(g.order) do
       local rec = g.byItem[itemId]
-      local prev = counts[itemId] or 0
+      local localPrev = counts[itemId] or 0
+      local statePrev = stateCountFor(st, src, itemId, info.now)
+      local prev = math.max(localPrev, statePrev)
       local delta = rec.total - prev
       if delta > 0 then
         counts[itemId] = rec.total
         if not rec.stacked then
-          -- Unstacked gear/tokens: record one separate row per copy so duplicate boss
-          -- drops track their own winners 1-to-1.
+          -- Unstacked gear/tokens: record one separate row per copy with deterministic
+          -- uid (<src>:<itemId>:<copy#>) so duplicate boss drops track winners 1-to-1
+          -- and never duplicate across ML swaps.
           local startIdx = math.max(1, #rec.occs - delta + 1)
           for k = 1, delta do
             st.nextDropId = st.nextDropId + 1
             local entry = {
               id = st.nextDropId,
+              uid = src .. ":" .. itemId .. ":" .. (prev + k),
+              src = src,
               t = info.now,
               day = info.day,
               zone = info.zone,
@@ -436,6 +517,7 @@ function D:RecordCorpse(slots, ctx)
               q = rec.q,
             }
             st.drops[#st.drops + 1] = entry
+            newEntries[#newEntries + 1] = entry
             added = added + 1
             local occ = rec.occs[startIdx + k - 1]
             if occ and occ.slot ~= nil then slotDrops[occ.slot] = entry end
@@ -445,6 +527,8 @@ function D:RecordCorpse(slots, ctx)
           st.nextDropId = st.nextDropId + 1
           local entry = {
             id = st.nextDropId,
+            uid = src .. ":" .. itemId .. ":s" .. (prev + 1),
+            src = src,
             t = info.now,
             day = info.day,
             zone = info.zone,
@@ -455,16 +539,19 @@ function D:RecordCorpse(slots, ctx)
             q = rec.q,
           }
           st.drops[#st.drops + 1] = entry
+          newEntries[#newEntries + 1] = entry
           added = added + 1
           local occ = rec.occs[1]
           if occ and occ.slot ~= nil then slotDrops[occ.slot] = entry end
         end
+      elseif statePrev > localPrev then
+        counts[itemId] = statePrev
       end
     end
   end
 
   if added > 0 then D.prune(st, info.now) end
-  return slotDrops, added
+  return slotDrops, added, newEntries
 end
 
 function D:TagAutoLoot(entry, target)
@@ -651,6 +738,9 @@ function D:ClearLockout(lockoutKey)
     return false, 0
   end
   if not PEL.state or type(PEL.state.drops) ~= "table" then return true, 0 end
+  local now = time()
+  PEL.state.dropClears = PEL.state.dropClears or {}
+  PEL.state.dropClears[lockoutKey] = math.max(PEL.state.dropClears[lockoutKey] or 0, now)
   local kept, removed = {}, 0
   for _, d in ipairs(PEL.state.drops) do
     if D.lockoutKey(d) == lockoutKey then
@@ -661,15 +751,367 @@ function D:ClearLockout(lockoutKey)
   end
   PEL.state.drops = kept
   if PEL.Audit then PEL:Audit("drops_clear", { lockout = lockoutKey, count = removed }) end
+  self:BroadcastClear(lockoutKey, now)
   self:NotifyChanged()
   return true, removed
+end
+
+----------------------------------------------------------------------
+-- Union-merge & Upsert (used by Live.lua, Sync.lua, and PXLD)
+----------------------------------------------------------------------
+local function copyDrop(src)
+  local out = {}
+  for k, v in pairs(src) do
+    if v ~= U.null then out[k] = v end
+  end
+  return out
+end
+
+-- Upsert a single drop into state.drops by uid (honoring dropClears tombstones).
+-- Returns true if added or enriched (lockout/auto/qty updated).
+function D.upsertDrop(st, incoming)
+  if not st or type(incoming) ~= "table" or not tonumber(incoming.item) then return false end
+  st.drops = st.drops or {}
+  st.dropClears = st.dropClears or {}
+  if D.isCleared(incoming, st.dropClears) then return false end
+  local uid = D.uidOf(incoming)
+  for _, cur in ipairs(st.drops) do
+    if D.uidOf(cur) == uid then
+      local changed = false
+      if not cur.lockout and incoming.lockout and incoming.lockout ~= "" then
+        cur.lockout = tostring(incoming.lockout)
+        changed = true
+      end
+      if not cur.auto and incoming.auto and incoming.auto ~= "" then
+        cur.auto = incoming.auto
+        changed = true
+      end
+      if not cur.src and incoming.src and incoming.src ~= "" then
+        cur.src = incoming.src
+        changed = true
+      end
+      if (tonumber(incoming.qty) or 1) > (tonumber(cur.qty) or 1) then
+        cur.qty = tonumber(incoming.qty)
+        changed = true
+      end
+      return changed
+    end
+  end
+  st.nextDropId = (tonumber(st.nextDropId) or 0) + 1
+  local entry = copyDrop(incoming)
+  entry.id = st.nextDropId
+  entry.item = tonumber(entry.item)
+  entry.t = tonumber(entry.t) or time()
+  entry.qty = tonumber(entry.qty) or 1
+  entry.q = tonumber(entry.q) or 4
+  if not entry.uid or entry.uid == "" then entry.uid = uid end
+  st.drops[#st.drops + 1] = entry
+  return true
+end
+
+-- Union-merge incomingDoc.drops & dropClears into dstState so a stale ML snapshot
+-- never erases drops recorded earlier in the lockout, while intentional ClearLockout
+-- tombstones still propagate cleanly. Returns addedOrUpdatedCount.
+function D.merge(dstState, incomingDoc)
+  if not dstState or type(incomingDoc) ~= "table" then return 0 end
+  dstState.drops = dstState.drops or {}
+  dstState.dropClears = dstState.dropClears or {}
+
+  -- 1. Merge lockout-clear tombstones into a fresh table (keeps Live.undo snapshots intact).
+  local mergedClears = {}
+  for k, ts in pairs(dstState.dropClears) do
+    if type(ts) == "number" then mergedClears[k] = ts end
+  end
+  for k, ts in pairs(incomingDoc.dropClears or {}) do
+    if type(ts) == "number" then
+      mergedClears[k] = math.max(mergedClears[k] or 0, ts)
+    end
+  end
+  dstState.dropClears = mergedClears
+
+  -- 2. Union drops by uid, preserving existing order & merging enriched fields.
+  local byUid, list, changed = {}, {}, 0
+  local function add(d, isIncoming)
+    if type(d) ~= "table" or not tonumber(d.item) then return end
+    if D.isCleared(d, dstState.dropClears) then
+      if not isIncoming then changed = changed + 1 end
+      return
+    end
+    local uid = D.uidOf(d)
+    local cur = byUid[uid]
+    if cur then
+      if not cur.lockout and d.lockout and d.lockout ~= "" then cur.lockout = tostring(d.lockout) changed = changed + 1 end
+      if not cur.auto and d.auto and d.auto ~= "" then cur.auto = d.auto changed = changed + 1 end
+      if not cur.src and d.src and d.src ~= "" then cur.src = d.src changed = changed + 1 end
+      if (tonumber(d.qty) or 1) > (tonumber(cur.qty) or 1) then cur.qty = tonumber(d.qty) changed = changed + 1 end
+    else
+      local entry = isIncoming and copyDrop(d) or d
+      entry.item = tonumber(entry.item)
+      entry.t = tonumber(entry.t) or 0
+      entry.qty = tonumber(entry.qty) or 1
+      entry.q = tonumber(entry.q) or 4
+      if not entry.uid or entry.uid == "" then entry.uid = uid end
+      byUid[uid] = entry
+      list[#list + 1] = entry
+      if isIncoming then changed = changed + 1 end
+    end
+  end
+  for _, d in ipairs(dstState.drops) do add(d, false) end
+  for _, d in ipairs(incomingDoc.drops or {}) do add(d, true) end
+
+  -- 3. Sort chronologically and ensure unique local IDs.
+  table.sort(list, function(a, b)
+    if (a.t or 0) ~= (b.t or 0) then return (a.t or 0) < (b.t or 0) end
+    return D.uidOf(a) < D.uidOf(b)
+  end)
+  local usedIds, maxId = {}, tonumber(dstState.nextDropId) or 0
+  for _, d in ipairs(list) do
+    local id = tonumber(d.id)
+    if not id or id <= 0 or usedIds[id] then
+      maxId = maxId + 1
+      d.id = maxId
+    else
+      if id > maxId then maxId = id end
+    end
+    usedIds[d.id] = true
+  end
+  dstState.nextDropId = maxId
+  dstState.drops = list
+  D.prune(dstState)
+  return changed
+end
+
+----------------------------------------------------------------------
+-- Instant PXLD Addon Channel (crash protection & mid-raid ML swap catch-up)
+----------------------------------------------------------------------
+local function plainName(n) return n and (tostring(n):gsub("%-.*$", "")) or nil end
+local function sameName(a, b)
+  a, b = plainName(a), plainName(b)
+  return a and b and a:lower() == b:lower()
+end
+
+local function inGroup() return IsInGroup and IsInGroup() end
+local function groupChannel() return (IsInRaid and IsInRaid()) and "RAID" or "PARTY" end
+
+local function escField(v)
+  if v == nil then return "" end
+  return tostring(v):gsub("[;\r\n]", " ")
+end
+
+local function encodeDropMsg(tag, d)
+  return table.concat({
+    tag,
+    escField(D.uidOf(d)),
+    tostring(d.t or 0),
+    escField(d.day or ""),
+    escField(d.zone or ""),
+    escField(d.lockout or ""),
+    escField(d.boss or "Trash"),
+    tostring(d.item or 0),
+    tostring(d.qty or 1),
+    tostring(d.q or 4),
+    escField(d.src or ""),
+    escField(d.auto or ""),
+  }, ";")
+end
+
+local function decodeDropMsg(parts)
+  local item = tonumber(parts[8])
+  local t = tonumber(parts[3])
+  if not item or not t then return nil end
+  return {
+    uid = parts[2] ~= "" and parts[2] or nil,
+    t = t,
+    day = parts[4] ~= "" and parts[4] or fmtDate("%Y-%m-%d", t),
+    zone = parts[5] ~= "" and parts[5] or "Raid",
+    lockout = parts[6] ~= "" and parts[6] or nil,
+    boss = parts[7] ~= "" and parts[7] or "Trash",
+    item = item,
+    qty = tonumber(parts[9]) or 1,
+    q = tonumber(parts[10]) or 4,
+    src = parts[11] ~= "" and parts[11] or nil,
+    auto = parts[12] ~= "" and parts[12] or nil,
+  }
+end
+
+local function splitSemi(text)
+  local out = {}
+  local pos = 1
+  while true do
+    local s = text:find(";", pos, true)
+    if not s then
+      out[#out + 1] = text:sub(pos)
+      break
+    end
+    out[#out + 1] = text:sub(pos, s - 1)
+    pos = s + 1
+  end
+  return out
+end
+
+function D.isAuthorizedML(sender)
+  if not sender or not inGroup() then return false end
+  local ml = PEL.Live and PEL.Live.masterLooterName and PEL.Live.masterLooterName()
+  return ml ~= nil and sameName(sender, ml)
+end
+
+function D.isAuthorizedOfficer(sender)
+  if not sender or not inGroup() then return false end
+  if D.isAuthorizedML(sender) then return true end
+  local offs = PEL.db and PEL.db.settings and PEL.db.settings.officers
+  if offs and offs[U.key(sender)] then return true end
+  if IsInRaid and IsInRaid() and GetNumGroupMembers and GetRaidRosterInfo then
+    for i = 1, GetNumGroupMembers() do
+      local name, rank = GetRaidRosterInfo(i)
+      if name and sameName(name, sender) and (tonumber(rank) or 0) >= 1 then return true end
+    end
+  end
+  if IsInGuild and IsInGuild() and GetNumGuildMembers and GetGuildRosterInfo then
+    local maxRank = PEL.OFFICER_MAX_RANK or 2
+    for i = 1, GetNumGuildMembers() do
+      local name, _, rankIndex = GetGuildRosterInfo(i)
+      if name and sameName(name, sender) and rankIndex and rankIndex <= maxRank then return true end
+    end
+  end
+  return false
+end
+
+-- Mockable transport for tests.
+function D.send(msg)
+  if not inGroup() then return false end
+  local ch = groupChannel()
+  local fn = (C_ChatInfo and C_ChatInfo.SendAddonMessage) or SendAddonMessage
+  if not fn then return false end
+  local ok = pcall(fn, D.PREFIX, msg, ch)
+  return ok
+end
+
+function D:Broadcast(entries)
+  if not inGroup() or not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return 0 end
+  local n = 0
+  for _, d in ipairs(entries or {}) do
+    if D.send(encodeDropMsg("D", d)) then n = n + 1 end
+  end
+  return n
+end
+
+function D:BroadcastClear(lockoutKey, clearedAt)
+  if not inGroup() or not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+  return D.send("C;" .. escField(lockoutKey) .. ";" .. tostring(clearedAt or time()))
+end
+
+-- Called when a player becomes or logs in as Master Looter in a raid/party:
+-- asks officers for any drops/clears from the last 24h before sending Live snapshots.
+function D:RequestCatchUp()
+  if not inGroup() or not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+  local now = (GetTime and GetTime()) or time()
+  if now - lastCatchUpReq < 10 then return false end
+  lastCatchUpReq = now
+  catchUpPending = true
+  local since = time() - D.CATCHUP_WINDOW
+  D.send("Q;" .. tostring(since))
+  if C_Timer and C_Timer.After then
+    C_Timer.After(4, function() catchUpPending = false end)
+  end
+  return true
+end
+
+function D:OnAddon(text, sender)
+  if isHidden(text, sender) or type(text) ~= "string" or type(sender) ~= "string" then return false end
+  local me = UnitName and safeStr(UnitName("player"))
+  if me and sameName(sender, me) then return false end
+  if not PEL.state then return false end
+
+  local parts = splitSemi(text)
+  local tag = parts[1]
+
+  if tag == "D" then
+    -- Instant drop update from the real Master Looter.
+    if not D.isAuthorizedML(sender) then return false end
+    local entry = decodeDropMsg(parts)
+    if not entry then return false end
+    if D.upsertDrop(PEL.state, entry) then
+      D.prune(PEL.state)
+      self:NotifyDropsUI()
+      return true
+    end
+    return false
+  elseif tag == "C" then
+    -- Lockout clear tombstone from the real Master Looter.
+    if not D.isAuthorizedML(sender) then return false end
+    local lk, ts = parts[2], tonumber(parts[3])
+    if not lk or lk == "" or not ts then return false end
+    PEL.state.dropClears = PEL.state.dropClears or {}
+    PEL.state.dropClears[lk] = math.max(PEL.state.dropClears[lk] or 0, ts)
+    local kept, removed = {}, 0
+    for _, d in ipairs(PEL.state.drops or {}) do
+      if D.isCleared(d, PEL.state.dropClears) then removed = removed + 1
+      else kept[#kept + 1] = d end
+    end
+    PEL.state.drops = kept
+    if removed > 0 then self:NotifyDropsUI() end
+    return true
+  elseif tag == "Q" then
+    -- Catch-up request from the newly promoted / reconnected Master Looter.
+    if not D.isAuthorizedML(sender) then return false end
+    if PEL.RealMasterLooter and PEL:RealMasterLooter() then return false end
+    local canAnswer = (PEL.RealOfficer and PEL:RealOfficer()) or D.isAuthorizedOfficer(me)
+    if not canAnswer then return false end
+    local since = tonumber(parts[2]) or (time() - D.CATCHUP_WINDOW)
+    local sent = 0
+    for _, d in ipairs(PEL.state.drops or {}) do
+      if (d.t or 0) >= since and not D.isCleared(d, PEL.state.dropClears) then
+        if D.send(encodeDropMsg("B", d)) then sent = sent + 1 end
+      end
+    end
+    for k, ts in pairs(PEL.state.dropClears or {}) do
+      if type(ts) == "number" and ts >= since then
+        if D.send("BC;" .. escField(k) .. ";" .. tostring(ts)) then sent = sent + 1 end
+      end
+    end
+    return sent > 0
+  elseif tag == "B" then
+    -- Officer backup reply to the real Master Looter.
+    if not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+    if not D.isAuthorizedOfficer(sender) then return false end
+    local entry = decodeDropMsg(parts)
+    if not entry then return false end
+    if D.upsertDrop(PEL.state, entry) then
+      D.prune(PEL.state)
+      self:NotifyChanged()
+      return true
+    end
+    return false
+  elseif tag == "BC" then
+    -- Officer clear-tombstone reply to the real Master Looter.
+    if not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+    if not D.isAuthorizedOfficer(sender) then return false end
+    local lk, ts = parts[2], tonumber(parts[3])
+    if not lk or lk == "" or not ts then return false end
+    PEL.state.dropClears = PEL.state.dropClears or {}
+    if ts > (PEL.state.dropClears[lk] or 0) then
+      PEL.state.dropClears[lk] = ts
+      local kept = {}
+      for _, d in ipairs(PEL.state.drops or {}) do
+        if not D.isCleared(d, PEL.state.dropClears) then kept[#kept + 1] = d end
+      end
+      PEL.state.drops = kept
+      self:NotifyChanged()
+      return true
+    end
+    return false
+  end
+  return false
 end
 
 ----------------------------------------------------------------------
 -- Events
 ----------------------------------------------------------------------
 if CreateFrame then
+  local reg = (C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix) or RegisterAddonMessagePrefix
+  if reg then pcall(reg, D.PREFIX) end
   local f = CreateFrame("Frame")
+  f:RegisterEvent("CHAT_MSG_ADDON")
   f:RegisterEvent("ENCOUNTER_END")
   f:RegisterEvent("BOSS_KILL")
   f:RegisterEvent("ZONE_CHANGED_NEW_AREA")
@@ -677,7 +1119,11 @@ if CreateFrame then
   f:RegisterEvent("UPDATE_INSTANCE_INFO")
   f:RegisterEvent("PLAYER_REGEN_ENABLED")
   f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4, a5)
-    if event == "ENCOUNTER_END" then
+    if event == "CHAT_MSG_ADDON" then
+      if not isHidden(a1, a2, a4) and a1 == D.PREFIX then
+        pcall(D.OnAddon, D, a2, a4)
+      end
+    elseif event == "ENCOUNTER_END" then
       pcall(D.OnEncounterEnd, D, a2, a5)
     elseif event == "BOSS_KILL" then
       pcall(D.OnBossKill, D, a2)

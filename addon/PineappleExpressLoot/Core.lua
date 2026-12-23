@@ -51,6 +51,7 @@ function PEL:Init()
   db.state = db.state or R.newState()
   db.state.drops = db.state.drops or {}
   db.state.nextDropId = db.state.nextDropId or 0
+  db.state.dropClears = db.state.dropClears or {}
   db.dropSeen = db.dropSeen or {}
   db.settings = db.settings or newDB().settings
   db.settings.officers = db.settings.officers or {}

@@ -301,9 +301,9 @@ function Bags:OnLootOpened()
   if s.prefs.postGreens ~= true then threshold = math.max(threshold, 3) end
 
   -- Record raid drops before auto-loot removes anything from the corpse.
-  local slotDrops, dropsAdded, dropsTagged = {}, 0, false
+  local slotDrops, dropsAdded, newDrops, dropsTagged = {}, 0, {}, false
   if PEL.Drops and PEL.Drops.RecordCorpse then
-    slotDrops, dropsAdded = PEL.Drops:RecordCorpse(items)
+    slotDrops, dropsAdded, newDrops = PEL.Drops:RecordCorpse(items)
   end
 
   -- tell every raider's addon what dropped, for their own reserves and lists
@@ -349,8 +349,9 @@ function Bags:OnLootOpened()
   end
   for _, g in ipairs(given) do PEL:Print("Auto-loot: " .. g) end
   if sent > 0 then s.lastRun = { n = sent, by = byTarget, t = time() } end
-  if (dropsAdded > 0 or dropsTagged) and PEL.Drops and PEL.Drops.NotifyChanged then
-    PEL.Drops:NotifyChanged()
+  if (dropsAdded > 0 or dropsTagged) and PEL.Drops then
+    if PEL.Drops.Broadcast and #newDrops > 0 then PEL.Drops:Broadcast(newDrops) end
+    if PEL.Drops.NotifyChanged then PEL.Drops:NotifyChanged() end
   end
 
   if s.prefs.postLoot ~= false and IsInRaid and IsInRaid() then
