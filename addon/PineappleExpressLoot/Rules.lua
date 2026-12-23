@@ -493,7 +493,7 @@ function M.removePlayer(state, name, label)
 end
 
 -- Rename a player (a character rename, a typo from an import): everything
--- they have moves with them, awards included. Refused if the new name is taken.
+-- they have moves with them, awards and trade records included. Refused if the new name is taken.
 function M.renamePlayer(state, old, new)
   if not state.players[old] then return false, "not on the roster" end
   if old == new then return true end
@@ -502,6 +502,10 @@ function M.renamePlayer(state, old, new)
     if state[k] then state[k][new], state[k][old] = state[k][old], nil end
   end
   for _, e in ipairs(state.log or {}) do if e.name == old then e.name = new end end
+  for _, t in ipairs(state.trades or {}) do
+    if t.from == old then t.from = new end
+    if t.to == old then t.to = new end
+  end
   return true
 end
 

@@ -3384,4 +3384,53 @@ do
   end)
   if not okBk then realprint("backup ring: " .. tostring(errBk)) fail = fail + 1 end
 end
+
+-- WS11: Rules.renamePlayer preserves state.trades (from & to)
+do
+  local okRn, errRn = pcall(function()
+    local R = PEL.Rules
+    local savedState = PEL.state
+    local st = R.newState()
+    R.addPlayer(st, "Old Name", { class = "MAGE" })
+    R.addPlayer(st, "Old Other", { class = "PRIEST" })
+    R.addPlayer(st, "MasterLooter", { class = "WARRIOR" })
+    local now = time()
+    st.log = {
+      { id = 1, t = now, name = "Old Name", item = 5555, kind = "MS", type = "win", given = "trade" },
+      { id = 2, t = now, name = "Old Other", item = 6666, kind = "MS", type = "win", given = "trade" },
+    }
+    st.trades = {
+      { t = now, from = "MasterLooter", to = "Old Name", itemId = 5555 },
+      { t = now, from = "Old Name", to = "Old Other", itemId = 5555 },
+      { t = now, from = "MasterLooter", to = "Old Other", itemId = 6666 },
+    }
+
+    -- Positive: rename updates both t.to and t.from for the renamed player
+    local ok, why = R.renamePlayer(st, "Old Name", "New Name")
+    check("rename trades: renamePlayer succeeds", ok == true, tostring(why))
+    check("rename trades: updates t.to matching old name", st.trades[1].to == "New Name" and st.trades[1].from == "MasterLooter")
+    check("rename trades: updates t.from matching old name", st.trades[2].from == "New Name" and st.trades[2].to == "Old Other")
+    check("rename trades: unrelated player sharing first word untouched", st.trades[3].from == "MasterLooter" and st.trades[3].to == "Old Other")
+
+    -- Positive: mismatchCards finds zero mismatches after rename
+    PEL.state = st
+    PEL:BuildNameIndex()
+    local cards = PEL.UI.mismatchCards()
+    check("rename trades: mismatchCards reports 0 mismatches after rename", #cards == 0)
+
+    -- Negative: refused rename (target already exists) leaves state.trades unchanged
+    local okDup, whyDup = R.renamePlayer(st, "New Name", "Old Other")
+    check("rename trades: duplicate target refused and trades unchanged",
+      okDup == false and whyDup ~= nil and st.trades[1].to == "New Name" and st.trades[2].from == "New Name")
+
+    -- Negative: missing source player leaves state.trades unchanged
+    local okMiss = R.renamePlayer(st, "Nobody", "Someone")
+    check("rename trades: missing source refused and trades unchanged",
+      okMiss == false and st.trades[1].to == "New Name" and st.trades[3].to == "Old Other")
+
+    PEL.state = savedState
+    PEL:BuildNameIndex()
+  end)
+  if not okRn then realprint("rename trades: " .. tostring(errRn)) fail = fail + 1 end
+end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
