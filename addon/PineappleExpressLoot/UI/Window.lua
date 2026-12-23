@@ -2066,6 +2066,75 @@ B["dist/Sync"] = function(p)
   end
 end
 
+-- Distribution > Versions: officer raid version check table (live waiting/outdated/ok status).
+B["dist/Versions"] = function(p)
+  local V = PEL.Version
+  backing(p, 58)
+  local top = CreateFrame("Frame", nil, p)
+  top:SetPoint("TOPLEFT", 14, -12)
+  top:SetPoint("TOPRIGHT", -14, -12)
+  top:SetHeight(44)
+  local checkBtn = button(top, "Check raid versions", 150, 24, function()
+    if V then V:Check() end
+  end, true)
+  checkBtn:SetPoint("TOPLEFT", 0, 0)
+  local summary = label(top, 12, C.muted)
+  summary:SetPoint("LEFT", checkBtn, "RIGHT", 12, 0)
+  summary:SetPoint("RIGHT", 0, 0)
+  summary:SetWordWrap(false)
+  local sub = label(top, 11, C.muted)
+  sub:SetPoint("TOPLEFT", 0, -28)
+  sub:SetPoint("RIGHT", 0, 0)
+  sub:SetWordWrap(false)
+  sub:SetText("All officers and the master looter receive every reply automatically, regardless of which officer runs the check.")
+
+  local holder = CreateFrame("Frame", nil, p)
+  holder:SetPoint("TOPLEFT", 0, -68)
+  holder:SetPoint("BOTTOMRIGHT", 0, 0)
+  local list = newList(holder, { { "Player", 0, 220 }, { "Version", 220, 140 }, { "Status", 360, 260 } }, 0)
+
+  local STATUS_META = {
+    ok       = { text = "Up to date",  chip = "green", col = C.green },
+    outdated = { text = "Outdated",    chip = "red",   col = C.red },
+    waiting  = { text = "Waiting...",  chip = "gold",  col = C.gold },
+    missing  = { text = "No response (no addon or older version)", chip = "gray", col = C.muted },
+    offline  = { text = "Offline",     chip = "gray",  col = C.muted },
+  }
+
+  return function()
+    local grouped = IsInGroup and IsInGroup()
+    local can = V and V.canCheck()
+    local snap = V and V.last
+    local checking = snap and not snap.done
+    if grouped and can and not checking then checkBtn:Enable() else checkBtn:Disable() end
+    checkBtn:SetText(checking and "Checking..." or "Check raid versions")
+
+    if not snap then
+      summary:SetText("Your version: v" .. tostring(PEL:GetVersion()) .. (grouped and "" or " · Join a party or raid to check everyone."))
+      list:Set({ { hex(C.muted) .. "No version check run yet. Click 'Check raid versions' or type /pxl version in a group.|r" } })
+      return
+    end
+    local rows, sum = V.rows(snap)
+    local when = sum.startedAt and date and date("%H:%M", sum.startedAt) or ""
+    local parts = { "Last check " .. when .. " by " .. tostring(sum.by or "?"), "Latest: v" .. tostring(sum.latest) }
+    parts[#parts + 1] = sum.ok .. " up to date"
+    if sum.outdated > 0 then parts[#parts + 1] = hex(C.red) .. sum.outdated .. " outdated|r" end
+    if sum.waiting > 0 then parts[#parts + 1] = hex(C.gold) .. sum.waiting .. " waiting|r" end
+    if sum.missing > 0 then parts[#parts + 1] = sum.missing .. " no response" end
+    if sum.offline > 0 then parts[#parts + 1] = sum.offline .. " offline" end
+    summary:SetText(table.concat(parts, "  \194\183  "))
+
+    local out = {}
+    for _, r in ipairs(rows) do
+      local meta = STATUS_META[r.status] or STATUS_META.missing
+      local vChip = r.version and { chip = meta.chip, text = "v" .. r.version } or { chip = "gray", text = "—" }
+      out[#out + 1] = { classColor(r.class) .. r.name .. "|r", vChip, hex(meta.col) .. meta.text .. "|r" }
+    end
+    if #out == 0 then out[1] = { hex(C.muted) .. "No players in check.|r" } end
+    list:Set(out)
+  end
+end
+
 B["prio/BiS"] = function(p)
   backing(p, 230)
   p = (function(o) local f = CreateFrame("Frame", nil, o) f:SetPoint("TOPLEFT", 14, -14) f:SetPoint("BOTTOMRIGHT", -14, 0) return f end)(p)
@@ -4091,7 +4160,7 @@ local SECTIONS = {
   { key = "reserves", label = "Reserves", tabs = { "By player", "By item", "Roster", "Import" } },
   -- needsPrio: hidden while prio is off (Settings > Roll > Use prio, or /pxl prio on)
   { key = "prio", label = "Prio", officer = true, needsPrio = true, tabs = { "BiS", "Manual" } },
-  { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync" } },
+  { key = "dist", label = "Distribution", tabs = { "Last wins", "All awards", "Roll history", "Plus ones", "Sync", "Versions" } },
   -- everyone: the guild's loot rules and common questions (Dec 22)
   { key = "rules", label = "Loot Rules", tabs = { "Loot rules", "FAQ" } },
   { key = "trades", label = "Trades", ml = true, tabs = { "Tonight", "Tradable now", "Mismatches" } },
@@ -4243,9 +4312,8 @@ end
 
 -- The addon's version from the TOC, e.g. "v1.0.7" (nil if the game won't say).
 local function addonVersion()
-  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
-  local ok, v = pcall(function() return get and get("PineappleExpressLoot", "Version") end)
-  if ok and type(v) == "string" and v ~= "" then return "v" .. v end
+  local v = PEL.GetVersion and PEL:GetVersion()
+  if type(v) == "string" and v ~= "" and v ~= "dev" then return "v" .. v end
 end
 UI.addonVersion = addonVersion
 
@@ -4785,6 +4853,7 @@ function UI:Build()
   PEL:On("BAGS", function() UI:RefreshAll() end)
   PEL:On("TRADE", function() UI:RefreshAll() end)
   PEL:On("LIVE", function() UI:RefreshAll() end)
+  PEL:On("VERSION", function() UI:RefreshAll() end)
   f:Hide()
 end
 
@@ -4793,7 +4862,7 @@ end
 -- Sections flagged ml need staff; officer needs an officer. Tabs are listed here.
 local TAB_ACCESS = {
   ["reserves/Roster"] = "staff", ["reserves/Import"] = "staff",
-  ["dist/Sync"] = "staff",
+  ["dist/Sync"] = "staff", ["dist/Versions"] = "staff",
   -- everyone sees the guild rule tabs (read only unless master looter) and
   -- their own profiles; Announcements and Master looter only do anything
   -- while you're master looter, and becoming master looter shows them

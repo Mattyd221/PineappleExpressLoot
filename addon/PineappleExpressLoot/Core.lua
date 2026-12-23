@@ -4,7 +4,13 @@ PEL = PEL or (_G.PEL_TEST or {})
 _G.PineappleLoot = PEL
 
 PEL.name = "Pineapple Express Loot"
-PEL.version = "0.1.0"
+function PEL:GetVersion()
+  local get = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
+  local ok, v = pcall(function() return get and get(ADDON or "PineappleExpressLoot", "Version") end)
+  if ok and type(v) == "string" and v ~= "" then return v end
+  return self.version or "dev"
+end
+PEL.version = PEL:GetVersion()
 
 local R, U = PEL.Rules, PEL.Util
 
@@ -63,6 +69,7 @@ function PEL:Init()
   end
   self.db = db
   self.state = db.state
+  self.version = self:GetVersion()
   self:BuildNameIndex()
   self:On("DATA", function() self:BuildNameIndex() end)
 end
@@ -334,6 +341,7 @@ local HELP = {
   "/pxl popup   show the current roll's window again after it closed",
   "/pxl autoroll   your auto roll list",
   "/pxl news   what changed in the latest updates",
+  "/pxl version   show your version (officers in a group: check raid versions)",
   "/pxl trade [player]   open a trade with your target or a player",
 }
 PEL.SLASH_HELP = HELP
@@ -359,6 +367,13 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     PEL.UI:Detach("prefs", "Auto roll")
   elseif cmd == "news" or cmd == "whatsnew" then
     if not (PEL.UI and PEL.UI:ShowNews(true)) then PEL:Print("No update notes found.") end
+  elseif cmd == "version" or cmd == "ver" or cmd == "versions" then
+    if PEL.Version then
+      local ok, mode = PEL.Version:Check()
+      if ok and mode ~= "solo" and PEL.UI and PEL.UI.Open then PEL.UI:Open("dist", "Versions") end
+    else
+      PEL:Print("Pineapple Express Loot v" .. tostring(PEL:GetVersion()) .. ".")
+    end
   elseif cmd == "missing" then
     PEL.Announce.postMissing()
   elseif cmd == "trade" then

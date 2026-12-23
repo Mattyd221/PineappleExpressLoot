@@ -16,7 +16,7 @@ _G.date = os.date; _G.time = os.time
 local printed = {}
 local realprint = print
 print = function(...) printed[#printed+1] = table.concat({...}, " ") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","Version.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -2848,5 +2848,136 @@ do
     InCombatLockdown = savedICL
   end)
   if not okCb then realprint("combat guards: " .. tostring(errCb)) fail = fail + 1 end
+end
+
+-- WS4: TOC version single source of truth & Officer Raid Version Check + UI (positive & negative)
+do
+  local okVer, errVer = pcall(function()
+    local V = PEL.Version
+    -- TOC version matches News.lua / CHANGELOG.md top entry
+    local tocText = assert(io.open(base .. "PineappleExpressLoot.toc", "rb")):read("*a")
+    local tocVer = tocText:match("##%s*Version:%s*([^\r\n]+)")
+    check("version: TOC version matches top News.lua entry", tocVer ~= nil and PEL.NEWS and PEL.NEWS[1] and PEL.NEWS[1].version == tocVer)
+
+    -- PEL:GetVersion() reads metadata dynamically (no stale 0.1.0)
+    local oMeta, oCAdd = _G.GetAddOnMetadata, _G.C_AddOns
+    _G.C_AddOns = { GetAddOnMetadata = function(_, field) return field == "Version" and tocVer or nil end }
+    check("version: PEL:GetVersion reads TOC metadata", PEL:GetVersion() == tocVer and PEL.UI.addonVersion() == "v" .. tocVer)
+
+    -- Semantic comparator
+    check("version: semantic compare orders 1.0.25 > 1.0.9 and 1.1.0 > 1.0.99",
+      V.compare("1.0.25", "1.0.9") == 1 and V.compare("1.0.9", "1.0.25") == -1
+      and V.compare("1.1.0", "1.0.99") == 1 and V.compare("1.0.25", "1.0.25") == 0)
+
+    local savedIG, savedIR, savedIGuild, savedGGI = IsInGroup, IsInRaid, IsInGuild, GetGuildInfo
+    local savedNGM, savedRRI, savedLM, savedUN, savedCT = GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName, C_Timer
+    local savedSend, savedLast, savedRole = V.send, V.last, PEL.db.roleOverride
+    local sent, timers = {}, {}
+    V.send = function(msg) sent[#sent + 1] = msg return true end
+    C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
+    PEL.db.roleOverride = nil
+
+    -- Solo /pxl version prints local version
+    IsInGroup = function() return false end
+    IsInRaid = function() return false end
+    printed = {}
+    local okSolo, modeSolo = V:Check()
+    check("version: solo Check prints own version", okSolo and modeSolo == "solo" and printed[#printed]:find("v" .. tocVer, 1, true) ~= nil and #sent == 0)
+
+    -- Raid setup: OfficerA (rank 1), OfficerB (rank 1), RaiderOk (1.0.25), RaiderOld (1.0.23), RaiderMissing (no reply), RaiderOff (offline)
+    IsInGroup = function() return true end
+    IsInRaid = function() return true end
+    IsInGuild = function() return true end
+    GetLootMethod = function() return "master", nil, 1 end
+    GetNumGroupMembers = function() return 6 end
+    GetRaidRosterInfo = function(i)
+      local r = {
+        { "OfficerA", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true },
+        { "OfficerB", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false },
+        { "RaiderOk", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false },
+        { "RaiderOld", 0, 1, 60, "Rogue", "ROGUE", "", true, false, "", false },
+        { "RaiderMissing", 0, 1, 60, "Hunter", "HUNTER", "", true, false, "", false },
+        { "RaiderOff", 0, 1, 60, "Druid", "DRUID", "", false, false, "", false },
+      }
+      local e = r[i]
+      return e[1], e[2], e[3], e[4], e[5], e[6], e[7], e[8], e[9], e[10], e[11]
+    end
+
+    -- Negative: non-officer raider cannot initiate a raid version check or see Versions tab
+    UnitName = function(u) if u == "player" then return "RaiderOk" end end
+    GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+    V._resetCooldown()
+    sent = {}
+    local okDenied, whyDenied = V:Check()
+    check("version: non-officer cannot initiate raid check", okDenied == false and whyDenied == "not_authorized" and #sent == 0)
+    local distSec = PEL.UI.section("dist")
+    check("version: non-officer cannot see Distribution > Versions tab", not PEL.UI.tabAllowed(distSec, "Versions"))
+
+    -- Negative: spoofed Q; from a plain raider is ignored by clients
+    V._resetCooldown()
+    V.last = nil
+    sent, timers = {}, {}
+    V:OnAddon("Q;777", "RaiderOk")
+    for _, fn in ipairs(timers) do fn() end
+    check("version: spoofed Q from plain raider ignored", #sent == 0 and V.last == nil)
+
+    -- Positive: OfficerA triggers check -> OfficerB ALSO receives Q;, replies R;, and collects ALL replies into V.last
+    UnitName = function(u) if u == "player" then return "OfficerB" end end
+    GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+    check("version: officer sees Distribution > Versions tab", PEL.UI.tabAllowed(distSec, "Versions"))
+    V._resetCooldown()
+    V.last = nil
+    sent, timers = {}, {}
+    V:OnAddon("Q;888", "OfficerA")
+    check("version: OfficerB opens live check snapshot when OfficerA queries", V.last ~= nil and V.last.id == "888" and V.last.by == "OfficerA" and not V.last.done)
+    -- Fire jitter reply timer (first timer), keep finish timer (second timer) pending
+    if timers[1] then timers[1]() end
+    check("version: OfficerB broadcasts R; reply to raid", #sent == 1 and sent[1] == "R;888;" .. tocVer)
+    -- Incoming replies from OfficerA, RaiderOk, and RaiderOld
+    V:OnAddon("R;888;" .. tocVer, "OfficerA")
+    V:OnAddon("R;888;" .. tocVer, "RaiderOk")
+    V:OnAddon("R;888;1.0.23", "RaiderOld")
+    -- While still active (not done), RaiderMissing shows as 'waiting'
+    local rowsWait, sumWait = V.rows()
+    check("version: active check shows outdated first, then waiting, offline, ok",
+      rowsWait[1].name == "RaiderOld" and rowsWait[1].status == "outdated"
+      and rowsWait[2].name == "RaiderMissing" and rowsWait[2].status == "waiting"
+      and sumWait.outdated == 1 and sumWait.waiting == 1 and sumWait.offline == 1 and sumWait.ok == 3)
+    -- Finish timer fires: RaiderMissing flips to 'missing' and chat summary prints
+    printed = {}
+    if timers[2] then timers[2]() end
+    local rowsDone, sumDone = V.rows()
+    check("version: finished check marks non-responder missing and prints summary",
+      V.last.done and sumDone.missing == 1 and rowsDone[2].status == "missing"
+      and printed[#printed] and printed[#printed]:find("RaiderOld") and printed[#printed]:find("RaiderMissing"))
+
+    -- Positive: UI tab Distribution > Versions builds and refreshes cleanly
+    local okTab, errTab = pcall(function() PEL.UI:Open("dist", "Versions"); PEL.UI:RefreshAll() end)
+    check("version: Distribution > Versions UI renders cleanly", okTab, tostring(errTab))
+
+    -- Negative: cooldown blocks rapid repeat check
+    V._resetCooldown()
+    sent, timers = {}, {}
+    local okC1 = V:Check()
+    local okC2, whyC2 = V:Check()
+    check("version: 10s cooldown blocks rapid repeat checks", okC1 == true and okC2 == false and whyC2 == "cooldown")
+
+    -- Negative: secret/hidden addon messages are skipped safely
+    local oSecret = _G.issecretvalue
+    _G.issecretvalue = function() return true end
+    local beforeCount = 0
+    for _ in pairs(V.last.responses) do beforeCount = beforeCount + 1 end
+    V:OnAddon("R;" .. V.last.id .. ";1.0.0", "RaiderMissing")
+    local afterCount = 0
+    for _ in pairs(V.last.responses) do afterCount = afterCount + 1 end
+    check("version: secret addon messages skipped without error", afterCount == beforeCount)
+    _G.issecretvalue = oSecret
+
+    _G.GetAddOnMetadata, _G.C_AddOns = oMeta, oCAdd
+    IsInGroup, IsInRaid, IsInGuild, GetGuildInfo = savedIG, savedIR, savedIGuild, savedGGI
+    GetNumGroupMembers, GetRaidRosterInfo, GetLootMethod, UnitName, C_Timer = savedNGM, savedRRI, savedLM, savedUN, savedCT
+    V.send, V.last, PEL.db.roleOverride = savedSend, savedLast, savedRole
+  end)
+  if not okVer then realprint("version check: " .. tostring(errVer)) fail = fail + 1 end
 end
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
