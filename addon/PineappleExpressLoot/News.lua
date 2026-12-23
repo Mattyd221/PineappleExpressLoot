@@ -2,6 +2,10 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.26", date = "December 2026", items = {
+    "|cffffffffRogues and one-handed axes, druids and polearms:|r both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.",
+    "Every other class weapon and armor rule, and the built-in BiS list, was checked against the game's own data and is correct.",
+  } },
   { version = "1.0.25", date = "December 2026", items = {
     "|cffffffffTrades > Mismatches:|r items you accept, record or dismiss no longer come back a few minutes later. A master looter who isn't an officer can now sort them out too.",
     "|cffffffffEscape closes every window:|r Settings, Reserves, Distribution and the other separate windows now close with Escape instead of opening the game menu.",

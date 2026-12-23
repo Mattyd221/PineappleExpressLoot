@@ -975,8 +975,8 @@ do
   check("default winner is the reserver in prio", winner == "Bb" and def == "Bb")
   -- weapons
   check("canUse weapons", not Rl.canUse("PRIEST", "Weapon", "Two-Handed Swords") and Rl.canUse("WARRIOR", "Weapon", "Two-Handed Swords")
-        and not Rl.canUse("ROGUE", "Weapon", "One-Handed Axes") and not Rl.canUse("WARRIOR", "Weapon", "Wands") and Rl.canUse("MAGE", "Weapon", "Wands")
-        and not Rl.canUse("PALADIN", "Weapon", "Daggers") and not Rl.canUse("DRUID", "Weapon", "Polearms") and Rl.canUse("HUNTER", "Weapon", "Polearms")
+        and Rl.canUse("ROGUE", "Weapon", "One-Handed Axes") and not Rl.canUse("ROGUE", "Weapon", "Two-Handed Axes") and not Rl.canUse("WARRIOR", "Weapon", "Wands") and Rl.canUse("MAGE", "Weapon", "Wands")
+        and not Rl.canUse("PALADIN", "Weapon", "Daggers") and Rl.canUse("DRUID", "Weapon", "Polearms") and not Rl.canUse("DRUID", "Weapon", "One-Handed Swords") and Rl.canUse("HUNTER", "Weapon", "Polearms")
         and Rl.canUse("PRIEST", "Weapon", "Fishing Poles") and Rl.canUse(nil, "Weapon", "Wands") and Rl.canUse("PRIEST", "Weapon", nil))
   -- a mage (Dd) who rolls on a leather helm anyway is not ranked
   Rl.session.interest.Dd = nil

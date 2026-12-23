@@ -38,16 +38,18 @@ local CLASS_ARMOR = { WARRIOR = 4, PALADIN = 4, HUNTER = 3, SHAMAN = 3, ROGUE = 
 local CLASS_SHIELD = { WARRIOR = true, PALADIN = true, SHAMAN = true }
 local CLASS_RELIC = { DRUID = "Idol", PALADIN = "Libram", SHAMAN = "Totem" }
 
--- Weapon skills each class can learn (Classic), keyed by the item's subtype.
+-- Weapon skills each class can learn, keyed by the item's subtype. Checked against
+-- WoW Forever's own class skill table (build 1.60.1.71619), which adds one-handed
+-- axes for rogues and polearms for druids to the Classic list.
 -- Fishing poles and miscellaneous weapons are open to everyone.
 local WEAPON_CLASSES = {
-  ["one-handed axes"]   = { WARRIOR = 1, PALADIN = 1, HUNTER = 1, SHAMAN = 1 },
+  ["one-handed axes"]   = { WARRIOR = 1, PALADIN = 1, HUNTER = 1, ROGUE = 1, SHAMAN = 1 },
   ["two-handed axes"]   = { WARRIOR = 1, PALADIN = 1, HUNTER = 1, SHAMAN = 1 },
   ["one-handed maces"]  = { WARRIOR = 1, PALADIN = 1, ROGUE = 1, SHAMAN = 1, DRUID = 1, PRIEST = 1 },
   ["two-handed maces"]  = { WARRIOR = 1, PALADIN = 1, SHAMAN = 1, DRUID = 1 },
   ["one-handed swords"] = { WARRIOR = 1, PALADIN = 1, HUNTER = 1, ROGUE = 1, MAGE = 1, WARLOCK = 1 },
   ["two-handed swords"] = { WARRIOR = 1, PALADIN = 1, HUNTER = 1 },
-  ["polearms"]          = { WARRIOR = 1, PALADIN = 1, HUNTER = 1 },
+  ["polearms"]          = { WARRIOR = 1, PALADIN = 1, HUNTER = 1, DRUID = 1 },
   ["staves"]            = { WARRIOR = 1, HUNTER = 1, SHAMAN = 1, DRUID = 1, PRIEST = 1, MAGE = 1, WARLOCK = 1 },
   ["daggers"]           = { WARRIOR = 1, HUNTER = 1, ROGUE = 1, SHAMAN = 1, DRUID = 1, PRIEST = 1, MAGE = 1, WARLOCK = 1 },
   ["fist weapons"]      = { WARRIOR = 1, HUNTER = 1, ROGUE = 1, SHAMAN = 1, DRUID = 1 },

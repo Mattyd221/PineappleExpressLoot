@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.26 (December 2026)
+
+- **Rogues and one-handed axes, druids and polearms:** both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.
+- Every other class weapon and armor rule, and the built-in BiS list, was checked against the game's own data and is correct.
+
 ## 1.0.25 (December 2026)
 
 Fixes by Mattyd221. Thank you!
