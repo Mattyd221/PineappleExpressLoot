@@ -3578,7 +3578,7 @@ do
     local curRes = A:Add("Seebo", 6002, "RESERVE", "armor")
     check("void week: setup has 1 msArmor and 1 reserve this week", st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 1)
 
-    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count OR touch state.spent (v1.0.30 historical rule)
+    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count OR touch state.spent (historical rule)
     check("void week: Void(oldAward) succeeds", A:Void(oldAward) == true and oldAward.void == true)
     check("void week: current-week reserve count and prior-week spent both untouched",
       st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 2)
@@ -4206,13 +4206,13 @@ do
   end)
   if not ok then realprint("dec 23: " .. tostring(err)) fail = fail + 1 end
 end
-realprint("baseline (v1.0.29): " .. pass .. " passed, " .. fail .. " failed")
+realprint("baseline: " .. pass .. " passed, " .. fail .. " failed")
 
 ----------------------------------------------------------------------
--- v1.0.30 Phase 1 Test-First Regression Suite (T1 - T11)
--- Covers P0, P1, and adjacent P2 defects from REMEDIATION_PLAN_V1_0_30.md.
+-- Hardening Regression Suite (T1 - T11)
+-- Covers tooltip isolation, crash recovery, sync, trade, combat, drops, and permissions.
 ----------------------------------------------------------------------
-local p30Start, f30Start = pass, fail
+local pRegStart, fRegStart = pass, fail
 
 -- T1: Tooltip global name isolation between Roll.lua (warmName) and Bags.lua (tipLines)
 do
@@ -5011,7 +5011,7 @@ do
   if not okT11 then realprint("T11 perms/p2: " .. tostring(errT11)) fail = fail + 1 end
 end
 
-realprint("v1.0.30 phase1 regression tests: " .. (pass - p30Start) .. " passed, " .. (fail - f30Start) .. " failed")
+realprint("hardening regression tests: " .. (pass - pRegStart) .. " passed, " .. (fail - fRegStart) .. " failed")
 
 ----------------------------------------------------------------------
 -- Negative Invariants & Sibling-Branch Audit Suite (N1 - N8)
