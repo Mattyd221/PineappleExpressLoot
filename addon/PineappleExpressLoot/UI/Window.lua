@@ -610,10 +610,10 @@ local function itemTexture(id)
   return (info and info.icon) or "Interface\\Icons\\INV_Misc_QuestionMark"
 end
 -- Item tooltip on hover. Takes an item id or an item link.
-local function showItemTip(owner, ref)
+local function showItemTip(owner, ref, anchor)
   if not ref or not GameTooltip then return end
   local link = type(ref) == "string" and ref:find("|H", 1, true) and ref or ("item:" .. tostring(ref))
-  GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+  GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
   local ok = pcall(GameTooltip.SetHyperlink, GameTooltip, link)
   if ok then GameTooltip:Show() else GameTooltip:Hide() end
 end
@@ -721,7 +721,7 @@ local function newList(parent, cols, bottom, opts)
     hit:SetScript("OnClick", function() if list.onClick then list.onClick(i, list.rowsData and list.rowsData[i]) end end)
     hit:SetScript("OnEnter", function(self)
       if r.kind == "row" and list.onClick then setColor(r.bg, { 0.110, 0.114, 0.110, 1 }) end
-      if r.itemRef then showItemTip(self, r.itemRef) end
+      if r.itemRef then showItemTip(self, r.itemRef, opts.tipAnchor) end
     end)
     hit:SetScript("OnLeave", function() setColor(r.bg, r.base or { 0, 0, 0, 0 }) hideTip() end)
     r.hit = hit
@@ -2511,11 +2511,11 @@ B["drops/Lockouts"] = function(p)
   local left = CreateFrame("Frame", nil, p)
   left:SetPoint("TOPLEFT", 0, 0)
   left:SetPoint("BOTTOMLEFT", 0, 30)
-  left:SetWidth(290)
+  left:SetWidth(280)
   local lockoutList = newList(left, {
-    { "Raid / Lockout", 0, 168 },
-    { "Date", 172, 74 },
-    { "#", 248, 30, "RIGHT" },
+    { "Raid / Lockout", 0, 152 },
+    { "Date", 156, 72 },
+    { "#", 230, 22, "RIGHT" },
   }, 0, { rowH = 42 })
 
   local right = CreateFrame("Frame", nil, p)
@@ -2530,7 +2530,7 @@ B["drops/Lockouts"] = function(p)
   local title = label(topBar, 13, C.text)
   setFont(title, 13, true)
   title:SetPoint("LEFT", 0, 0)
-  title:SetWidth(220)
+  title:SetWidth(235)
   title:SetWordWrap(false)
 
   local selectedKey = nil
@@ -2540,7 +2540,7 @@ B["drops/Lockouts"] = function(p)
 
   local refresh
 
-  local dayDrop = dropdown(topBar, 108, 24, function()
+  local dayDrop = dropdown(topBar, 98, 24, function()
     local opts = { { value = "ALL", text = "All days" } }
     local cur
     for _, lo in ipairs(shownLockouts) do if lo.key == selectedKey then cur = lo break end end
@@ -2555,14 +2555,20 @@ B["drops/Lockouts"] = function(p)
   dayDrop:SetValue("ALL")
   dayDrop:Hide()
 
-  local search = inputBox(topBar, 135)
+  local search = inputBox(topBar, 132)
   search:SetPoint("RIGHT", 0, 0)
+  local searchHint = label(search, 12, C.muted)
+  searchHint:SetPoint("LEFT", 8, 0)
+  searchHint:SetText("Search...")
   search:SetScript("OnTextChanged", function(self)
-    searchText = (self:GetText() or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local raw = self:GetText() or ""
+    if raw == "" then searchHint:Show() else searchHint:Hide() end
+    searchText = raw:lower():gsub("^%s+", ""):gsub("%s+$", "")
     if refresh then refresh() end
   end)
+  dayDrop:SetPoint("RIGHT", search, "LEFT", -8, 0)
 
-  local clearBtn = confirmButton(topBar, "Clear lockout...", 108, 24, function()
+  local clearBtn = confirmButton(p, "Clear lockout...", 112, 24, function()
     if not selectedKey or not Drops then return end
     local ok, n = Drops:ClearLockout(selectedKey)
     if ok then
@@ -2571,18 +2577,16 @@ B["drops/Lockouts"] = function(p)
       selectedDay = "ALL"
     end
   end)
-  clearBtn:SetPoint("RIGHT", search, "LEFT", -8, 0)
+  clearBtn:SetPoint("BOTTOMRIGHT", 0, 2)
   clearBtn.text:SetTextColor(C.red[1], C.red[2], C.red[3])
-  dayDrop:SetPoint("RIGHT", clearBtn, "LEFT", -8, 0)
 
   local lootHolder = CreateFrame("Frame", nil, right)
   lootHolder:SetPoint("TOPLEFT", 0, -34)
   lootHolder:SetPoint("BOTTOMRIGHT", 0, 0)
   local lootList = newList(lootHolder, {
-    { "Item", 0, 235 },
-    { "Status / Winner", 240, 175 },
-    { "Time", 420, 74, "RIGHT" },
-  }, 0, { rowH = 40, icon = true })
+    { "Item", 0, 265 },
+    { "Status / Winner", 272, 200 },
+  }, 0, { rowH = 40, icon = true, tipAnchor = "ANCHOR_CURSOR" })
 
   local foot = label(p, 12, C.muted)
   foot:SetPoint("BOTTOMLEFT", 0, 6)
@@ -2664,9 +2668,6 @@ B["drops/Lockouts"] = function(p)
 
     local multiDay = #(cur.days or {}) > 1
     if multiDay then
-      dayDrop:ClearAllPoints()
-      if canClear then dayDrop:SetPoint("RIGHT", clearBtn, "LEFT", -8, 0)
-      else dayDrop:SetPoint("RIGHT", search, "LEFT", -8, 0) end
       dayDrop:SetValue(selectedDay)
       dayDrop:Show()
     else
@@ -2697,22 +2698,18 @@ B["drops/Lockouts"] = function(p)
 
     local bossGroups = Drops.byBoss(filtered)
     local rows = {}
-    local timeFmt = (multiDay and selectedDay == "ALL") and "%b %d %H:%M" or "%H:%M"
     for _, grp in ipairs(bossGroups) do
       rows[#rows + 1] = {
         stage = true,
         hex({ 0.85, 0.72, 0.38 }) .. grp.boss .. "|r",
         hex(C.muted) .. #grp.drops .. (#grp.drops == 1 and " drop|r" or " drops|r"),
-        "",
       }
       for _, d in ipairs(grp.drops) do
         local o = outcomes[d.id or d]
         local qtyTxt = (d.qty and d.qty > 1) and (" " .. hex(C.muted) .. "x" .. d.qty .. "|r") or ""
-        local tTxt = date and date(timeFmt, d.t or 0) or ""
         rows[#rows + 1] = {
           itemLabel(d.item) .. qtyTxt,
           formatOutcome(o),
-          hex(C.muted) .. tTxt .. "|r",
           item = d.item,
         }
       end
