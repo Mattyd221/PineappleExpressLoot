@@ -32,9 +32,13 @@ sharing all talk to each other over addon messages.
 ## Features
 
 ### Rolls
-- The master looter starts a roll (Alt+Click an item in bags or the loot window, or from the Loot timers
-  window). Every raider with the addon gets a **popup** with the item, what they wear in that
-  slot, and one button per choice.
+- The master looter Alt+Clicks an item in bags or the loot window, or clicks it in Loot timers. It opens
+  ready in the Roll window, and nothing is announced until they press **Start Roll**. From there the
+  item can also go to someone without a roll.
+- Every raider with the addon gets a **popup** with the item, what they wear in that slot, who has won
+  it before, and one button per choice.
+- A **raid warning** goes out when a roll starts. If the master looter has no lead or assist, each
+  raider's addon shows it on screen instead.
 - **Roll buttons are configurable** (Settings > Roll): name, `/roll` number, and whether a win
   counts as MS, OS or Transmog. The list order is the rank order. Defaults are MS (`/roll 100`),
   OS (`/roll 69`), Biome (`/roll 50`) and TMog (`/roll 69-420`). An optional **BiS** button ranks above
@@ -45,10 +49,11 @@ sharing all talk to each other over addon messages.
   chose.
 - A **live roll list** shows everyone's choice and roll, grouped and ordered the way the loot is
   decided, so raiders can see where they stand.
-- The master looter's **Roll window** suggests the winner, lets them pick someone else (logged as an
-  override), and awards by master loot or by trade. The winner gets the game's "You won" toast.
+- The master looter's **Roll window** suggests the winner and shows what each player wears in that slot
+  and who hasn't rolled yet. They can pick someone else (logged as an override), and award by master
+  loot or by trade. The winner gets the game's "You won" toast.
 - **+1 in raid chat**: when someone rolls with a +1 that applies to that roll, the addon says so.
-- **Personal options** (Settings > General and Auto roll): hide items your class can't use, drop
+- **Personal options** (Settings > General and Auto roll): show or hide rolls for items you can't use, drop
   alerts and sounds, and a list of items to roll on by themselves.
 
 ### Raid Drops
@@ -99,7 +104,7 @@ sharing all talk to each other over addon messages.
 
 ### Other
 - Boss loot announcements to raid chat, `!sr` and `!plusone` whispers to the master looter.
-- Auto-loot rules (paused while the master looter is in combat), keybindings, settings profiles, and a scale grip on every window.
+- Auto-loot rules (paused while the master looter is in combat), keybindings, settings profiles, and a resize grip on every window.
 - BiS lists from WoWSims data (bundled) and OneForAll (read at runtime if you have it installed).
 
 ## Commands
@@ -114,7 +119,7 @@ list.
 | `/pxl popup` | Bring back the current roll's popup after it closed |
 | `/pxl autoroll` | Your auto roll list |
 | `/pxl reserves` | Reserves |
-| `/pxl loot` | Distribution (awards, roll history, plus ones, sync) |
+| `/pxl loot` | Distribution (awards, roll history, plus ones) |
 | `/pxl export` | Copy wins, reserve weeks and roster for the website (officers) |
 | `/pxl trades` | Trades |
 | `/pxl timers` | Loot timers: loot in your bags with its trade time left |
