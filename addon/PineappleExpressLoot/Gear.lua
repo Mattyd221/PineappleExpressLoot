@@ -66,16 +66,19 @@ end
 function G.get(name)
   local s = store()
   local fk = U.fullKey(name or "")
+  if fk == "" then return nil end
   if s[fk] then return s[fk] end
   -- fallback for single-word queries or legacy first-word entries when unambiguous
-  if fk ~= "" and not fk:find(" ", 1, true) then
+  -- (never match a legacy first-word entry for a distinct two-word name like "John Smith")
+  if not fk:find(" ", 1, true) then
     local hit, count = nil, 0
     for k, v in pairs(s) do
       if U.key(k) == fk then hit = v count = count + 1 end
     end
     if count == 1 then return hit end
+    return s[U.key(name or "")]
   end
-  return s[U.key(name or "")]
+  return nil
 end
 
 -- The inventory slots an item can go in: one, or two for rings and trinkets.

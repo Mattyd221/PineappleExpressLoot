@@ -6,7 +6,7 @@ local U = PEL.Util
 local P = {}
 PEL.Profiles = P
 
-local KEYS = { "prefs", "keys", "autoRules", "autoEnabled", "autoFallback", "autoDisenchanter", "autoSeeded", "bagMinQuality", "rollTimer", "autoRolls" }
+local KEYS = { "prefs", "keys", "autoRules", "autoEnabled", "autoFallback", "autoDisenchanter", "autoSeeded", "bagMinQuality", "rollTimer", "autoRolls", "drops", "autoAwardTo", "autoAwardKind", "rollButtons" }
 local PREFIX = "PXLP1:"
 
 local function copy(v)
@@ -141,9 +141,20 @@ local function decode(text)
   return doc
 end
 
+local function stripNull(v)
+  if v == U.null then return nil end
+  if type(v) ~= "table" then return v end
+  local out = {}
+  for k, val in pairs(v) do
+    local sv = stripNull(val)
+    if sv ~= nil then out[k] = sv end
+  end
+  return out
+end
+
 local function fromDoc(doc)
   local prof = {}
-  for _, k in ipairs(KEYS) do prof[k] = doc[k] end
+  for _, k in ipairs(KEYS) do prof[k] = stripNull(doc[k]) end
   return prof
 end
 

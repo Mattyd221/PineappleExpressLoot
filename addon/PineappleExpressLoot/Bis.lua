@@ -270,7 +270,7 @@ function B.needs(name, itemId)
     local specOk = true
     if cfg.bySpec and pl.spec and e.s then specOk = (e.s:lower() == pl.spec:lower()) end
     if e.c == (pl.class or ""):upper() and specOk and e.r <= cfg.maxRank then
-      local inv = PEL.Gear.SLOTS[e.slot or ""]
+      local inv = PEL.Gear.SLOTS[(e.slot or ""):lower()]
       if inv then
         seen = true
         local cur = snap.slots[inv] or 0
