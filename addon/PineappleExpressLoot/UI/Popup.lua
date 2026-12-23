@@ -287,17 +287,7 @@ local function rowAt(f, i)
   r.wearHit:SetPoint("BOTTOMRIGHT", -PAD, 0)
   r.wearHit:EnableMouse(true)
   r.wearHit:SetScript("OnEnter", function(self)
-    local ids = self.ids
-    if not ids or not ids[1] or not GameTooltip then return end
-    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-    if pcall(GameTooltip.SetHyperlink, GameTooltip, "item:" .. ids[1]) then GameTooltip:Show() end
-    local second = ids[2] and _G.ShoppingTooltip1
-    if second then
-      second:SetOwner(GameTooltip, "ANCHOR_NONE")
-      second:ClearAllPoints()
-      second:SetPoint("TOPLEFT", GameTooltip, "TOPRIGHT", 4, 0)
-      if pcall(second.SetHyperlink, second, "item:" .. ids[2]) then second:Show() end
-    end
+    PEL.UI.wornTip(self, self.ids)
   end)
   r.wearHit:SetScript("OnLeave", function()
     if GameTooltip then GameTooltip:Hide() end
@@ -307,39 +297,8 @@ local function rowAt(f, i)
   return r
 end
 
--- What a player wears where this item goes: their own gear for you, shared gear
--- (from players running the addon) for everyone else.
-local function wearing(name, equipLoc)
-  local inv = Roll.EQUIP_TO_INV and Roll.EQUIP_TO_INV[equipLoc or ""]
-  if not inv then return S.hex(C.muted) .. "\226\128\148|r" end
-  local ids = {}
-  if U.samePlayer(name, UnitName and UnitName("player") or "") then
-    for _, slot in ipairs({ inv, (inv == 11 or inv == 13) and inv + 1 or nil }) do
-      local id = GetInventoryItemID and GetInventoryItemID("player", slot)
-      if not id and GetInventoryItemLink then
-        local l = GetInventoryItemLink("player", slot)
-        id = l and tonumber(l:match("item:(%d+)"))
-      end
-      if id then ids[#ids + 1] = id end
-    end
-  else
-    local g = PEL.Gear and PEL.Gear.get(name)
-    if not g then return S.hex(C.muted) .. "Gear unknown (no addon)|r" end
-    for _, slot in ipairs({ inv, (inv == 11 or inv == 13) and inv + 1 or nil }) do
-      local id = g.slots[slot]
-      if id and id ~= 0 then ids[#ids + 1] = id end
-    end
-  end
-  if #ids == 0 then return S.hex(C.muted) .. "Nothing in this slot|r" end
-  local parts = {}
-  for _, id in ipairs(ids) do
-    local n, _, q
-    if GetItemInfo then n, _, q = GetItemInfo(id) end
-    if not n then local info = Roll.info(id) n, q = info.name, info.quality end
-    parts[#parts + 1] = qhex(q) .. (n or ("item " .. id)) .. "|r"
-  end
-  return table.concat(parts, ", "), ids
-end
+-- What a player wears where this item goes (shared with the master looter's window).
+local function wearing(name, equipLoc, worn) return PEL.UI.wearing(name, equipLoc, worn) end
 Popup.wearing = wearing
 
 local stageName = function(label) return Roll.stageName(label) end
@@ -370,15 +329,6 @@ local function choiceText(e, kind, itemId)
     if n:find("^%+1") then out = out .. "  " .. S.hex(C.red) .. n .. "|r" end
   end
   return out
-end
-
-local function lastWin(itemId)
-  for i = #PEL.state.log, 1, -1 do
-    local e = PEL.state.log[i]
-    if e.type == "win" and not e.void and e.item == itemId then
-      return e.name .. (e.kind and (" (" .. e.kind .. ")") or "")
-    end
-  end
 end
 
 function Popup.getFrame() return frame end
@@ -590,7 +540,7 @@ function Popup:RefreshList()
         else
           row.roll:SetText(S.hex(C.muted) .. "rolling...|r")
         end
-        local wtext, wids = wearing(e.name, item.equipLoc)
+        local wtext, wids = wearing(e.name, item.equipLoc, view.worn)
         row.wear:SetText(wtext)
         row.wearHit.ids = wids
         y = y + ROW_H
@@ -626,6 +576,7 @@ function Popup:RefreshList()
   table.sort(passed) table.sort(waiting)
   f.listCount:SetText(rolled .. " rolled \194\183 " .. #passed .. " passed \194\183 " .. #waiting .. " not answered")
   local foot = {}
+  foot[#foot + 1] = S.hex(C.gold) .. "Won before:|r " .. (PEL.UI.wonText(PEL.UI.wonList(inc.itemId, inc.won), 3) or "nobody")
   if hidden > 0 then foot[#foot + 1] = "+" .. hidden .. " more" end
   if #passed > 0 then foot[#foot + 1] = "Passed: " .. S.hex(C.text) .. table.concat(passed, ", ") .. "|r" end
   -- rolled anyway, but their class can't use it: not ranked
@@ -633,7 +584,6 @@ function Popup:RefreshList()
   for _, sk in ipairs(Roll:Skipped(view)) do if sk.why == "Can't use" then cant[#cant + 1] = sk.name end end
   if #cant > 0 then foot[#foot + 1] = "Can't use: " .. S.hex(C.text) .. table.concat(cant, ", ") .. "|r" end
   if #waiting > 0 then foot[#foot + 1] = "Not answered: " .. S.hex(C.text) .. table.concat(waiting, ", ") .. "|r" end
-  foot[#foot + 1] = "Last won: " .. S.hex(C.text) .. (lastWin(inc.itemId) or "nobody") .. "|r"
   f.footer:ClearAllPoints()
   f.footer:SetPoint("TOPLEFT", PAD, -(y + 6))
   f.footer:SetText(table.concat(foot, "  \194\183  "))

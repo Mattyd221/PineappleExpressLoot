@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.28 (December 2026)
+
+- **Start Roll button:** Alt+Click now opens the roll window with the item ready. Nothing is announced until you press Start Roll. Clicking an item in Loot timers does the same. You can pick the time there too, or give the item to someone without a roll.
+- **Raid warning on every roll:** if the master looter has no lead or assist, everyone's addon shows it on screen instead. Everyone in the raid needs this version for that.
+- **Who's wearing what:** the master looter's roll window shows what each player wears in that slot. Hover it for the tooltip.
+- **Waiting to roll:** the roll window lists who hasn't answered yet.
+- **Won before:** a roll shows who already won that item and when, for the master looter and on everyone's popup.
+- **Past winners from the website:** Distribution > Export & Sync has "Add past winners only". It adds who won what and changes nothing else.
+- **Changing a winner:** in Distribution > All Awards, click the winner's name and pick someone else. Right-click works in Loot timers. The date is kept, and an item still waiting to be traded goes to the new winner.
+- **Award keys:** Settings > Keybindings has a key for awarding to the winner, and one for giving an item to a player you choose in Settings > Master looter. Where it can't be undone, it asks for a second press.
+- **Loot timers:** the window stays open until you close it, also after a /reload. The list scrolls, and the corner changes its width and height.
+- **Items you can't use:** Settings > General has "Show it for items I can't use" if you want the roll window for those too.
+- **Exporting is easy to find:** an Export button in All Awards, "Export wins" in the minimap menu, and /pxl export. Every officer can export, in a group or not, and past raids are included.
+- **Website import:** an officer outside a group can bring website changes in too. In a group it's still the master looter only.
+
+## 1.0.27 (December 2026)
+
+Restart the game fully after this update. A /reload isn't enough, because it adds a new file.
+
+- **Raid Drops**, by Mattyd221: a new page everyone can open. Lockouts keeps every tracked raid drop by raid and boss, with who won it, a search box and a day filter.
+- **What gets tracked:** epics and reserved items, from raid bosses, raid trash and world bosses. The master looter can add blues and greens, leave out trash or turn it off in Settings > Master looter.
+- **Changing master looter mid-raid:** the drop list carries over to the new master looter, and nothing is counted twice.
+- **Up next:** Raid Drops also lists what dropped and hasn't been given out yet, with your reserve weeks. Click an item to copy its name or Wowhead link, so you can sim it before the roll. Shift+Click links it in chat.
+- **Biome button:** for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1. The master looter can change or remove it in Settings > Roll.
+- **TMog** now rolls 69-420 instead of 320-420. If you set your own range, it stays.
+- **+1 in raid chat:** when someone rolls with a +1 that applies to that roll, the master looter's addon says so. You can turn it off in Settings > Announcements.
+- **Award messages** name the button when it isn't MS, OS or TMog, such as "Biome, counts as OS".
+- **Auto-loot waits for combat to end:** loot opened while the master looter is in combat isn't handed out automatically, to avoid blocked action errors.
+- **Loot Rules and FAQ** cover the Biome button, the new TMog roll and Raid Drops.
+
 ## 1.0.26 (December 2026)
 
 - **Rogues and one-handed axes, druids and polearms:** both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.

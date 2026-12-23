@@ -255,7 +255,7 @@ async function pageSync(view) {
   view.append(...head('OFFICERS', 'Sync', 'The addon is the source of truth. Bring its data in here, or send this site\'s data back to the addon.'));
 
   // 1) addon export in
-  const box = h('textarea', { 'aria-label': 'Addon export string', placeholder: 'Paste the export from /pxl, Distribution, Sync (starts with PXL1:)' });
+  const box = h('textarea', { 'aria-label': 'Addon export string', placeholder: 'Paste the export from /pxl export (starts with PXL1:)' });
   const out = h('div');
   const card = h('div', { class: 'card' }, h('h3', {}, 'Import an addon export'), box,
     h('div', { class: 'row' }, h('button', { class: 'primary', onclick: preview }, 'Review'), h('span', { class: 'muted' }, 'Nothing changes until you confirm.')), out);
@@ -305,7 +305,7 @@ async function pageSync(view) {
   const ebox = h('textarea', { 'aria-label': 'Export string for the addon', readonly: true, placeholder: 'Press Create to make a string for the addon' });
   view.append(h('div', { class: 'card' }, h('h3', {}, 'Send the site\'s data to the addon'), ebox,
     h('div', { class: 'row' }, h('button', { onclick: async () => { try { const r = await api('/api/export'); ebox.value = r.text; ebox.select(); } catch (e) { ebox.value = ''; ebox.placeholder = e.message; } } }, 'Create string'),
-      h('span', { class: 'muted' }, 'In the addon: /pxl, Distribution, Sync, paste it and review the differences.'))));
+      h('span', { class: 'muted' }, 'In the addon: /pxl export, paste it in the Import box and review the differences. Or press Add past winners only.'))));
 }
 
 async function pageHistory(view) {

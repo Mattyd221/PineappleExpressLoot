@@ -55,6 +55,10 @@ function PEL:Init()
   local db = PineappleLootDB
   db.schema = db.schema or 1
   db.state = db.state or R.newState()
+  db.state.drops = db.state.drops or {}
+  db.state.nextDropId = db.state.nextDropId or 0
+  db.state.dropClears = db.state.dropClears or {}
+  db.dropSeen = db.dropSeen or {}
   db.settings = db.settings or newDB().settings
   db.settings.officers = db.settings.officers or {}
   db.settings.officerRankIndex = nil   -- old saved cutoff (was 1); the guild's rule is fixed in code now
@@ -62,6 +66,9 @@ function PEL:Init()
   -- Dec 22: OS /roll 69, TMog /roll 320-420, where the old 99 / 98 are still set
   if db.state.cfg then R.migrateRolls(db.state.cfg) end
   if type(db.settings.rollButtons) == "table" then R.migrateRolls(db.settings.rollButtons) end
+  -- Dec 23: TMog /roll 69-420, and the Biome button
+  if db.state.cfg then R.migrateBiome(db.state.cfg) end
+  if type(db.settings.rollButtons) == "table" then R.migrateBiome(db.settings.rollButtons) end
   db.audit = db.audit or {}
   db.ui = db.ui or {}
   for k, v in pairs(R.defaults) do
@@ -322,7 +329,7 @@ local SECTION_ALIASES = {
 local MOVED = {
   award = "Distribution > All awards", void = "Distribution > All awards",
   plus = "Distribution > Plus ones", reset = "Distribution > Plus ones",
-  live = "Distribution > Sync", sync = "Distribution > Sync", export = "Distribution > Sync",
+  live = "Distribution > Export & Sync",
   import = "Reserves > Import", roster = "Reserves > Roster",
   prio = "Settings > Roll > Use prio", bis = "the Prio section (shown while prio is on)",
   scale = "the grip in the corner of each window",
@@ -337,6 +344,7 @@ local HELP = {
   "/pxl roll || reserves || loot || trades || timers || autoloot || settings   open that section in its own window",
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
+  "/pxl export   copy wins, reserve weeks and roster for the website (officers)",
   "/pxl minimap   hide or show the minimap button",
   "/pxl popup   show the current roll's window again after it closed",
   "/pxl autoroll   your auto roll list",
@@ -361,6 +369,8 @@ SlashCmdList["PINEAPPLELOOT"] = function(msg)
     if who then PEL:SetClass(who, cl) else PEL:Print("/pxl class <player> <class>   e.g. /pxl class Seebo shaman") end
   elseif cmd == "minimap" then
     PEL.MinimapButton.toggle()
+  elseif cmd == "export" or cmd == "sync" then
+    PEL.UI:OpenExport()
   elseif cmd == "popup" then
     PEL.Popup:Reopen()
   elseif cmd == "autoroll" then

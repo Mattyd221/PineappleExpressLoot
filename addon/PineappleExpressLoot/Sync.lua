@@ -25,6 +25,7 @@ local function itemNames()
     for _, per in pairs(m or {}) do for id in pairs(per) do ids[tonumber(id) or id] = true end end
   end
   for _, e in ipairs(st.log or {}) do if e.item then ids[e.item] = true end end
+  for _, e in ipairs(st.drops or {}) do if e.item then ids[e.item] = true end end
   for id in pairs(st.prio or {}) do ids[tonumber(id) or id] = true end
   if PEL.Roll and PEL.Roll.info then
     for id in pairs(ids) do
@@ -34,6 +35,11 @@ local function itemNames()
   end
   return out
 end
+
+-- Exporting changes nothing, so any officer can, in a group or not. Importing
+-- follows the awards rule: the master looter, or an officer outside a group.
+function S.canExport() return PEL:CanManage() and true or false end
+function S.canImport() return PEL.Awards.canEdit() end
 
 function S.snapshot()
   local st = PEL.state
@@ -56,9 +62,12 @@ function S.snapshot()
     counted = st.counted,
     applied = st.applied or {},
     nextId = st.nextId or 0,
+    nextDropId = st.nextDropId or 0,
     log = U.array(st.log),
     archive = U.array(st.archive),
     trades = U.array(st.trades or {}),
+    drops = U.array(st.drops or {}),
+    dropClears = st.dropClears or {},
     prio = st.prio or {},
     bis = U.array(st.bis or {}),
     bisCfg = st.bisCfg or { maxRank = 3, bySpec = false },
@@ -106,7 +115,8 @@ function S.normalizeDoc(doc)
   local pr = {}
   for k, v in pairs(doc.prio or {}) do pr[tonumber(k) or k] = v end
   doc.prio = pr
-  for _, k in ipairs({ "log", "archive", "trades", "bis" }) do if type(doc[k]) ~= "table" then doc[k] = {} end end
+  for _, k in ipairs({ "log", "archive", "trades", "drops", "bis" }) do if type(doc[k]) ~= "table" then doc[k] = {} end end
+  if type(doc.dropClears) ~= "table" then doc.dropClears = {} end
   return doc
 end
 
@@ -125,10 +135,10 @@ local function activeText(map)
   return table.concat(out, ", ")
 end
 
--- Compare the document with local data. Returns { new = {names}, conflicts = {...}, logAdds = n }.
+-- Compare the document with local data. Returns { new = {names}, conflicts = {...}, logAdds = n, dropAdds = n }.
 function S.diff(doc)
   local st = PEL.state
-  local d = { new = {}, conflicts = {}, logAdds = 0, exportedAt = doc.exportedAt, exportedBy = doc.exportedBy }
+  local d = { new = {}, conflicts = {}, logAdds = 0, dropAdds = 0, exportedAt = doc.exportedAt, exportedBy = doc.exportedBy }
   local function conflict(player, kind, field, mine, theirs, text, extra)
     if mine ~= theirs then
       local c = { player = player, kind = kind, field = field, mine = mine, theirs = theirs,
@@ -236,12 +246,48 @@ function S.diff(doc)
       end
     end
   end
+  local haveDrop = {}
+  local uidOf = (PEL.Drops and PEL.Drops.uidOf) or function(x)
+    return table.concat({ tostring(x.id or ""), tostring(x.t), tostring(x.zone), tostring(x.boss), tostring(x.item), tostring(x.qty or 1) }, "|")
+  end
+  local isCleared = (PEL.Drops and PEL.Drops.isCleared) or function() return false end
+  local clears = {}
+  for k, ts in pairs(st.dropClears or {}) do if type(ts) == "number" then clears[k] = ts end end
+  for k, ts in pairs(doc.dropClears or {}) do if type(ts) == "number" then clears[k] = math.max(clears[k] or 0, ts) end end
+  for _, x in ipairs(st.drops or {}) do haveDrop[uidOf(x)] = true end
+  for _, x in ipairs(doc.drops or {}) do
+    if not haveDrop[uidOf(x)] and not isCleared(x, clears) then d.dropAdds = d.dropAdds + 1 end
+  end
   return d
 end
 
 function S.resolveAll(d, choice)
   for _, c in ipairs(d.conflicts) do c.choice = choice end
 end
+
+-- Past winners only: remember who won what from a website export, for "won before"
+-- on a roll. Nothing else changes: no roster, weeks, wins or +1s. Kept on this
+-- computer (not in the shared data), so a long history never slows raid sharing.
+function S.addHistory(doc)
+  if not S.canExport() then return false, "officers only" end
+  PEL.db.history = PEL.db.history or {}
+  local have, added = {}, 0
+  local function sig(e) return U.key(e.name or "") .. "|" .. tostring(e.item) .. "|" .. tostring(e.t) end
+  for _, e in ipairs(PEL.db.history) do have[sig(e)] = true end
+  for _, e in ipairs(PEL.state.log or {}) do if e.type == "win" then have[sig(e)] = true end end
+  for _, e in ipairs(doc.log or {}) do
+    if e.type == "win" and not e.void and e.kind ~= "DE" and type(e.name) == "string" and tonumber(e.item) and not have[sig(e)] then
+      have[sig(e)] = true
+      added = added + 1
+      PEL.db.history[#PEL.db.history + 1] = { name = e.name, item = tonumber(e.item), t = tonumber(e.t), kind = e.kind }
+    end
+  end
+  PEL:Audit("history_add", { from = doc.exportedBy, added = added })
+  PEL:Fire("DATA")
+  return true, added
+end
+function S.clearHistory() PEL.db.history = nil PEL:Fire("DATA") end
+function S.historyCount() return #((PEL.db and PEL.db.history) or {}) end
 
 function S.unresolved(d)
   local n = 0
@@ -252,7 +298,7 @@ end
 -- Apply an import. Requires every conflict to have a choice. New players and
 -- unseen log entries are added; conflicts follow the officer's choices.
 function S.apply(doc, d)
-  if not PEL:CanEditRules() then PEL:Print("Only the master looter can import data.") return false, "not master looter" end
+  if not S.canImport() then PEL:Print("Only the master looter, or an officer outside a group, can import data.") return false, "not master looter" end
   if S.unresolved(d) > 0 then return false, "unresolved" end
   local st = PEL.state
   for _, name in ipairs(d.new) do
@@ -309,9 +355,14 @@ function S.apply(doc, d)
       st.log[#st.log + 1] = e
     end
   end
+  if PEL.Drops and PEL.Drops.merge then
+    PEL.Drops.merge(st, doc)
+  else
+    st.drops = st.drops or {}
+  end
   st.applied = st.applied or {}
   for k, v in pairs(doc.applied or {}) do st.applied[k] = v end
-  PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds })
+  PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds, drops = d.dropAdds })
   PEL:Fire("DATA")
   return true
 end

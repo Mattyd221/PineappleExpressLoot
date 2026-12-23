@@ -7,6 +7,8 @@
 # Optional, to also post each release in Discord:
 #   secret   DISCORD_WEBHOOK      a webhook URL of the channel (keep it private: anyone with it can post)
 #   variable DISCORD_THREAD_ID    the thread to post in (leave out to post in the channel itself)
+#   variable DISCORD_DELAY_MIN    minutes to wait after the upload before posting, so CurseForge
+#                                has approved the file first (default 15, 0 to post right away)
 # Run it by hand with "discord_test" ticked to post the current notes without uploading.
 #
 # Run it by hand with "list_versions" ticked to print CurseForge's WoW game
@@ -87,6 +89,19 @@ jobs:
             "$CF_API/projects/$CF_PROJECT_ID/upload-file"
           echo
           echo "Uploaded v$VERSION to CurseForge."
+
+      # CurseForge takes a while to approve and show a new file: post once it's likely up
+      - name: Wait for CurseForge
+        if: github.event_name == 'release'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DELAY: ${{ vars.DISCORD_DELAY_MIN || '15' }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then echo "No DISCORD_WEBHOOK secret: nothing to wait for."; exit 0; fi
+          case "$DELAY" in ''|*[!0-9]*) DELAY=15 ;; esac
+          if [ "$DELAY" -gt 120 ]; then DELAY=120; fi
+          echo "Posting in Discord in $DELAY minutes."
+          sleep $((DELAY * 60))
 
       # after a successful upload; a Discord problem never fails the release
       - name: Post in Discord

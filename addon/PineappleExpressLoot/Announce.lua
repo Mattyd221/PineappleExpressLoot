@@ -1,6 +1,7 @@
 -- Announce.lua: everything the master looter says to the raid, and the whisper commands.
 --   rollStart   the roll opens: item, time, who reserved it, who has prio
 --   countdown   the last few seconds, one line per second
+--   plusOneRolls  who is rolling with a +1 for that kind of roll
 --   rollEnd     "stop rolling" (raid warning)
 --   award       who got the item, with their +1 count
 --   dropped     the corpse loot, plus who reserved each item
@@ -22,7 +23,7 @@ A.DEFAULTS = {
   announceStart = true, announceStartInRW = true,
   announceReserved = true, announcePrio = true,
   announceCountdown = true, countdownSeconds = 5,
-  announceEnd = true,
+  announceEnd = true, announcePlusOneRolls = true,
   announceAward = true, announceAwardInRW = false, announceAwardPlusOnes = true, announceGuild = false,
   announceSoftres = true, whisperCommands = true,
   announceMasterLooter = true,
@@ -155,6 +156,14 @@ function A.countdown(seconds, alive)
   end
 end
 
+-- entries: { { name =, what = "off spec" }, ... }
+function A.plusOneRolls(entries)
+  if #entries == 0 or not A.pref("announcePlusOneRolls") then return end
+  local names = {}
+  for _, e in ipairs(entries) do names[#names + 1] = e.name .. " (" .. e.what .. ")" end
+  for _, l in ipairs(lines("Rolling with a +1: ", names)) do A.say(l) end
+end
+
 function A.rollEnd()
   if not A.pref("announceEnd") then return end
   A.say("Stop rolling!", true)
@@ -171,13 +180,14 @@ local function inMyGuild(name)
   return ok and theirs == mine
 end
 
-function A.award(link, name, kind, rollValue)
+function A.award(link, name, kind, rollValue, button)
   if not A.pref("announceAward") then return end
   if kind == "DE" then
     A.say(string.format("%s goes to %s to disenchant.", link, name), A.pref("announceAwardInRW"))
     return
   end
   local how = kind == "RESERVE" and "reserve" or (kind or "")
+  if button and button ~= how then how = button .. ", counts as " .. how end
   local text = string.format("%s was awarded to %s (%s%s). Congrats!", link, name, how, rollValue and (", rolled " .. rollValue) or "")
   if A.pref("announceAwardPlusOnes") then
     local p = plusText(name)

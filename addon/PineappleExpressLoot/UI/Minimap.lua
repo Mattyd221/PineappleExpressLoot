@@ -71,6 +71,7 @@ function MM.items()
     list[#list + 1] = { text = "Roll window", fn = function() PEL.UI:ToggleRoll() end }
     local n = MM.count or 0
     list[#list + 1] = { text = "Loot timers", hint = n > 0 and (n .. " to roll") or nil, fn = function() PEL.UI:ToggleBags() end }
+    list[#list + 1] = { text = "Export wins", fn = function() PEL.UI:OpenExport() end }
   end
   list[#list + 1] = { text = "Settings", fn = function() PEL.UI:Detach("prefs") end }
   list[#list + 1] = { line = true }

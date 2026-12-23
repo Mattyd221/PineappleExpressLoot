@@ -24,11 +24,11 @@ local DEBOUNCE = 3         -- seconds to wait after a change before sending
 -- in game, and raiders never use them. They still move with the Sync export string.
 -- held: the master looter's tradable loot (Trades > Tradable now); dismissed: mismatches set aside.
 local KEYS = { "rev", "revAt", "cfg", "currentWeek", "winsWeek", "players", "wins", "weeks", "spent", "active", "counted", "applied",
-               "nextId", "log", "archive", "trades", "prio", "bisCfg", "held", "dismissed" }
+               "nextId", "log", "archive", "trades", "drops", "nextDropId", "dropClears", "prio", "bisCfg", "held", "dismissed" }
 L.KEYS = KEYS
 local LABELS = { players = "roster", wins = "wins and plus ones", weeks = "reserve weeks", spent = "reserve weeks",
                  active = "this week's reserves", counted = "this week's reserves", log = "awards", archive = "reset history",
-                 trades = "trades", prio = "prio", bisCfg = "BiS settings", cfg = "loot rules", dismissed = "dismissed mismatches" }
+                 trades = "trades", drops = "raid drops", dropClears = "raid drops", prio = "prio", bisCfg = "BiS settings", cfg = "loot rules", dismissed = "dismissed mismatches" }
 
 L.pending = nil            -- { doc, from, at } waiting for an officer's review
 L.status = { sent = nil, sentTo = nil, got = nil, gotFrom = nil, progress = nil }
@@ -62,16 +62,18 @@ local function payload(src)
   local d = { format = 1 }
   for _, k in ipairs(KEYS) do d[k] = st[k] end
   -- a table that doesn't exist yet and an empty one must look the same
-  for _, k in ipairs({ "cfg", "players", "wins", "weeks", "spent", "active", "counted", "applied", "prio", "bisCfg", "held", "dismissed" }) do
+  for _, k in ipairs({ "cfg", "players", "wins", "weeks", "spent", "active", "counted", "applied", "dropClears", "prio", "bisCfg", "held", "dismissed" }) do
     if d[k] == nil or d[k] == U.null then d[k] = {} end
   end
   if d.currentWeek == U.null then d.currentWeek = nil end
   d.rev = tonumber(d.rev) or 0
   d.revAt = tonumber(d.revAt) or 0
   d.nextId = d.nextId or 0
+  d.nextDropId = d.nextDropId or 0
   d.log = U.array(st.log or {})
   d.archive = U.array(st.archive or {})
   d.trades = U.array(st.trades or {})
+  d.drops = U.array(st.drops or {})
   if type(d.held) == "table" and type(d.held.items) == "table" then U.array(d.held.items) end
   return d
 end
@@ -105,6 +107,19 @@ function L.compareFreshness(a, b)
   return 0
 end
 
+-- Raid drops are merged by the receiver, never replaced, and new ones already go
+-- out on their own (Drops.lua). So a copy carries only recent drops: the whole
+-- history would make every update take minutes. An update carries the last day;
+-- someone who asks for a copy (or a new master looter) sends the last 8 days.
+L.DROP_AGE, L.DROP_AGE_FULL, L.DROP_MAX = 24 * 3600, 8 * 24 * 3600, 120
+local MERGED = { drops = true, nextDropId = true, dropClears = true }
+local function recentDrops(drops, age)
+  local out, cutoff = {}, time() - age
+  for _, d in ipairs(drops or {}) do if (tonumber(d.t) or 0) >= cutoff then out[#out + 1] = d end end
+  while #out > L.DROP_MAX do table.remove(out, 1) end
+  return out
+end
+
 -- One checksum per part of the data, so two copies can be compared part by part.
 local function partPrints(src)
   local d, out = payload(src), {}
@@ -116,8 +131,10 @@ end
 L.partPrints = partPrints
 
 -- The data as one JSON string (encoded once) and its checksum.
-local function encoded()
-  local json = U.jsonEncode(payload())
+local function encoded(dropAge)
+  local d = payload()
+  if dropAge then d.drops = U.array(recentDrops(d.drops, dropAge)) end
+  local json = U.jsonEncode(d)
   return json, lib():Adler32(json)
 end
 
@@ -181,8 +198,8 @@ local function enqueue(text, part, total)
 end
 
 local lastSentPrint, seq = nil, 0
-local function sendPacked(tag)
-  local json, fp = encoded()
+local function sendPacked(tag, dropAge)
+  local json, fp = encoded(dropAge)
   local packed = lib():EncodeForWoWAddonChannel(lib():CompressDeflate(json))
   seq = (seq % 9999) + 1
   local id = tostring(seq)
@@ -198,9 +215,10 @@ function L.send(force, opts)
   opts = opts or {}
   if not inGroup() or not PEL:RealMasterLooter() then return false, "not master looter" end
   if L.staleHold and not opts.overrideStale then return false, "stale_hold" end
-  local _, fp0 = encoded()
+  local dropAge = force and L.DROP_AGE_FULL or L.DROP_AGE
+  local _, fp0 = encoded(dropAge)
   if not force and fp0 == lastSentPrint then return false, "unchanged" end
-  local fp, total = sendPacked(opts.overrideStale and "DF" or "D")
+  local fp, total = sendPacked(opts.overrideStale and "DF" or "D", dropAge)
   lastSentPrint = fp
   L.status.sent, L.status.sentTo = time(), channel()
   PEL:Fire("LIVE")
@@ -336,10 +354,17 @@ function L.mirror(doc, from, take)
   local theirs = partPrints(doc)
   for _, k in ipairs(KEYS) do
     if not take or take[k] then
-      local v = doc[k]
-      if v == U.null then v = nil end
-      if v ~= nil or k == "held" or k == "currentWeek" then st[k] = v end
+      if k == "drops" or k == "nextDropId" or k == "dropClears" then
+        -- merged below so a stale ML snapshot never wipes earlier raid drops
+      else
+        local v = doc[k]
+        if v == U.null then v = nil end
+        if v ~= nil or k == "held" or k == "currentWeek" then st[k] = v end
+      end
     end
+  end
+  if (not take or take.drops or take.dropClears) and PEL.Drops and PEL.Drops.merge then
+    PEL.Drops.merge(st, doc)
   end
   st.wins, st.weeks, st.spent, st.active, st.counted = st.wins or {}, st.weeks or {}, st.spent or {}, st.active or {}, st.counted or {}
   st.log, st.archive = st.log or {}, st.archive or {}
@@ -410,8 +435,8 @@ function L.plan(doc)
   local mine, theirs, base = partPrints(), partPrints(doc), db().liveBase or {}
   local take, kept, replaced, seenK, seenR = {}, {}, {}, {}, {}
   for _, k in ipairs(KEYS) do
-    if k == "rev" or k == "revAt" then
-      take[k] = true
+    if k == "rev" or k == "revAt" or MERGED[k] then
+      take[k] = true   -- rev follows ML; drops are union-merged so both sides are kept
     elseif mine[k] ~= theirs[k] then
       local b = base[k]
       if b and theirs[k] == b then
@@ -455,8 +480,10 @@ function L.receive(doc, from, forced)
   local first = db().liveBase == nil and L.hasLocalChanges()
   local take, kept, replaced = L.plan(doc)
   L.mirror(doc, from, take)
-  if first and next(take) then
-    PEL:Print("Now following " .. tostring(plain(from)) .. "'s loot data. Open Distribution > Sync and click Undo last update to undo.")
+  local real = false
+  for k in pairs(take) do if not MERGED[k] and k ~= "rev" and k ~= "revAt" then real = true end end
+  if first and real then
+    PEL:Print("Now following " .. tostring(plain(from)) .. "'s loot data. Open Distribution > Export & Sync and click Undo last update to undo.")
   elseif #replaced > 0 then
     PEL:Print("Took " .. tostring(plain(from)) .. "'s loot data. It replaced your own changes to: " .. table.concat(replaced, ", ") ..
       ". Open Distribution > Sync and click Undo last update to undo.")
@@ -576,6 +603,9 @@ if f then
     if event == "PARTY_LOOT_METHOD_CHANGED" or (grouped and not wasGrouped) or event == "PLAYER_ENTERING_WORLD" then
       local fresh = event == "PARTY_LOOT_METHOD_CHANGED" or (grouped and not wasGrouped)
       local isLogin = event == "PLAYER_ENTERING_WORLD"
+      if PEL:RealMasterLooter() and PEL.Drops and PEL.Drops.RequestCatchUp then
+        pcall(PEL.Drops.RequestCatchUp, PEL.Drops)
+      end
       if C_Timer and C_Timer.After then
         C_Timer.After(2, function()
           local ok, err

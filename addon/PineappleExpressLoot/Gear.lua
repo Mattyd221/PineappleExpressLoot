@@ -78,6 +78,46 @@ function G.get(name)
   return s[U.key(name or "")]
 end
 
+-- The inventory slots an item can go in: one, or two for rings and trinkets.
+function G.slotsFor(equipLoc)
+  local inv = PEL.Roll and PEL.Roll.EQUIP_TO_INV and PEL.Roll.EQUIP_TO_INV[equipLoc or ""]
+  if not inv then return nil end
+  return { inv, (inv == 11 or inv == 13) and inv + 1 or nil }
+end
+
+-- What I wear where this item goes: { itemId, ... } (empty: nothing there), nil when it isn't worn.
+function G.myWorn(equipLoc)
+  local slots = G.slotsFor(equipLoc)
+  if not slots then return nil end
+  local ids = {}
+  for _, slot in ipairs(slots) do
+    local id = GetInventoryItemID and GetInventoryItemID("player", slot)
+    if not id and GetInventoryItemLink then
+      local l = GetInventoryItemLink("player", slot)
+      id = l and tonumber(l:match("item:(%d+)"))
+    end
+    if id then ids[#ids + 1] = id end
+  end
+  return ids
+end
+
+-- What a player wears where this item goes. `worn` is what they sent with their
+-- choice in this roll (always current); otherwise their last shared or inspected
+-- gear. Nil: we don't know.
+function G.worn(name, equipLoc, worn)
+  local key = U.key(name or "")
+  if key == U.key(UnitName and UnitName("player") or "") then return G.myWorn(equipLoc) end
+  if worn and worn[key] then return worn[key] end
+  local g, slots = G.get(name), G.slotsFor(equipLoc)
+  if not (g and slots) then return nil end
+  local ids = {}
+  for _, slot in ipairs(slots) do
+    local id = g.slots[slot]
+    if id and id ~= 0 then ids[#ids + 1] = id end
+  end
+  return ids
+end
+
 function G.count()
   local n = 0
   for _ in pairs(store()) do n = n + 1 end
@@ -111,6 +151,61 @@ function G.broadcast(force)
   return true
 end
 
+----------------------------------------------------------------------
+-- Players without the addon don't share their gear, so the master looter's
+-- addon inspects them: one at a time, only when a roll needs it and they are in
+-- range, and never while you have an inspect window open yourself.
+----------------------------------------------------------------------
+local queue, tried, asking = {}, {}, nil
+local function clock() return (GetTime and GetTime()) or time() end
+local function unitOf(name) return PEL.Trade and PEL.Trade.UnitFor and PEL.Trade:UnitFor(name) or nil end
+
+local function nextInspect()
+  if asking and clock() - asking.at < 3 then return end
+  asking = nil
+  if not (NotifyInspect and CanInspect) then queue = {} return end
+  if InspectFrame and InspectFrame.IsShown and InspectFrame:IsShown() then return end
+  while #queue > 0 do
+    local name = table.remove(queue, 1)
+    local unit = unitOf(name)
+    if unit and unit ~= "player" and CanInspect(unit) then
+      asking = { name = name, unit = unit, guid = UnitGUID and UnitGUID(unit), at = clock() }
+      NotifyInspect(unit)
+      return
+    end
+  end
+end
+
+-- Look up a player's gear if we have none from this session. Safe to call often.
+function G.want(name)
+  local key = U.key(name or "")
+  if key == "" or key == U.key(UnitName and UnitName("player") or "") then return end
+  if tried[key] and clock() - tried[key] < 60 then return end
+  local g = G.get(name)
+  if g and time() - (g.t or 0) < 3600 then return end
+  tried[key] = clock()
+  queue[#queue + 1] = name
+  pcall(nextInspect)
+end
+
+function G.onInspect(guid)
+  local a = asking
+  if not a then return end
+  if not U.hidden(guid) and a.guid and not U.hidden(a.guid) and guid and guid ~= a.guid then return end
+  asking = nil
+  -- the unit may have changed places in the raid since we asked
+  if unitOf(a.name) ~= a.unit then return end
+  local slots, n = {}, 0
+  for _, inv in ipairs(ORDER) do
+    local id = GetInventoryItemID and GetInventoryItemID(a.unit, inv)
+    if U.hidden(id) then return end
+    slots[inv] = id or 0
+    if id then n = n + 1 end
+  end
+  if n > 0 then G.save(a.name, slots) end
+end
+if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(1.5, function() if asking or #queue > 0 then pcall(nextInspect) end end) end
+
 -- Ask everyone in the group to send their gear.
 function G.request()
   local ch = channel()
@@ -139,13 +234,21 @@ f:RegisterEvent("CHAT_MSG_ADDON")
 f:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 f:RegisterEvent("GROUP_ROSTER_UPDATE")
 f:RegisterEvent("PLAYER_LOGIN")
+pcall(f.RegisterEvent, f, "INSPECT_READY")
 local pending = false
-local function later()
+local later
+function later()
   if pending then return end
   pending = true
   local delay = 2 + (math.random and math.random() * 3 or 0)
   if C_Timer and C_Timer.After then
-    C_Timer.After(delay, function() pending = false if PEL.db then G.broadcast(false) end end)
+    C_Timer.After(delay, function()
+      pending = false
+      if not PEL.db then return end
+      -- sent moments ago: try again, or a second gear change would never go out
+      local ok, why = G.broadcast(false)
+      if not ok and why == "sent recently" then later() end
+    end)
   else
     pending = false
   end
@@ -154,6 +257,8 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if not PEL.db then return end
   if event == "CHAT_MSG_ADDON" then
     if not PEL.Util.hidden(a1, a2, a3, a4) then G.onMessage(a1, a2, a3, a4) end
+  elseif event == "INSPECT_READY" then
+    pcall(G.onInspect, a1)
   elseif event == "PLAYER_LOGIN" then
     G.save(PEL:Me(), G.mine())
   else

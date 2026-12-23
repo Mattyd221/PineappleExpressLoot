@@ -11,7 +11,7 @@ local M = {}
 PEL.MyRolls = M
 
 M.DEFAULTS = { rollWindow = true, closeAfterRoll = true, hideUnusable = true, showRolls = true,
-               notifyDrops = true, wantSound = "quest", autoRoll = false }
+               notifyDrops = true, wantSound = "quest", autoRoll = false, startWarning = true }
 
 function M.get(key)
   local p = PEL.db and PEL.db.settings and PEL.db.settings.prefs
@@ -128,6 +128,19 @@ local function chooseSoon(inc, kind, say)
     if say then PEL:Print("Auto roll: " .. (kind == "RES" and "Reserve" or kind == "PASS" and "Pass" or Roll.choiceLabel(kind)) .. " on " .. linkOf(inc.itemId) .. ".") end
   end
   if C_Timer and C_Timer.After then C_Timer.After(0.5 + math.random() * 1.5, go) else go() end
+end
+
+-- Big text in the middle of the screen when a roll starts and the master looter
+-- can't post a real raid warning.
+function M.startWarning(itemId, seconds)
+  if not itemId or not M.get("startWarning") then return end
+  local text = "Roll for " .. linkOf(itemId) .. (seconds and (": " .. seconds .. " seconds") or "")
+  if RaidNotice_AddMessage and RaidWarningFrame then
+    pcall(RaidNotice_AddMessage, RaidWarningFrame, text, (ChatTypeInfo and ChatTypeInfo["RAID_WARNING"]) or { r = 1, g = 0.28, b = 0 })
+    M.play("warning")
+  elseif UIErrorsFrame and UIErrorsFrame.AddMessage then
+    pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.28, 0)
+  end
 end
 
 -- An item I can't use: no window, and I pass so nobody waits for me. Never for

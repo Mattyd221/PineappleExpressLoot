@@ -2,6 +2,32 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.28", date = "December 2026", items = {
+    "|cffffffffStart Roll button:|r Alt+Click now opens the roll window with the item ready. Nothing is announced until you press Start Roll. Clicking an item in Loot timers does the same. You can pick the time there too, or give the item to someone without a roll.",
+    "|cffffffffRaid warning on every roll:|r if the master looter has no lead or assist, everyone's addon shows it on screen instead. Everyone in the raid needs this version for that.",
+    "|cffffffffWho's wearing what:|r the master looter's roll window shows what each player wears in that slot. Hover it for the tooltip.",
+    "|cffffffffWaiting to roll:|r the roll window lists who hasn't answered yet.",
+    "|cffffffffWon before:|r a roll shows who already won that item and when, for the master looter and on everyone's popup.",
+    "|cffffffffPast winners from the website:|r Distribution > Export & Sync has \"Add past winners only\". It adds who won what and changes nothing else.",
+    "|cffffffffChanging a winner:|r in Distribution > All Awards, click the winner's name and pick someone else. Right-click works in Loot timers. The date is kept, and an item still waiting to be traded goes to the new winner.",
+    "|cffffffffAward keys:|r Settings > Keybindings has a key for awarding to the winner, and one for giving an item to a player you choose in Settings > Master looter. Where it can't be undone, it asks for a second press.",
+    "|cffffffffLoot timers:|r the window stays open until you close it, also after a /reload. The list scrolls, and the corner changes its width and height.",
+    "|cffffffffItems you can't use:|r Settings > General has \"Show it for items I can't use\" if you want the roll window for those too.",
+    "|cffffffffExporting is easy to find:|r an Export button in All Awards, \"Export wins\" in the minimap menu, and /pxl export. Every officer can export, in a group or not, and past raids are included.",
+    "|cffffffffWebsite import:|r an officer outside a group can bring website changes in too. In a group it's still the master looter only.",
+  } },
+  { version = "1.0.27", date = "December 2026", items = {
+    "|cffffffffRaid Drops|r, by Mattyd221: a new page everyone can open. Lockouts keeps every tracked raid drop by raid and boss, with who won it, a search box and a day filter.",
+    "|cffffffffWhat gets tracked:|r epics and reserved items, from raid bosses, raid trash and world bosses. The master looter can add blues and greens, leave out trash or turn it off in Settings > Master looter.",
+    "|cffffffffChanging master looter mid-raid:|r the drop list carries over to the new master looter, and nothing is counted twice.",
+    "|cffffffffUp next:|r Raid Drops also lists what dropped and hasn't been given out yet, with your reserve weeks. Click an item to copy its name or Wowhead link, so you can sim it before the roll. Shift+Click links it in chat.",
+    "|cffffffffBiome button:|r for an item that's an upgrade in certain biomes. It ranks right after OS (/roll 50) and counts as off spec, so a win gives you the off spec +1. The master looter can change or remove it in Settings > Roll.",
+    "|cffffffffTMog|r now rolls 69-420 instead of 320-420. If you set your own range, it stays.",
+    "|cffffffff+1 in raid chat:|r when someone rolls with a +1 that applies to that roll, the master looter's addon says so. You can turn it off in Settings > Announcements.",
+    "|cffffffffAward messages|r name the button when it isn't MS, OS or TMog, such as \"Biome, counts as OS\".",
+    "|cffffffffAuto-loot waits for combat to end:|r loot opened while the master looter is in combat isn't handed out automatically, to avoid blocked action errors.",
+    "|cffffffffLoot Rules and FAQ|r cover the Biome button, the new TMog roll and Raid Drops.",
+  } },
   { version = "1.0.26", date = "December 2026", items = {
     "|cffffffffRogues and one-handed axes, druids and polearms:|r both can use these in WoW Forever, but PEL still went by the old Classic rules and treated them as unusable. Their rolls now work like any other weapon they can use.",
     "Every other class weapon and armor rule, and the built-in BiS list, was checked against the game's own data and is correct.",

@@ -19,7 +19,7 @@ RAID_CLASS_COLORS = { DRUID = {r=1,g=0.49,b=0.04}, MAGE={r=.25,g=.78,b=.92}, WAR
 _G.date = os.date; _G.time = os.time
 local realprint = print
 print = function(...) io.stderr:write(table.concat({...}, " "), "\n") end
-for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
+for _, f in ipairs({"Libs/LibStub/LibStub.lua","Libs/LibDeflate/LibDeflate.lua","Rules.lua","Util.lua","Core.lua","Trade.lua","Awards.lua","Gear.lua","Prio.lua","Bis.lua","BisSims.lua","Announce.lua","Roll.lua","MyRolls.lua","Drops.lua","Bags.lua","Sync.lua","Live.lua","Softres.lua","Keys.lua","Profiles.lua","News.lua"}) do
   local fn, err = loadfile(base .. f)
   if not fn then realprint("LOAD FAIL", f, err) os.exit(1) end
   local ok, e = pcall(fn)
@@ -188,6 +188,44 @@ if screen:match("^popup") then
     end
   end
   PEL:Fire("ROLL_POPUP")
+elseif sec == "ready" or sec == "rollfull" then
+  -- 1.0.28: the item picked with Alt+Click, and a full roll with worn gear and who's left
+  local grp = { "Form Issues", "Kalaena", "Seebo", "Tempo", "Gorn", "Rhea", "Siid", "Moonie", "Zoid", "Guy", "Pip", "Mochi", "Dabber", "Mossy", "Haze", "Ember" }
+  GetNumGroupMembers = function() return #grp end
+  IsInRaid = function() return true end IsInGroup = function() return true end
+  GetLootMethod = function() return "master", 0, 1 end
+  PEL.RealOfficer = function() return true end
+  UnitName = function(u) local i = u and tonumber(tostring(u):match("raid(%d+)")) if i then return grp[i] end return "Form" end
+  UnitIsConnected = function(u) return u ~= "raid16" end
+  local id = idl[1]
+  local link = "|cffa335ee|Hitem:"..id.."::::::::|h["..(NM[id] or "Item").."]|h|r"
+  PEL.db.history = { { name = "Kalaena", item = id, t = time() - 8 * 86400, kind = "MS" }, { name = "Zoid", item = id, t = time() - 23 * 86400, kind = "RESERVE" }, { name = "Mossy", item = id, t = time() - 40 * 86400, kind = "OS" } }
+  PEL.state.log = {}
+  if sec == "ready" then
+    PEL.Roll:Stage(link)
+    PEL.UI:OpenRoll()
+    if tab == "menu" then local st = PEL.UI.rollStrip PEL.UI.openMenu(st, PEL.UI.playerOptions(), nil, function() end) end
+  else
+    PEL.Roll:Start(link)
+    local s = PEL.Roll.session
+    local W = { Kalaena = { 9003 }, Seebo = { 9004 }, Gorn = { 9005 }, Rhea = { 9002 }, Tempo = {} }
+    for n, w in pairs(W) do s.worn[PEL.Util.key(n)] = w end
+    for n, k in pairs({ Kalaena = "MS", Seebo = "MS", Tempo = "MS", Gorn = "MS", Rhea = "OS", Siid = "TM", Moonie = "PASS" }) do s.interest[n] = k end
+    for n, v in pairs({ Kalaena = 88, Seebo = 77, Gorn = 92 }) do s.rolls[n] = { value = v, min = 1, max = 100 } end
+    s.rolls.Rhea = { value = 64, min = 1, max = 69 } s.rolls.Siid = { value = 241, min = 69, max = 420 }
+    PEL.Bags.settings().autoDisenchanter = "Guy"
+    if tab == "next" then PEL.Roll:Stage("|cffa335ee|Hitem:"..idl[2].."::::::::|h["..(NM[idl[2]] or "Item").."]|h|r") end
+    PEL.UI:OpenRoll()
+  end
+elseif sec == "timers" then
+  local function it(i, left) local id = idl[(i - 1) % #idl + 1] return { itemId = id, link = "|cffa335ee|Hitem:" .. id .. "::::::::|h[" .. (NM[id] or "Item") .. "]|h|r", left = left } end
+  PEL.state.log = {}
+  PEL.Awards:Add("Zoid", idl[2], "MS") PEL.Awards:Add("Seebo", idl[3], "MS")
+  local many = {}
+  for i = 1, 17 do many[i] = it(i, 14000 - i * 760) end
+  PEL.Bags.split = function() local w = {} for i, e in ipairs(PEL.Awards:Entries()) do w[i] = { it = it(i, 9000), award = e } end return many, w end
+  if tab == "big" then PEL.db.ui.bagsSize = { w = 470, h = 330 } end
+  PEL.UI:SetBagsOpen(true)
 elseif sec == "rollsession" or sec == "rollpop" then
   local link = "|cffa335ee|Hitem:"..idl[1].."::::::::|h[Riptide Pendant]|h|r"
   PEL.Roll:Start(link)
@@ -224,6 +262,20 @@ elseif sec == "rollhist" or sec == "tradechain" then
   else
     PEL.UI:Open("dist", "Roll history")
   end
+elseif sec == "drops" then
+  -- Raid Drops with a few bosses down: some given out, some waiting
+  local t, D = time(), {}
+  local function d(boss, k, ago) local n = #D + 1 D[n] = { id = n, uid = "u" .. n, item = idl[(k - 1) % #idl + 1], t = t - ago, day = os.date("%Y-%m-%d"), zone = "Molten Core", lockout = "481920", boss = boss, qty = 1, q = 4 } end
+  PEL.state.log = {}
+  d("Lucifron", 1, 5400) d("Lucifron", 2, 5400) d("Magmadar", 3, 3600) d("Magmadar", 4, 3600) d("Gehennas", 5, 240) d("Gehennas", 6, 240)
+  local e = PEL.Awards:Add("Zoid", D[1].item, "MS") if e then e.t = t - 5000 end
+  PEL.state.drops, PEL.state.nextDropId = D, #D
+  local items = {}
+  for _, i in ipairs({ 2, 3, 4 }) do items[#items + 1] = { itemId = D[i].item, expires = D[i].t + 7200 + 3600 } end
+  PEL.state.held = { by = "Form", items = items }
+  PEL.state.active[PEL:Me()] = { [D[5].item] = true }
+  PEL.state.weeks[PEL:Me()] = { [D[5].item] = 3 }
+  PEL.UI:Open("drops", tab)
 elseif sec == "rollidle" then
   -- the Roll pop-out with no roll running
   PEL.UI:Detach("roll", "Roll order")
@@ -256,11 +308,17 @@ elseif sec then
   PEL.UI:Open(sec, tab)
 end
 if screen:match("^raider") then PEL.db.roleOverride = "raider" end
--- syncoff/x: Sync as an officer who isn't master looter (no Website part)
+-- syncoff/x: Sync as an officer who isn't master looter in a group (export only); syncoffsolo/x: outside a group
 -- mloff/x: Settings > Master looter as an officer who isn't master looter (locked)
 if screen:match("^syncoff") or screen:match("^mloff") then
   PEL.IsMasterLooter = function() return false end
   PEL.RealMasterLooter = function() return false end
+  if screen:match("^syncoff") then
+    local solo = screen:match("^syncoffsolo") and true or false
+    _G.IsInGroup = function() return not solo end
+    PEL.db.roleOverride = nil
+    PEL.IsOfficer = function() return true end
+  end
   if screen:match("^syncoff") then PEL.UI:Select("dist") PEL.UI.views.dist.tab = "Sync"
   else PEL.UI:Select("prefs") PEL.UI.views.prefs.tab = "Master looter" end
 end
