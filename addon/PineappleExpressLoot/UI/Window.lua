@@ -2071,12 +2071,16 @@ B["dist/Sync"] = function(p)
   live:SetWordWrap(true)
   local groupNote = label(p, 12, C.muted)
   local sendBtn = button(p, "Send to group now", 140, 24, function()
-    -- Normal non-forced D send (respects Layer 2 stale protection on officers).
-    local ok, why = PEL.Live.send(true)
+    local ps = PEL.Live and PEL.Live.probeState
+    if (PEL.Live and PEL.Live.staleHold) or ps == "pending" or ps == "probing" or ps == "held" then
+      groupNote:SetText(hex(C.gold) .. "Live sync is paused while checking officer data.|r")
+      return
+    end
+    -- Pressing it is an explicit ML decision: overrides Layer 2 so raiders (who can't open
+    -- Export & Sync) and stuck officers always take the ML's copy (officers can Undo).
+    local ok = PEL.Live.send(true, { overrideStale = true })
     if ok then
       groupNote:SetText("Sending to the group...")
-    elseif why == "probing" or why == "stale_hold" then
-      groupNote:SetText(hex(C.gold) .. "Live sync is paused while checking officer data.|r")
     else
       groupNote:SetText(hex(C.red) .. "Only the master looter in a group can send.|r")
     end

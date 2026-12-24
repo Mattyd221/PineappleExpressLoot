@@ -309,12 +309,15 @@ local function resolveContext(ctx, cfg)
   if lockout ~= nil then lockout = tostring(lockout) end
 
   local boss = ctx.boss
+  local bossT = nil
   if not boss then
     if isWorldBoss then
       boss = tName or (lastBoss and lastBoss.name) or "World Boss"
+      if lastBoss and boss == lastBoss.name and (now - (lastBoss.t or 0)) <= D.BOSS_WINDOW then bossT = lastBoss.t end
     elseif lastBoss and (now - (lastBoss.t or 0)) <= D.BOSS_WINDOW and (not lastBoss.zone or lastBoss.zone == zone) then
       if (not tExists) or (not tDead) or tClass == "worldboss" or (tName and tName == lastBoss.name) then
         boss = lastBoss.name
+        bossT = lastBoss.t
       else
         boss = "Trash"
       end
@@ -323,10 +326,12 @@ local function resolveContext(ctx, cfg)
     else
       boss = "Trash"
     end
+  elseif lastBoss and boss == lastBoss.name and (now - (lastBoss.t or 0)) <= D.BOSS_WINDOW and (not lastBoss.zone or lastBoss.zone == zone) then
+    bossT = lastBoss.t
   end
 
   local day = ctx.day or fmtDate("!%Y-%m-%d", now)
-  return { now = now, day = day, zone = zone, instType = instType, lockout = lockout, boss = boss }
+  return { now = now, day = day, zone = zone, instType = instType, lockout = lockout, boss = boss, bossT = bossT }
 end
 
 ----------------------------------------------------------------------
@@ -463,9 +468,49 @@ function D:RecordCorpse(slots, ctx)
   st.drops = st.drops or {}
   st.nextDropId = st.nextDropId or 0
 
-  -- Build a deterministic time-bucketed fallback key in case GetLootSourceInfo is unavailable or secret
-  -- (independent of which slots remain on the corpse after partial looting).
-  local fallbackGuid = "fallback:" .. info.zone .. ":" .. info.boss .. ":" .. tostring(math.floor((info.now or time()) / 180))
+  local store = seenStore(info.now)
+
+  -- Pre-scan qualifying items lacking GetLootSourceInfo so fallback corpses use a stable key
+  -- across partial looting AND late reopens (>3m), without a wall-clock bucket boundary bug.
+  local fbTotals = {}
+  local hasFallback = false
+  for _, it in ipairs(slots) do
+    if type(it) == "table" then
+      local itemId = safeNum(it.itemId)
+      local quality = safeNum(it.quality) or 0
+      local qty = safeNum(it.qty) or 1
+      if qty < 1 then qty = 1 end
+      if itemId then
+        local res = isReserved(itemId)
+        local passQual = (quality >= (cfg.minQuality or 4)) or res
+        local passTrash = (info.boss ~= "Trash") or cfg.includeTrash or res
+        if passQual and passTrash and #extractSources(it) == 0 then
+          fbTotals[itemId] = (fbTotals[itemId] or 0) + qty
+          hasFallback = true
+        end
+      end
+    end
+  end
+
+  local fallbackGuid
+  if hasFallback then
+    local fbPrefix = "fallback:" .. info.zone .. ":" .. info.boss .. ":"
+    local bestKey, bestAt = nil, -1
+    for k, rec in pairs(store) do
+      if type(k) == "string" and k:sub(1, #fbPrefix) == fbPrefix
+          and type(rec) == "table" and type(rec.counts) == "table"
+          and (info.now - (rec.at or 0)) <= 1800 then
+        local covers = true
+        for id, need in pairs(fbTotals) do
+          if (rec.counts[id] or 0) < need then covers = false break end
+        end
+        if covers and (rec.at or 0) > bestAt then
+          bestKey, bestAt = k, (rec.at or 0)
+        end
+      end
+    end
+    fallbackGuid = bestKey or (fbPrefix .. tostring(info.bossT or info.now))
+  end
 
   -- Group qualifying items by (corpseGuid, itemId) in this LOOT_OPENED snapshot.
   local grouped = {}     -- [guid][itemId] = { total, stacked, q, occs = { {slot, qty} } }
@@ -507,7 +552,6 @@ function D:RecordCorpse(slots, ctx)
     end
   end
 
-  local store = seenStore(info.now)
   local slotDrops, newEntries, added = {}, {}, 0
 
   for _, guid in ipairs(guidOrder) do

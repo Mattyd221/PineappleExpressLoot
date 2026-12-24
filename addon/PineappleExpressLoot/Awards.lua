@@ -77,7 +77,7 @@ function A:Add(name, itemId, kind, category, note, extra)
   category = category or A.categoryFor(itemId)
   extra = extra or {}
   R.recordWin(state, canon, { id = tonumber(itemId), category = category }, kind, note,
-    extra.historical and { historical = true, weeks = extra.weeks or 0 } or nil)
+    extra.skipWins and { skipWins = true } or nil)
   local e = state.log[#state.log]
   state.nextId = (state.nextId or 0) + 1
   e.id, e.t, e.by = state.nextId, extra.t or time(), PEL:Me()
@@ -124,7 +124,7 @@ end
 A.isCurrentWeek = isCurrentWinsWeek
 
 -- Reverse an award's effect and mark it void.
--- Prior-week awards are purely historical: voiding them touches neither current-week wins nor state.spent.
+-- Prior-week awards do not touch current-week wins (+1s), but cumulative reserve weeks spent are always refunded.
 function A:Void(e, skipUnqueue)
   if not needOfficer() then return false end
   if not e or e.void then return false end
@@ -132,7 +132,7 @@ function A:Void(e, skipUnqueue)
   local curWeek = isCurrentWinsWeek(e)
   local w = state.wins[e.name]
   if curWeek and w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
-  if curWeek and (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and state.spent[e.name] then
+  if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and state.spent[e.name] then
     state.spent[e.name][e.item] = math.max((state.spent[e.name][e.item] or 0) - e.weeks, 0)
   end
   e.void = true
@@ -145,7 +145,8 @@ end
 
 -- Change who won it, or the type. Done as void + new award so both are in history.
 -- The new award keeps the original date and rolls, and an item still waiting to be
--- traded waits for the new winner instead. Prior-week edits leave current wins and spent weeks untouched.
+-- traded waits for the new winner instead. Prior-week edits leave current-week wins untouched
+-- while refunding the old winner's spent weeks and spending the new winner's weeks.
 function A:Change(e, newName, newKind)
   if not needOfficer() then return nil end
   if not e or e.void then return nil, "already void" end
@@ -166,8 +167,7 @@ function A:Change(e, newName, newKind)
     editedFrom = e.id,
     t = e.t,
     rolls = e.rolls,
-    historical = not curWeek,
-    weeks = not curWeek and 0 or nil,
+    skipWins = not curWeek,
     winsWeek = not curWeek and (e.winsWeek or U.weekId(e.t)) or nil,
   }
   if not moved then
@@ -232,7 +232,7 @@ function A:ClearAwards()
       local curWeek = isCurrentWinsWeek(e)
       local w = PEL.state.wins[e.name]
       if curWeek and w and e.field then w[e.field] = math.max((w[e.field] or 0) - 1, 0) end
-      if curWeek and (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and PEL.state.spent[e.name] then
+      if (e.weeks or 0) > 0 and e.kind ~= "TM" and e.kind ~= "DE" and PEL.state.spent[e.name] then
         PEL.state.spent[e.name][e.item] = math.max((PEL.state.spent[e.name][e.item] or 0) - e.weeks, 0)
       end
       e.void = true

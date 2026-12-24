@@ -3578,10 +3578,11 @@ do
     local curRes = A:Add("Seebo", 6002, "RESERVE", "armor")
     check("void week: setup has 1 msArmor and 1 reserve this week", st.wins.Seebo.msArmor == 1 and st.wins.Seebo.reserve == 1)
 
-    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count OR touch state.spent (historical rule)
+    -- Negative: voiding the 10-day-old Reserve award must NOT decrement this week's reserve win count
+    -- (wins reset weekly, while cumulative spent reserve weeks ARE refunded!)
     check("void week: Void(oldAward) succeeds", A:Void(oldAward) == true and oldAward.void == true)
-    check("void week: current-week reserve count and prior-week spent both untouched",
-      st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 2)
+    check("void week: current-week reserve count untouched (still 1), prior-week spent refunded (0)",
+      st.wins.Seebo.reserve == 1 and st.wins.Seebo.msArmor == 1 and st.spent.Seebo[5001] == 0)
 
     -- Positive: voiding a current-week award DOES decrement this week's win count
     check("void week: Void(curMS) decrements current-week msArmor",
@@ -4658,11 +4659,13 @@ do
     st.log = { oldAw }; st.nextId = 1
     PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
 
-    -- (a) Prior-week Change() must NOT refund old winner's spent or consume new winner's current accumulated weeks
+    -- (a) Prior-week Change() refunds old winner's spent weeks and spends new winner's weeks, without touching current-week wins (+1s)
+    st.wins.Seebo.reserve = 1; st.wins.Other.reserve = 0
     A:Change(oldAw, "Other", "RESERVE")
-    check("T7 prior-week Change: does not refund old winner spent or wipe new winner accumulated weeks",
-      st.spent.Seebo[4001] == 2 and (st.spent.Other[4001] or 0) == 0,
-      "seeboSpent=" .. tostring(st.spent.Seebo[4001]) .. " otherSpent=" .. tostring(st.spent.Other[4001]))
+    check("T7 prior-week Change: refunds old winner spent, spends new winner weeks, and leaves current-week wins untouched",
+      st.spent.Seebo[4001] == 0 and st.spent.Other[4001] == 3 and st.wins.Seebo.reserve == 1 and st.wins.Other.reserve == 0,
+      "seeboSpent=" .. tostring(st.spent.Seebo[4001]) .. " otherSpent=" .. tostring(st.spent.Other[4001])
+      .. " seeboW=" .. tostring(st.wins.Seebo.reserve) .. " otherW=" .. tostring(st.wins.Other.reserve))
 
     -- (b) Void() unqueues item from Trade.pending
     local cur = A:Add("Seebo", 4002, "MS", "armor")
@@ -5040,15 +5043,15 @@ do
       edited ~= nil and edited.waiting == true and T:Waiting("Alice") == 1,
       "waiting=" .. tostring(edited and edited.waiting) .. " pending=" .. tostring(T:Waiting("Alice")))
 
-    -- Awards:Change(moved=false) on prior-week award leaves current wins & spent untouched
+    -- Awards:Change(moved=false) on prior-week award leaves current-week wins untouched while reconciling spent weeks
     st.weeks.Alice[9102] = 4; st.spent.Alice[9102] = 2
     st.wins.Alice.msArmor = 1; st.wins.Alice.os = 0
     local oldAw = { type = "win", id = 50, name = "Alice", item = 9102, kind = "RESERVE", category = "armor",
                     field = "reserve", weeks = 2, t = time() - 14 * 86400, winsWeek = "2026-11-30" }
     st.log[#st.log + 1] = oldAw
-    A:Change(oldAw, "Alice", "OS")
-    check("N1 Awards:Change(prior-week, moved=false): leaves current wins and spent untouched",
-      st.wins.Alice.msArmor == 1 and st.wins.Alice.os == 0 and st.spent.Alice[9102] == 2,
+    A:Change(oldAw, "Alice", "TM")
+    check("N1 Awards:Change(prior-week, moved=false -> TM): leaves current wins untouched and refunds spent weeks",
+      st.wins.Alice.msArmor == 1 and st.wins.Alice.os == 0 and st.spent.Alice[9102] == 0,
       "ms=" .. st.wins.Alice.msArmor .. " os=" .. st.wins.Alice.os .. " spent=" .. tostring(st.spent.Alice[9102]))
 
     -- ClearAwards with mixed prior-week + current-week + manual +1 + queued trades
@@ -5060,8 +5063,8 @@ do
     T:Queue("Bob", 9104)
     st.wins.Bob.msArmor = 1 -- manual +1
     A:ClearAwards()
-    check("N1 ClearAwards mixed: leaves prior-week spent & manual +1, clears current wins & Trade.pending",
-      st.spent.Bob[9103] == 3 and st.wins.Bob.msArmor == 1 and st.wins.Bob.msWeapon == 0 and T:Waiting("Bob") == 0 and T:Waiting("Alice") == 0,
+    check("N1 ClearAwards mixed: refunds prior-week spent, keeps manual +1, clears current wins & Trade.pending",
+      st.spent.Bob[9103] == 0 and st.wins.Bob.msArmor == 1 and st.wins.Bob.msWeapon == 0 and T:Waiting("Bob") == 0 and T:Waiting("Alice") == 0,
       table.concat({ tostring(st.spent.Bob[9103]), tostring(st.wins.Bob.msArmor), tostring(st.wins.Bob.msWeapon), tostring(T:Waiting("Bob")), tostring(T:Waiting("Alice")) }, "/"))
 
     -- RollWeek: a VOID award within <8h must NOT block weekly reset
@@ -6713,5 +6716,180 @@ do
   if not okN12 then realprint("N12 phase9: " .. tostring(errN12)) fail = fail + 1 end
 end
 
-realprint("negative & boundary suite (N1-N12): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
+-- N13: PR review follow-up paired positive + negative tests (prior-week reserve weeks, Send to group now -> raiders, fallbackGuid late reopens)
+do
+  local okN13, errN13 = pcall(function()
+    local A, R, L, D, U = PEL.Awards, PEL.Rules, PEL.Live, PEL.Drops, PEL.Util
+    local savedState, savedRole, savedML = PEL.state, PEL.db.roleOverride, PEL.IsMasterLooter
+    local savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM = IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers
+    local savedCT, savedCC, savedSAM = C_Timer, C_ChatInfo, SendAddonMessage
+    C_ChatInfo = C_ChatInfo or {}
+    local savedSendL = C_ChatInfo.SendAddonMessage
+    C_Timer = nil
+
+    -- (1) Prior-week reserve weeks: Void refunds Bravo's 4 weeks; Change refunds Bravo and spends Charlie (or skips spend for TM/DE)
+    do
+      PEL.IsMasterLooter = function() return true end
+      IsInGroup = function() return false end
+      local st = R.newState()
+      R.addPlayer(st, "Bravo", { class = "WARRIOR" })
+      R.addPlayer(st, "Charlie", { class = "MAGE" })
+      st.winsWeek = U.weekId(time())
+      st.weeks.Bravo[7001] = 4; st.spent.Bravo[7001] = 4
+      st.weeks.Charlie[7001] = 3; st.spent.Charlie[7001] = 0
+      st.wins.Bravo.reserve = 1; st.wins.Charlie.reserve = 0
+      local oldRes = { type = "win", id = 1, name = "Bravo", item = 7001, kind = "RESERVE", category = "armor",
+                       field = "reserve", weeks = 4, t = time() - 10 * 86400, winsWeek = "2026-12-01" }
+      st.log = { oldRes }; st.nextId = 1
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+
+      -- Positive: Void after weekly reset gives Bravo his 4 weeks back while preserving current-week reserve win count (1)
+      A:Void(oldRes)
+      check("N13 PR1 Void prior-week positive: refunds Bravo's 4 reserve weeks while keeping current-week wins untouched",
+        R.weeksFor(st, "Bravo", 7001) == 4 and st.spent.Bravo[7001] == 0 and st.wins.Bravo.reserve == 1)
+
+      -- Positive: Change winner after weekly reset refunds Bravo and spends Charlie's 3 weeks without adding current-week wins
+      st.spent.Bravo[7001] = 4
+      local oldRes2 = { type = "win", id = 2, name = "Bravo", item = 7001, kind = "RESERVE", category = "armor",
+                        field = "reserve", weeks = 4, t = time() - 10 * 86400, winsWeek = "2026-12-01" }
+      st.log[#st.log + 1] = oldRes2; st.nextId = 2
+      A:Change(oldRes2, "Charlie", "RESERVE")
+      check("N13 PR1 Change prior-week positive: refunds Bravo (4w) and spends Charlie (3w -> 0w) without touching weekly wins",
+        R.weeksFor(st, "Bravo", 7001) == 4 and R.weeksFor(st, "Charlie", 7001) == 0
+        and st.spent.Charlie[7001] == 3 and st.wins.Bravo.reserve == 1 and st.wins.Charlie.reserve == 0)
+
+      -- Negative: Change winner to TM after weekly reset refunds Bravo and does NOT spend Charlie's weeks
+      st.spent.Bravo[7002] = 4; st.weeks.Bravo[7002] = 4
+      st.spent.Charlie[7002] = 3; st.spent.Charlie[7002] = 0; st.weeks.Charlie[7002] = 3
+      local oldRes3 = { type = "win", id = 3, name = "Bravo", item = 7002, kind = "RESERVE", category = "armor",
+                        field = "reserve", weeks = 4, t = time() - 10 * 86400, winsWeek = "2026-12-01" }
+      st.log[#st.log + 1] = oldRes3; st.nextId = 3
+      A:Change(oldRes3, "Charlie", "TM")
+      check("N13 PR1 Change prior-week to TM negative: refunds Bravo and does NOT consume Charlie's reserve weeks",
+        R.weeksFor(st, "Bravo", 7002) == 4 and R.weeksFor(st, "Charlie", 7002) == 3 and (st.spent.Charlie[7002] or 0) == 0)
+    end
+
+    -- (2) "Send to group now" button sends DF| when ready (unsticking raiders with higher rev) and refuses during probing/staleHold
+    do
+      local savedCF = _G.CreateFrame
+      local syncBtns = {}
+      _G.CreateFrame = function(kind, name, parent, ...)
+        local f = savedCF(kind, name, parent, ...)
+        if kind == "Button" then
+          local origCFS = f.CreateFontString
+          f.CreateFontString = function(self, ...)
+            local fs = origCFS(self, ...)
+            local txt
+            fs.SetText = function(_, t) txt = t end
+            fs.GetText = function() return txt end
+            return fs
+          end
+          local origSS = f.SetScript
+          f.SetScript = function(self, ev, fn)
+            if ev == "OnClick" then self._onClick = fn end
+            return origSS(self, ev, fn)
+          end
+          syncBtns[#syncBtns + 1] = f
+        end
+        return f
+      end
+      PEL.UI:Build()
+      local wasShown = PEL.UI.frame:IsShown()
+      local savedViews = PEL.UI.views
+      PEL.UI.views = {}
+      PEL.UI.frame:Show()
+      PEL.IsMasterLooter = savedML
+      PEL.db.roleOverride = nil
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "PlainRaider", 0, 1, 60, "Mage", "MAGE", "", true, false, "", false
+      end
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      PEL.UI:Select("dist", "Sync")
+      _G.CreateFrame = savedCF
+
+      local sendNowBtn
+      for _, b in ipairs(syncBtns) do
+        if b.GetText and b:GetText() == "Send to group now" then sendNowBtn = b break end
+      end
+
+      local wire = {}
+      C_ChatInfo.SendAddonMessage = function(p, text) if p == "PXLS" then wire[#wire + 1] = text end return true end
+      local mlState = R.newState(); mlState.rev = 10; R.addPlayer(mlState, "Alice", { class = "MAGE" })
+      PEL.state = mlState; PEL.db.state = mlState; PEL:BuildNameIndex()
+      L._resetQueue()
+
+      -- Negative: during probing or staleHold, clicking "Send to group now" sends 0 messages
+      L.probeState = "probing"; L.staleHold = nil; wire = {}
+      if sendNowBtn and sendNowBtn._onClick then sendNowBtn._onClick(sendNowBtn) end
+      check("N13 PR2 Send to group now negative: blocked while probeState=='probing' (0 messages sent)",
+        sendNowBtn ~= nil and #wire == 0, "wire=" .. #wire)
+
+      -- Positive: when probeState=='ready', clicking "Send to group now" sends DF| which unsticks a raider with higher rev (25)
+      L.probeState = "ready"; L.staleHold = nil; wire = {}
+      if sendNowBtn and sendNowBtn._onClick then sendNowBtn._onClick(sendNowBtn) end
+      local sentDF = #wire > 0 and wire[1]:sub(1, 3) == "DF|"
+      -- Deliver the wire chunks to PlainRaider who has rev=25
+      local raiderState = R.newState(); raiderState.rev = 25
+      PEL.state = raiderState; PEL.db.state = raiderState; PEL:BuildNameIndex()
+      UnitName = function() return "PlainRaider" end; GetLootMethod = function() return "master", nil, 1 end
+      GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+      for _, msg in ipairs(wire) do L.onMessage(msg, "RealML") end
+      check("N13 PR2 Send to group now positive: sends DF| when ready and updates raider with higher rev (25 -> 10)",
+        sentDF and PEL.state.rev == 10 and PEL.state.players["Alice"] ~= nil,
+        "sentDF=" .. tostring(sentDF) .. " raiderRev=" .. tostring(PEL.state.rev))
+
+      PEL.UI.views = savedViews
+      if not wasShown then PEL.UI.frame:Hide() end
+    end
+
+    -- (3) Drops fallbackGuid: reopening same corpse 4m and 10m later (and after partial loot) never double-logs, while a new corpse logs cleanly
+    do
+      D._reset()
+      local st = R.newState(); PEL.state = st; PEL.db.state = st; PEL.db.dropSeen = {}
+      local t0 = 1797814800
+      -- Open fallback corpse (no GetLootSourceInfo) with 2 items
+      local _, n1 = D:RecordCorpse({
+        { slot = 1, itemId = 18803, quality = 4, qty = 1 },
+        { slot = 2, itemId = 18814, quality = 4, qty = 1 },
+      }, { zone = "Molten Core", instType = "raid", lockout = "888", boss = "Lucifron", now = t0 })
+      -- Reopen exact same corpse 4 minutes later (240s > old 180s bucket!)
+      local _, n2 = D:RecordCorpse({
+        { slot = 1, itemId = 18803, quality = 4, qty = 1 },
+        { slot = 2, itemId = 18814, quality = 4, qty = 1 },
+      }, { zone = "Molten Core", instType = "raid", lockout = "888", boss = "Lucifron", now = t0 + 240 })
+      -- Partially loot item 18803, reopen 10 minutes later (600s) showing only 18814
+      local _, n3 = D:RecordCorpse({
+        { slot = 1, itemId = 18814, quality = 4, qty = 1 },
+      }, { zone = "Molten Core", instType = "raid", lockout = "888", boss = "Lucifron", now = t0 + 600 })
+      check("N13 PR3 Drops fallback negative: reopening corpse 4m later and after partial loot at 10m logs 0 duplicates",
+        n1 == 2 and n2 == 0 and n3 == 0 and #PEL.state.drops == 2,
+        "n1=" .. n1 .. " n2=" .. n2 .. " n3=" .. n3 .. " total=" .. #PEL.state.drops)
+
+      -- Positive: a separate Trash corpse 2 minutes later with a different item logs cleanly
+      local _, nT1 = D:RecordCorpse({
+        { slot = 1, itemId = 17076, quality = 4, qty = 1 },
+      }, { zone = "Molten Core", instType = "raid", lockout = "888", boss = "Trash", now = t0 + 100 })
+      local _, nT2 = D:RecordCorpse({
+        { slot = 1, itemId = 19364, quality = 4, qty = 1 },
+      }, { zone = "Molten Core", instType = "raid", lockout = "888", boss = "Trash", now = t0 + 220 })
+      check("N13 PR3 Drops fallback positive: distinct Trash corpse dropping a different item logs cleanly",
+        nT1 == 1 and nT2 == 1 and #PEL.state.drops == 4,
+        "nT1=" .. nT1 .. " nT2=" .. nT2 .. " total=" .. #PEL.state.drops)
+    end
+
+    C_Timer = savedCT
+    if savedCC then savedCC.SendAddonMessage = savedSendL end
+    C_ChatInfo, SendAddonMessage = savedCC, savedSAM
+    PEL.state = savedState; PEL.db.state = savedState; PEL.db.roleOverride = savedRole; PEL.IsMasterLooter = savedML
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers = savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM
+    PEL:BuildNameIndex()
+  end)
+  if not okN13 then realprint("N13 pr-fixes: " .. tostring(errN13)) fail = fail + 1 end
+end
+
+realprint("negative & boundary suite (N1-N13): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

@@ -469,12 +469,12 @@ end
 
 -- kind: "RESERVE", "MS", "OS" or "TM" (transmog: counted, never capped, never uses weeks). A win uses up that item's weeks but never
 -- deletes them: the total stays in weeks[][] and the win is logged with the
--- weeks it consumed. opts.historical = true records a prior-week fix without touching current wins or spent weeks.
+-- weeks it consumed. opts.skipWins = true records a prior-week fix without touching current-week wins (while still spending reserve weeks).
 function M.recordWin(state, name, item, kind, note, opts)
   opts = opts or {}
   local w = state.wins[name]
-  local used = opts.historical and (opts.weeks or 0) or M.weeksFor(state, name, item.id)
-  if not opts.historical then
+  local used = M.weeksFor(state, name, item.id)
+  if not opts.skipWins then
     if kind == "RESERVE" then
       w.reserve = w.reserve + 1
     elseif kind == "MS" then
@@ -485,10 +485,10 @@ function M.recordWin(state, name, item, kind, note, opts)
     elseif kind == "TM" then
       w.tm = (w.tm or 0) + 1
     end
-    if state.cfg.consumeWeeksOnWin and used > 0 and kind ~= "TM" and kind ~= "DE" then
-      state.spent[name] = state.spent[name] or {}
-      state.spent[name][item.id] = (state.spent[name][item.id] or 0) + used
-    end
+  end
+  if state.cfg.consumeWeeksOnWin and used > 0 and kind ~= "TM" and kind ~= "DE" then
+    state.spent[name] = state.spent[name] or {}
+    state.spent[name][item.id] = (state.spent[name][item.id] or 0) + used
   end
   state.log[#state.log + 1] = { type = "win", name = name, item = item.id,
                                 kind = kind, weeks = used, note = note }
