@@ -159,7 +159,7 @@ function createApp(env = process.env, deps = {}) {
           added.push(name);
         } else if (classes[name] && !state.players[name].class) state.players[name].class = classes[name];
       }
-      const weekId = /^\d{4}-\d{2}-\d{2}$/.test(week || '') ? week : rules.weekId();
+      const weekId = /^\d{4}-\d{2}-\d{2}$/.test(week || '') && !Number.isNaN(Date.parse(week)) ? rules.mondayOf(new Date(week)) : rules.weekId();
       const changed = rules.lockWeek(state, weekId, reserves);
       db.setState(state, s.name, 'softres', `week ${weekId}`);
       db.audit(s.name, 'softres import', { week: weekId, players: Object.keys(reserves).length, added: added.length, changed });

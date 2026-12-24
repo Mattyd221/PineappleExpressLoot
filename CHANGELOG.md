@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.33 (December 2026)
+
+- **The raid week now resets on Tuesday at 14:00 UTC** (9 AM Eastern, 10 AM during daylight saving time). It used to be Monday at 00:00 UTC, which is Sunday evening in the US. Wins, +1s and reserves all follow it, and updating in the middle of a week changes nothing.
+- **Officers:** import the next raid's reserves after the reset. Before it, they replace the current week's.
+- The Loot Rules page shows the reset in your own time, and "Week of" shows the day the raid week started.
+
 ## 1.0.32 (December 2026)
 
 - **/dn** opens the main window too, the same as /pel, /420 and /pxl.

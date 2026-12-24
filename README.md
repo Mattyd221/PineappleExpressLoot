@@ -82,7 +82,8 @@ sharing all talk to each other over addon messages.
 - Caps per raid week: 1 main spec armor win and 1 main spec weapon or trinket win, then the player
   has a **+1** and waits behind everyone else, OS included, for that kind of item. After 1 off spec
   win (OS or Biome) they roll off spec behind everyone else. 2 reserve wins. Transmog is unlimited.
-- Wins and +1s reset every raid week. Reserve weeks carry over.
+- Wins and +1s reset every raid week, on Tuesday at 14:00 UTC (9 AM Eastern in winter, 10 AM in summer).
+  Reserve weeks carry over. Import a raid's reserves after the reset, not before it.
 - Only the master looter (the real one, in a group) can change guild rules. Every change is
   logged and shared with the group.
 

@@ -382,7 +382,7 @@ end
 
 ----------------------------------------------------------------------
 -- Wins and plus ones count for one raid week (Brenden, Dec 22): when a new
--- week starts (U.weekId, the same Monday-based week as Softres weeks) every
+-- week starts (U.weekId: Tuesday 14:00 UTC, the same week as Softres weeks) every
 -- player's wins go back to 0. Reserve weeks carry over. state.winsWeek says
 -- which week the counters belong to.
 -- The first time (no winsWeek yet) the counters are rebuilt from this week's
@@ -395,6 +395,9 @@ function A.RollWeek(now)
   now = now or time()
   local week = U.weekId(now)
   if st.winsWeek == week then return false end
+  -- A version before 1.0.33 already started the coming week (it reset Monday 00:00 UTC):
+  -- keep its count instead of clearing it a second time.
+  if st.winsWeek and st.winsWeek == U.weekId(now + 7 * 86400) then return false end
   if st.winsWeek and IsInRaid and IsInRaid() then
     -- Scan all non-void wins (st.log is not guaranteed chronological after Change() or Sync.apply()).
     for i = #st.log, 1, -1 do

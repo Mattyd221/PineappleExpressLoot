@@ -325,3 +325,12 @@ test('diff/apply syncs currentWeek, winsWeek, active reserves (+ counted), and a
   assert.equal(takeTheirs.counted.Seebo[999999], true);
   assert.equal(takeTheirs.log[0].void, true);
 });
+
+test('the raid week starts Tuesday 14:00 UTC', () => {
+  const rules = require('../server/rules.js');
+  assert.equal(rules.weekId(new Date('2026-12-22T13:59:59Z')), '2026-12-14');
+  assert.equal(rules.weekId(new Date('2026-12-22T14:00:00Z')), '2026-12-21');
+  assert.equal(rules.weekId(new Date('2026-12-28T12:00:00Z')), '2026-12-21');
+  assert.equal(rules.mondayOf(new Date('2026-12-22')), '2026-12-21', 'a picked Tuesday is the same week as its Monday');
+  assert.equal(rules.mondayOf(new Date('2026-12-21')), '2026-12-21');
+});

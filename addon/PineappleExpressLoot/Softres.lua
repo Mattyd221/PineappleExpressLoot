@@ -82,7 +82,12 @@ function S.import(doc, weekId)
     mapped[canon] = ids
   end
   PEL:BuildNameIndex()
-  weekId = weekId or U.weekId()
+  if not weekId then
+    weekId = U.weekId()
+    -- the coming week, if a version before 1.0.33 already started it (see A.RollWeek)
+    local coming = U.weekId(time() + 7 * 86400)
+    if state.currentWeek == coming then weekId = coming end
+  end
   local changed, changes = R.lockWeek(state, weekId, mapped)
   table.sort(added)
   local swapped = {}

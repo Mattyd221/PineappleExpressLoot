@@ -2,6 +2,11 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.33", date = "December 2026", items = {
+    "|cffffffffThe raid week now resets on Tuesday at 14:00 UTC|r (9 AM Eastern, 10 AM during daylight saving time). It used to be Monday at 00:00 UTC, which is Sunday evening in the US. Wins, +1s and reserves all follow it, and updating in the middle of a week changes nothing.",
+    "|cffffffffOfficers:|r import the next raid's reserves after the reset. Before it, they replace the current week's.",
+    "The Loot Rules page shows the reset in your own time, and \"Week of\" shows the day the raid week started.",
+  } },
   { version = "1.0.32", date = "December 2026", items = {
     "|cffffffff/dn|r opens the main window too, the same as /pel, /420 and /pxl.",
   } },

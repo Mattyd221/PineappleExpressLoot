@@ -37,8 +37,15 @@ function normalize(doc) {
   return s;
 }
 
-// Monday of the week as YYYY-MM-DD (UTC), the same id the addon uses.
+// The raid week starts Tuesday 14:00 UTC. Its id is the Monday of that calendar week as
+// YYYY-MM-DD, the same id the addon uses (Util.lua, U.weekId).
+const WEEK_START_MS = (24 + 14) * 3600 * 1000;
 function weekId(date = new Date()) {
+  return mondayOf(new Date(date.getTime() - WEEK_START_MS));
+}
+
+// Monday (UTC) of the calendar week a date falls in.
+function mondayOf(date) {
   const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
   const back = (d.getUTCDay() + 6) % 7;
   d.setUTCDate(d.getUTCDate() - back);
@@ -87,4 +94,4 @@ function softresReserves(doc) {
   return { reserves, classes };
 }
 
-module.exports = { DEFAULT_CFG, weeksFor, rollRange, normalize, weekId, lockWeek, softresReserves, newWins };
+module.exports = { DEFAULT_CFG, weeksFor, rollRange, normalize, weekId, mondayOf, lockWeek, softresReserves, newWins };

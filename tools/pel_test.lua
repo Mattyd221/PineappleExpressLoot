@@ -245,7 +245,7 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
     local saved = { winsWeek = st.winsWeek, wins = st.wins, log = st.log, weeks = st.weeks, spent = st.spent }
     st.wins = { Zed = { msArmor = 1, msWeapon = 1, reserve = 2, os = 1, tm = 3 } }
     st.weeks = { Zed = { [7] = 4 } } st.spent = {}
-    local monday = os.time({ year = 2026, month = 12, day = 21, hour = 20 })
+    local monday = os.time({ year = 2026, month = 12, day = 22, hour = 20 })   -- just after the Tuesday reset
     st.log = { { type = "win", name = "Zed", item = 9, kind = "OS", field = "os", t = monday + 3600 },
                { type = "win", name = "Zed", item = 8, kind = "MS", field = "msArmor", t = monday - 3 * 86400 } }
     st.winsWeek = nil
@@ -3638,18 +3638,33 @@ do
   if not okVw then realprint("void week: " .. tostring(errVw)) fail = fail + 1 end
 end
 
--- WS9: Util.weekId uses UTC Monday and RollWeek suppresses rev inflation
+-- WS9: Util.weekId starts Tuesday 14:00 UTC and RollWeek suppresses rev inflation
 do
   local okWk, errWk = pcall(function()
     local U, A, R = PEL.Util, PEL.Awards, PEL.Rules
-    -- Exact UTC epoch timestamps around Monday 2026-12-21 00:00:00 UTC (1797811200)
-    -- Verify 2026-12-20 23:59:59 UTC is still week 2026-12-14, and 2026-12-21 00:00:00 UTC is week 2026-12-21
-    local monUtc = 1797811200
-    -- Confirm epoch math against Lua's UTC date directly
-    check("weekId utc: epoch sanity check", os.date("!%Y-%m-%d %H:%M:%S", monUtc) == "2026-12-21 00:00:00")
-    check("weekId utc: Sunday 23:59:59 UTC stays in prior week", U.weekId(monUtc - 1) == "2026-12-14")
-    check("weekId utc: Monday 00:00:00 UTC starts new week", U.weekId(monUtc) == "2026-12-21")
-    check("weekId utc: Sunday 23:00 UTC (US afternoon) matches same week regardless of local TZ", U.weekId(monUtc - 3600) == "2026-12-14")
+    local reset = 1797811200 + 38 * 3600   -- Tuesday 2026-12-22 14:00:00 UTC
+    check("weekId utc: epoch sanity check", os.date("!%w %Y-%m-%d %H:%M:%S", reset) == "2 2026-12-22 14:00:00")
+    check("33: Tuesday 13:59:59 UTC is still the old week", U.weekId(reset - 1) == "2026-12-14")
+    check("33: Tuesday 14:00 UTC starts the new week", U.weekId(reset) == "2026-12-21")
+    check("33: Sunday and Monday belong to the week before", U.weekId(reset + 5 * 86400) == "2026-12-21" and U.weekId(reset + 6 * 86400) == "2026-12-21")
+    check("33: across New Year", U.weekId(reset + 7 * 86400 - 1) == "2026-12-21" and U.weekId(reset + 14 * 86400) == "2027-01-04")
+    check("33: weekStart is that Tuesday, all week long", U.weekStart(reset) == reset and U.weekStart(reset + 7 * 86400 - 1) == reset
+      and U.weekStart(reset - 1) == reset - 7 * 86400)
+    check("33: the reset is named in words", U.resetText(reset):find("^%a+ at %d+:%d%d %a%a$") ~= nil, U.resetText(reset))
+    do  -- updating mid-week keeps this week's wins; a week started early by an older version isn't cleared twice
+      local saved, sIR = PEL.state, IsInRaid
+      IsInRaid = function() return false end
+      local st = R.newState()
+      R.addPlayer(st, "Alice", { class = "MAGE" })
+      st.wins.Alice.msArmor, st.winsWeek = 1, "2026-12-21"
+      PEL.state = st
+      check("33: updating in the middle of a week keeps its wins", A.RollWeek(reset + 2 * 86400) == false and st.wins.Alice.msArmor == 1)
+      st.winsWeek = "2026-12-28"
+      check("33: a week an older version started on Monday isn't cleared again", A.RollWeek(reset + 6 * 86400) == false and st.wins.Alice.msArmor == 1)
+      check("33: nor when Tuesday comes", A.RollWeek(reset + 7 * 86400) == false and st.wins.Alice.msArmor == 1)
+      check("33: the week after does reset", A.RollWeek(reset + 14 * 86400) == true and st.wins.Alice.msArmor == 0 and st.winsWeek == "2027-01-04")
+      PEL.state, IsInRaid = saved, sIR
+    end
 
     -- RollWeek does not bump state.rev on background housekeeping
     local savedState = PEL.state
@@ -3658,7 +3673,7 @@ do
     st.winsWeek = "2026-12-14"
     PEL.state = st
     check("weekId utc: RollWeek transitions winsWeek without inflating state.rev",
-      A.RollWeek(monUtc + 3600) == true and st.winsWeek == "2026-12-21" and st.rev == 10)
+      A.RollWeek(reset + 3600) == true and st.winsWeek == "2026-12-21" and st.rev == 10)
     PEL.state = savedState
   end)
   if not okWk then realprint("weekId utc: " .. tostring(errWk)) fail = fail + 1 end
@@ -4588,7 +4603,7 @@ do
     IsInRaid = function() return true end
     PEL.IsMasterLooter = function() return true end
 
-    local monUtc = 1797811200  -- Monday 2026-12-21 00:00:00 UTC
+    local monUtc = 1797811200 + 38 * 3600  -- the reset: Tuesday 2026-12-22 14:00:00 UTC
     local st = R.newState()
     R.addPlayer(st, "Alice", { class = "MAGE" })
     R.addPlayer(st, "Bob", { class = "PRIEST" })
@@ -4597,7 +4612,7 @@ do
     st.log = {
       -- Old award from 10 days ago
       { type = "win", id = 1, name = "Bob", item = 2001, kind = "MS", category = "armor", field = "msArmor", t = monUtc - 10 * 86400, winsWeek = "2026-12-07" },
-      -- Current Sunday-night raid award from 10 minutes ago (crossed UTC Monday!)
+      -- An award from 10 minutes ago, in a raid that ran across the reset
       { type = "win", id = 2, name = "Alice", item = 2002, kind = "MS", category = "armor", field = "msArmor", t = monUtc + 60, winsWeek = "2026-12-14" },
     }
     st.nextId = 2
@@ -5104,7 +5119,7 @@ do
 
     -- RollWeek: a VOID award within <8h must NOT block weekly reset
     IsInRaid = function() return true end
-    local monUtc = 1797811200
+    local monUtc = 1797811200 + 38 * 3600   -- the reset: Tuesday 14:00 UTC
     local stR = R.newState(); R.addPlayer(stR, "Alice", { class = "MAGE" })
     stR.winsWeek = "2026-12-14"; stR.wins.Alice.msArmor = 1; stR.rev = 7
     stR.log = {

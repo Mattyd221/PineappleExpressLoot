@@ -1,4 +1,10 @@
 'use strict';
+// A raid week is stored under its Monday but starts on Tuesday: show the Tuesday.
+function weekDay(id) {
+  const t = Date.parse(id);
+  return Number.isNaN(t) ? id : new Date(t + 86400000).toISOString().slice(0, 10);
+}
+
 const CLASS_COLOR = { DRUID: '#ff7d0a', HUNTER: '#abd473', MAGE: '#69ccf0', PALADIN: '#f58cba', PRIEST: '#ffffff', ROGUE: '#fff569', SHAMAN: '#0070de', WARLOCK: '#9482c9', WARRIOR: '#c79c6e' };
 const QUALITY = { POOR: '#9d9d9d', COMMON: '#ffffff', UNCOMMON: '#1eff00', RARE: '#0070dd', EPIC: '#a335ee', LEGENDARY: '#ff8000', ARTIFACT: '#e6cc80' };
 const SLOT_LABEL = { HEAD: 'Head', NECK: 'Neck', SHOULDER: 'Shoulders', BACK: 'Back', CHEST: 'Chest', SHIRT: 'Shirt', TABARD: 'Tabard', WRIST: 'Wrists', HANDS: 'Hands', WAIST: 'Waist', LEGS: 'Legs', FEET: 'Feet', FINGER_1: 'Ring', FINGER_2: 'Ring', TRINKET_1: 'Trinket', TRINKET_2: 'Trinket', MAIN_HAND: 'Main hand', OFF_HAND: 'Off hand', RANGED: 'Ranged' };
@@ -67,7 +73,7 @@ async function pageHome(view) {
     ...head('LOOT', 'Raiders', 'Pick a raider to see their reserves, weeks and every item they have won.'),
     h('div', { class: 'grid' },
       h('div', { class: 'card stat' }, h('b', {}, sum.players), h('span', {}, 'raiders on the roster')),
-      h('div', { class: 'card stat' }, h('b', {}, sum.reserves), h('span', {}, sum.week ? `reserves for the week of ${sum.week}` : 'reserves this week')),
+      h('div', { class: 'card stat' }, h('b', {}, sum.reserves), h('span', {}, sum.week ? `reserves for the week of ${weekDay(sum.week)}` : 'reserves this week')),
       h('div', { class: 'card stat' }, h('b', {}, sum.withoutReserves), h('span', {}, 'raiders with no reserves yet')),
       h('div', { class: 'card stat' }, h('b', {}, sum.awards), h('span', {}, 'awards recorded'))),
     h('div', { class: 'row' }, input),
@@ -87,7 +93,7 @@ async function pagePlayer(view, name) {
     ...head('RAIDER', p.name, null),
     h('div', { class: 'row' }, p.class ? h('span', { class: 'chip' }, classSpan(p.class[0] + p.class.slice(1).toLowerCase(), p.class)) : null, p.spec ? h('span', { class: 'chip muted' }, p.spec) : null,
       h('a', { class: 'btn', href: `#/armory/${encodeURIComponent(p.name)}` }, 'Open in the Armory')),
-    h('div', { class: 'card now' }, h('h3', {}, p.week ? `Reserved for the week of ${p.week}` : 'Reserved this week'),
+    h('div', { class: 'card now' }, h('h3', {}, p.week ? `Reserved for the week of ${weekDay(p.week)}` : 'Reserved this week'),
       now.length ? h('table', {}, h('thead', {}, h('tr', {}, h('th', {}, 'Item'), h('th', { class: 'num' }, 'Weeks'), h('th', { class: 'num' }, 'Roll range'))),
         h('tbody', {}, now.map((r) => h('tr', {}, h('td', {}, itemLabel(r.id, r.name)), h('td', { class: 'num' }, Math.max(r.current, 1)), h('td', { class: 'num range' }, `${r.range[0]}-${r.range[1]}`)))))
         : h('div', { class: 'empty' }, 'No reserves this week. Reserves close at 11:45 PM on raid night.')),
@@ -211,7 +217,7 @@ async function pageRoster(view) {
   // Softres.it import (by raid id, or paste the export)
   const idBox = h('input', { placeholder: 'Raid id, like tu8jdg', 'aria-label': 'Softres.it raid id', style: 'width:200px' });
   const sbox = h('textarea', { 'aria-label': 'Softres.it export', placeholder: 'Or paste the Softres.it export here', style: 'min-height:70px' });
-  const weekBox = h('input', { type: 'date', 'aria-label': 'Week (Monday)', title: 'Leave empty for this week' });
+  const weekBox = h('input', { type: 'date', 'aria-label': 'Raid week', title: 'Any day of that week, Monday to Sunday. Leave empty for this week. A new raid week starts Tuesday at 14:00 UTC.' });
   const sout = h('div');
   const runSoftres = async () => {
     sout.replaceChildren();
@@ -219,7 +225,7 @@ async function pageRoster(view) {
     if (weekBox.value) body.week = weekBox.value;
     try {
       const r = await api('/api/softres', body);
-      sout.append(note(`Reserves for the week of ${r.week}: ${r.players} raiders${r.added.length ? `, ${r.added.length} added to the roster (${r.added.join(', ')})` : ''}. ${r.changed ? 'Weeks were counted.' : 'Nothing new to count (already imported).'}`, 'ok'));
+      sout.append(note(`Reserves for the week of ${weekDay(r.week)}: ${r.players} raiders${r.added.length ? `, ${r.added.length} added to the roster (${r.added.join(', ')})` : ''}. ${r.changed ? 'Weeks were counted.' : 'Nothing new to count (already imported).'}`, 'ok'));
       sbox.value = ''; idBox.value = '';
       setTimeout(reload, 1800);
     } catch (e) { sout.append(note(e.message, 'err')); }
@@ -360,7 +366,7 @@ async function route() {
 (async function start() {
   try { state.me = await api('/api/me'); } catch { /* public pages still work */ }
   try { state.known = (await api('/api/players')).map((p) => p.name); } catch { /* ignore */ }
-  try { const s = await api('/api/summary'); const w = $('#week'); if (w) w.textContent = s.week ? `Week of ${s.week}` : ''; } catch { /* ignore */ }
+  try { const s = await api('/api/summary'); const w = $('#week'); if (w) w.textContent = s.week ? `Week of ${weekDay(s.week)}` : ''; } catch { /* ignore */ }
   renderAccount();
   window.addEventListener('hashchange', route);
   route();

@@ -267,11 +267,27 @@ function U.sortedKeys(t)
   return keys
 end
 
--- Monday of the current week (UTC) as YYYY-MM-DD, matching the companion website
--- so officers in different timezones always agree on the same raid week.
+-- The raid week starts Tuesday 14:00 UTC (9:00 AM Eastern in winter, 10:00 AM in summer),
+-- the same moment for everyone. Its id is still the Monday of that calendar week as
+-- YYYY-MM-DD: that's what every saved award and older versions use, so updating in the
+-- middle of a week changes nothing. The website works it out the same way (rules.js).
+local WEEK_START = (24 + 14) * 3600   -- Monday 00:00 UTC to Tuesday 14:00 UTC
 function U.weekId(now)
-  now = now or time()
+  now = (now or time()) - WEEK_START
   local wday = tonumber(date("!%w", now))   -- 0 = Sunday (UTC)
   local back = (wday + 6) % 7               -- days since Monday
   return date("!%Y-%m-%d", now - back * 86400)
+end
+
+-- When the raid week that now falls in started. The next reset is 7 days later.
+function U.weekStart(now)
+  now = (now or time()) - WEEK_START
+  local back = (tonumber(date("!%w", now)) + 6) % 7
+  return now - now % 86400 - back * 86400 + WEEK_START
+end
+
+-- The next reset on the player's own clock: "Tuesday at 9:00 AM".
+function U.resetText(now)
+  local t = U.weekStart(now) + 7 * 86400
+  return date("%A", t) .. " at " .. (date("%I:%M %p", t):gsub("^0", ""))
 end
