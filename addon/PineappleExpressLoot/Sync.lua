@@ -323,6 +323,22 @@ function S.unresolved(d)
   return n
 end
 
+local function stripNull(v, seen)
+  if v == U.null then return nil end
+  if type(v) ~= "table" then return v end
+  seen = seen or {}
+  if seen[v] then return v end
+  seen[v] = true
+  for k, val0 in pairs(v) do
+    if val0 == U.null then
+      v[k] = nil
+    elseif type(val0) == "table" then
+      stripNull(val0, seen)
+    end
+  end
+  return v
+end
+
 -- Apply an import. Requires every conflict to have a choice. New players and
 -- unseen log entries are added; conflicts follow the officer's choices.
 function S.apply(doc, d)
@@ -332,10 +348,10 @@ function S.apply(doc, d)
   for _, name in ipairs(d.new) do
     local p = doc.players[name]
     R.addPlayer(st, name, { class = val(p.class), spec = val(p.spec) })
-    for k, v in pairs(doc.wins[name] or {}) do st.wins[name][k] = v end
+    for k, v in pairs(doc.wins[name] or {}) do if v ~= U.null then st.wins[name][k] = v end end
     for _, m in ipairs(ITEM_MAPS) do
       st[m][name] = st[m][name] or {}
-      for id, v in pairs(doc[m][name] or {}) do st[m][name][id] = v end
+      for id, v in pairs(doc[m][name] or {}) do if v ~= U.null then st[m][name][id] = v end end
     end
   end
   local taken = 0
@@ -348,20 +364,20 @@ function S.apply(doc, d)
         st.active = st.active or {}
         st.counted = st.counted or {}
         local act, cnt = {}, {}
-        for id, on in pairs(c.entry or {}) do if on then act[id] = true end end
-        for id, on in pairs(c.counted or {}) do if on then cnt[id] = true end end
+        for id, on in pairs(c.entry or {}) do if on and on ~= U.null then act[id] = true end end
+        for id, on in pairs(c.counted or {}) do if on and on ~= U.null then cnt[id] = true end end
         for id in pairs(act) do cnt[id] = true end
         st.active[c.player] = act
         st.counted[c.player] = cnt
       elseif c.kind == "void" then
         if c.entry then c.entry.void = c.voidVal and true or nil end
       elseif c.kind == "bis" then
-        st.bis = c.entry
+        st.bis = stripNull(c.entry)
       elseif c.kind == "bisCfg" then
         st.bisCfg = { maxRank = c.entry.maxRank or 3, bySpec = c.entry.bySpec and true or false, gear = c.entry.gear ~= false }
       elseif c.kind == "prio" then
         st.prio = st.prio or {}
-        st.prio[c.field] = c.entry
+        st.prio[c.field] = stripNull(c.entry)
       elseif c.kind == "player" then
         st.players[c.player][c.field] = c.theirs
       elseif c.kind == "wins" then
@@ -412,7 +428,7 @@ function S.apply(doc, d)
     if not matched[i] then
       st.nextId = (st.nextId or 0) + 1
       e.id = e.type == "win" and st.nextId or e.id
-      for k, v in pairs(e) do if v == U.null then e[k] = nil end end
+      stripNull(e)
       e.imported = true
       st.log[#st.log + 1] = e
       logAdded = logAdded + 1

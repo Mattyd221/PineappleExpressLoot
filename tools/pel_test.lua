@@ -6356,5 +6356,172 @@ do
   if not okN10 then realprint("N10 phase7: " .. tostring(errN10)) fail = fail + 1 end
 end
 
-realprint("negative & boundary suite (N1-N10): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
+-- N11: Phase 8 paired positive + negative tests (pendingFresh latch, recursive Sync stripNull, Roll strip button parity)
+do
+  local okN11, errN11 = pcall(function()
+    local R, S, Ro, U = PEL.Rules, PEL.Sync, PEL.Roll, PEL.Util
+    local savedState, savedRole = PEL.state, PEL.db.roleOverride
+    local savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM = IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers
+    local savedCT = C_Timer
+
+    -- (Opt #2) Live.lua pendingFresh latch: GROUP_ROSTER_UPDATE followed by PLAYER_ENTERING_WORLD keeps fresh=true
+    do
+      local savedCF = _G.CreateFrame
+      local capturedOnEvent
+      _G.CreateFrame = function(...)
+        local f = savedCF(...)
+        local origSetScript = f.SetScript
+        f.SetScript = function(self, ev, fn)
+          if ev == "OnEvent" then capturedOnEvent = fn end
+          return origSetScript(self, ev, fn)
+        end
+        return f
+      end
+      local iso = {
+        Util = PEL.Util, Rules = PEL.Rules, Sync = PEL.Sync, Drops = PEL.Drops, Bags = PEL.Bags,
+        state = R.newState(), db = { settings = { prefs = {} } },
+        On = function() end, Fire = function() end, Print = function() end,
+        ApplyMyRollButtons = function() end,
+        IsOfficer = function() return true end,
+        RealOfficer = function() return true end,
+        RealMasterLooter = function() return true end,
+      }
+      local evTimers = {}
+      C_Timer = { After = function(sec, fn) evTimers[#evTimers + 1] = { sec = sec, fn = fn } end }
+      assert(loadfile("../addon/PineappleExpressLoot/Live.lua"))("PineappleExpressLoot", iso)
+      _G.CreateFrame = savedCF
+      local IL = iso.Live
+      local seenFresh = {}
+      IL.probeBeforeSend = function(fresh) seenFresh[#seenFresh + 1] = fresh return true end
+
+      -- Positive: GROUP_ROSTER_UPDATE (mlTrigger=true) followed by PLAYER_ENTERING_WORLD(true,false) keeps fresh=true
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      capturedOnEvent(nil, "GROUP_ROSTER_UPDATE")
+      capturedOnEvent(nil, "PLAYER_ENTERING_WORLD", true, false)
+      for _, t in ipairs(evTimers) do t.fn() end
+      check("N11 Opt2 Live pendingFresh positive: PEW after GROUP_ROSTER_UPDATE preserves fresh=true",
+        #seenFresh == 1 and seenFresh[1] == true, "count=" .. #seenFresh .. " val=" .. tostring(seenFresh[1]))
+
+      -- Negative: subsequent pure PEW(true,false) while already grouped & ML uses fresh=false
+      evTimers = {}; seenFresh = {}
+      capturedOnEvent(nil, "PLAYER_ENTERING_WORLD", true, false)
+      for _, t in ipairs(evTimers) do t.fn() end
+      check("N11 Opt2 Live pendingFresh negative: standalone PEW while already grouped & ML passes fresh=false",
+        #seenFresh == 1 and seenFresh[1] == false, "count=" .. #seenFresh .. " val=" .. tostring(seenFresh[1]))
+    end
+
+    -- (Opt #3) Sync.apply recursive stripNull on nested log rolls, bis entries, and new player maps
+    do
+      C_Timer = nil
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return false end; PEL.db.roleOverride = "officer"
+      local doc = S.parse(S.export())
+      doc.players["Newbie"] = { class = "WARRIOR", spec = U.null }
+      doc.wins["Newbie"] = { msArmor = U.null, reserve = 1 }
+      doc.weeks["Newbie"] = { [18803] = U.null }
+      doc.spent["Newbie"] = {}
+      doc.active["Newbie"] = {}
+      doc.counted["Newbie"] = {}
+      doc.bis = { { c = "MAGE", s = "Fire", slot = "Head", r = 1, p = 1, id = 18803, src = U.null } }
+      doc.log = {
+        { type = "win", id = 1, uid = "nested-null", name = "Alice", item = 18803, kind = "MS", t = time(),
+          rolls = { { n = "Alice", r = U.null, ok = U.null }, { n = "Bob", r = 88, ok = true } } },
+      }
+      local diff = S.diff(doc)
+      S.resolveAll(diff, "theirs")
+      S.apply(doc, diff)
+      local imported
+      for _, e in ipairs(PEL.state.log) do if e.uid == "nested-null" then imported = e end end
+      check("N11 Opt3 Sync recursive stripNull negative: nested U.null in rolls, bis, and new player maps stripped (never U.null)",
+        imported ~= nil and imported.rolls[1].r == nil and imported.rolls[1].ok == nil
+        and PEL.state.bis[1].src == nil and PEL.state.players["Newbie"].spec ~= U.null
+        and PEL.state.wins["Newbie"].msArmor == 0 and PEL.state.weeks["Newbie"][18803] == nil,
+        "r=" .. tostring(imported and imported.rolls[1].r) .. " src=" .. tostring(PEL.state.bis[1].src)
+        .. " spec=" .. tostring(PEL.state.players["Newbie"].spec) .. " ms=" .. tostring(PEL.state.wins["Newbie"].msArmor)
+        .. " wk=" .. tostring(PEL.state.weeks["Newbie"][18803]))
+      check("N11 Opt3 Sync recursive stripNull positive: real nested values preserved intact",
+        imported ~= nil and imported.rolls[1].n == "Alice" and imported.rolls[2].r == 88
+        and PEL.state.bis[1].id == 18803 and PEL.state.wins["Newbie"].reserve == 1)
+    end
+
+    -- (Opt #4) Roll strip Award / DE buttons disabled for non-ML officer in group, enabled for ML and solo
+    do
+      local savedCF = _G.CreateFrame
+      local rollBtns = {}
+      _G.CreateFrame = function(kind, name, parent, ...)
+        local f = savedCF(kind, name, parent, ...)
+        if kind == "Button" then
+          local origCFS = f.CreateFontString
+          f.CreateFontString = function(self, ...)
+            local fs = origCFS(self, ...)
+            local txt
+            fs.SetText = function(_, t) txt = t end
+            fs.GetText = function() return txt end
+            return fs
+          end
+          rollBtns[#rollBtns + 1] = f
+        end
+        return f
+      end
+      local savedStrip, savedSess, savedDE = PEL.UI.rollStrip, Ro.session, PEL.db.settings.autoDisenchanter
+      PEL.UI.rollStrip = nil
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL.db.roleOverride = nil; PEL:BuildNameIndex()
+      PEL.db.settings.autoDisenchanter = "Disenchanter"
+      Ro.session = { id = 9201, item = { id = 18803, name = "Sword", category = "weapon" },
+                     interest = { Alice = "MS" }, rolls = { Alice = { value = 77, min = 1, max = 100 } },
+                     worn = {}, present = { "Alice" }, startedAt = time(), seconds = 30, closed = false, selected = "Alice" }
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "NonMLOfficer", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+      UnitName = function() return "NonMLOfficer" end; GetLootMethod = function() return "master", nil, 1 end
+      local strip = PEL.UI:BuildRollStrip()
+      _G.CreateFrame = savedCF
+      strip:Show()
+      strip:Refresh()
+      local function findRollBtn(prefix)
+        for _, b in ipairs(rollBtns) do
+          local t = b.GetText and b:GetText() or ""
+          if t == prefix or t:sub(1, #prefix) == prefix then return b end
+        end
+      end
+      local awBtn = findRollBtn("Award")
+      local deBtn = findRollBtn("DE")
+      local stopBtn = findRollBtn("Close roll")
+      check("N11 Opt4 Roll strip non-ML negative: Award and DE buttons disabled for non-ML officer while Close roll stays enabled",
+        awBtn ~= nil and awBtn:IsEnabled() == false
+        and deBtn ~= nil and deBtn:IsEnabled() == false
+        and stopBtn ~= nil and stopBtn:IsEnabled() == true,
+        "aw=" .. tostring(awBtn and awBtn:IsEnabled()) .. " de=" .. tostring(deBtn and deBtn:IsEnabled()) .. " stop=" .. tostring(stopBtn and stopBtn:IsEnabled()))
+
+      -- Positive: real ML in group has Award and DE enabled
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      strip:Refresh()
+      check("N11 Opt4 Roll strip ML positive: Award and DE buttons enabled for active ML",
+        awBtn:IsEnabled() == true and deBtn:IsEnabled() == true)
+
+      -- Positive: solo non-officer test roll still enables Award
+      IsInGroup = function() return false end; IsInRaid = function() return false end
+      PEL.db.roleOverride = "raider"
+      strip:Refresh()
+      check("N11 Opt4 Roll strip solo positive: Award button enabled for solo test roll",
+        awBtn:IsEnabled() == true)
+
+      PEL.UI.rollStrip, Ro.session, PEL.db.settings.autoDisenchanter = savedStrip, savedSess, savedDE
+    end
+
+    C_Timer = savedCT
+    PEL.state = savedState; PEL.db.state = savedState; PEL.db.roleOverride = savedRole
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers = savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM
+    PEL:BuildNameIndex()
+  end)
+  if not okN11 then realprint("N11 phase8: " .. tostring(errN11)) fail = fail + 1 end
+end
+
+realprint("negative & boundary suite (N1-N11): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

@@ -725,7 +725,7 @@ if f then
   f:RegisterEvent("GROUP_ROSTER_UPDATE")
   f:RegisterEvent("PLAYER_ENTERING_WORLD")
   f:RegisterEvent("PARTY_LOOT_METHOD_CHANGED")
-  local wasGrouped, wasML = false, false
+  local wasGrouped, wasML, pendingFresh = false, false, false
   f:SetScript("OnEvent", function(_, event, a1, a2, _, a4)
     if event == "CHAT_MSG_ADDON" then
       if not PEL.Util.hidden(a1, a2, a4) and a1 == PREFIX then
@@ -741,6 +741,7 @@ if f then
       probeActive = false
       probeBest = nil
       pendingDirty = false
+      pendingFresh = false
       L.probeState = "idle"
       L.staleHold = nil
       L.recoveringFrom = nil
@@ -761,6 +762,7 @@ if f then
       probeActive = false
       probeBest = nil
       pendingDirty = false
+      pendingFresh = false
       L.probeState = "idle"
       L.staleHold = nil
       L.recoveringFrom = nil
@@ -769,19 +771,22 @@ if f then
     local isRealLogin = (event == "PLAYER_ENTERING_WORLD") and (a1 or a2 or (a1 == nil and a2 == nil))
     local mlTrigger = (event == "PARTY_LOOT_METHOD_CHANGED") or (grouped and not wasGrouped) or (isML and not wasML)
     if mlTrigger or isRealLogin then
-      local fresh = mlTrigger
       if isML then
         if L.staleHold ~= nil or L.probeState == "held" then
+          pendingFresh = false
           wasGrouped, wasML = grouped, isML
           return
         end
         if L.probeState ~= "probing" then L.probeState = "pending" end
       end
+      pendingFresh = pendingFresh or mlTrigger
       delaySeq = delaySeq + 1
       local myDelay = delaySeq
       if C_Timer and C_Timer.After then
         C_Timer.After(2, function()
           if myDelay ~= delaySeq then return end
+          local fresh = pendingFresh
+          pendingFresh = false
           local ok, err
           if PEL:RealMasterLooter() then
             ok, err = pcall(L.probeBeforeSend, fresh)

@@ -4118,8 +4118,9 @@ B["roll/Roll order"] = function(p)
       note:Hide() back:Hide()
     end
     local kindLabel = s.kind or "default"
+    local canAward = can and (not (IsInGroup and IsInGroup()) or (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()))
     award:SetText(winner and ("Award to " .. winner .. (s.kind and (" as " .. s.kind) or "")) or "Award")
-    if can and winner and not s.awarded then award:Enable() else award:Disable() end
+    if canAward and winner and not s.awarded then award:Enable() else award:Disable() end
     setKinds(s.kind, can and not s.awarded)
     explain:SetText(s.kind and ("Counts as " .. s.kind .. ". The override and your name are logged.") or "Kind follows the stage the winner is in. Pick MS, OS or TM to override.")
     -- once awarded there is nothing left to close or cancel
@@ -6338,7 +6339,8 @@ function UI:BuildRollStrip()
       rbox:ClearAllPoints()
       rbox:SetPoint("TOPLEFT", 0, -(rh + 10)) rbox:SetPoint("TOPRIGHT", 0, -(rh + 10))
       if can then startB:Enable() else startB:Disable() end
-      if can and giveWho:GetValue() then giveB:Enable() else giveB:Disable() end
+      local canAward = can and (not (IsInGroup and IsInGroup()) or (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()))
+      if canAward and giveWho:GetValue() then giveB:Enable() else giveB:Disable() end
       ready:Show()
       self:SetHeight(82 + rh + 10 + 98)
       return
@@ -6509,13 +6511,14 @@ function UI:BuildRollStrip()
     else
       wnote:SetText(s.kind and ("counts as " .. s.kind .. ", logged") or "") undo:Hide()
     end
+    local canAward = can and (not (IsInGroup and IsInGroup()) or (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()))
     award:SetText(winner and ("Award to " .. winner .. (s.kind and (" as " .. s.kind) or "")) or "Award")
-    if can and winner and not s.awarded then award:Enable() else award:Disable() end
+    if canAward and winner and not s.awarded then award:Enable() else award:Disable() end
     for k, b in pairs(kinds) do
       b.tone = (k == s.kind) and "active" or nil
       if can and not s.awarded then b:Enable() else b:Disable() end
     end
-    if can and not s.awarded and Roll.disenchanter() then deB:Enable() else deB:Disable() end
+    if canAward and not s.awarded and Roll.disenchanter() then deB:Enable() else deB:Disable() end
     if can and not s.closed and not s.awarded then stop:Enable() else stop:Disable() end
     if can and not s.awarded then cancel:Enable() rr:Enable() else cancel:Disable() rr:Disable() end
     self:SetHeight(y + 6 + 104 + 4)
