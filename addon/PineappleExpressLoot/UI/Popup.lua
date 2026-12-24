@@ -18,7 +18,8 @@ local PAD = 12
 local STRIP_Y, STRIP_H = 30, 40
 local ITEM_W, CARD_W, BTN_W = 222, 110, 64
 local ROW_H, STAGE_H, MAX_ROWS = 18, 16, 12
-local COLS = { num = 12, player = 30, choice = 182, roll = 338, wear = 420 }
+local COLS = { num = 12, player = 30, choice = 182, roll = 306, range = 348, wear = 420 }
+local ROLL_W = 36   -- the number, right-aligned; its range starts at COLS.range
 local frame
 
 local QUALITY = {
@@ -221,7 +222,7 @@ local function build()
   f.listCount:SetPoint("TOPRIGHT", -PAD, -(ly + 8))
   f.headY = ly + 24
   f.heads = {}
-  for _, h in ipairs({ { "#", COLS.num }, { "Player", COLS.player }, { "Choice", COLS.choice }, { "Roll", COLS.roll, "RIGHT", 70 }, { "Wearing", COLS.wear } }) do
+  for _, h in ipairs({ { "#", COLS.num }, { "Player", COLS.player }, { "Choice", COLS.choice }, { "Roll", COLS.roll, "RIGHT", ROLL_W }, { "Wearing", COLS.wear } }) do
     local l = S.label(f, 10, C.muted, h[3])
     if h[3] then l:SetWidth(h[4]) end
     l:SetPoint("TOPLEFT", h[2], -f.headY)
@@ -278,7 +279,9 @@ local function rowAt(f, i)
   r.choice = S.label(r, 11, C.text)
   r.choice:SetPoint("LEFT", COLS.choice - 1, 0) r.choice:SetWidth(COLS.roll - COLS.choice - 6) r.choice:SetWordWrap(false)
   r.roll = S.label(r, 12, C.text, "RIGHT")
-  r.roll:SetPoint("LEFT", COLS.roll - 1, 0) r.roll:SetWidth(70)
+  r.roll:SetPoint("LEFT", COLS.roll - 1, 0) r.roll:SetWidth(ROLL_W) r.roll:SetWordWrap(false)
+  r.range = S.label(r, 11, C.muted)
+  r.range:SetPoint("LEFT", COLS.range - 1, 0) r.range:SetWidth(COLS.wear - COLS.range - 6) r.range:SetWordWrap(false)
   r.wear = S.label(r, 11, C.muted)
   r.wear:SetPoint("LEFT", COLS.wear - 1, 0) r.wear:SetWidth(W - COLS.wear - PAD) r.wear:SetWordWrap(false)
   -- hovering what they wear shows its tooltip (a second ring or trinket beside it)
@@ -516,7 +519,7 @@ function Popup:RefreshList()
         end
         row:SetHeight(STAGE_H + 2)
         S.setColor(row.bg, { 0, 0, 0, 0 }) S.setColor(row.mark, { 0, 0, 0, 0 })
-        row.num:SetText("") row.choice:SetText("") row.roll:SetText("") row.wear:SetText("")
+        row.num:SetText("") row.choice:SetText("") row.roll:SetText("") row.range:SetText("") row.wear:SetText("")
         row.wearHit.ids = nil
         row.player:SetText(S.hex(C.gold) .. string.upper(stageName(line.stage)) .. "|r")
         row.player:SetPoint("LEFT", COLS.num - 1, 1)
@@ -536,9 +539,11 @@ function Popup:RefreshList()
         row.choice:SetText(choiceText(e, view.interest[e.name] or "MS", inc.itemId))
         if e.roll then
           local vc = (lead and S.hex(C.gold)) or (e.valid and S.hex(C.text)) or S.hex(C.red)
-          row.roll:SetText(vc .. e.roll .. "|r " .. S.hex(C.muted) .. range(e.min, e.max) .. "|r")
+          row.roll:SetText(vc .. e.roll .. "|r")
+          row.range:SetText(range(e.min, e.max))
         else
-          row.roll:SetText(S.hex(C.muted) .. "rolling...|r")
+          row.roll:SetText("")
+          row.range:SetText("rolling...")
         end
         local wtext, wids = wearing(e.name, item.equipLoc, view.worn)
         row.wear:SetText(wtext)
@@ -553,7 +558,7 @@ function Popup:RefreshList()
     local row = rowAt(f, 1)
     row:ClearAllPoints() row:SetPoint("TOPLEFT", 1, -y) row:SetHeight(ROW_H)
     S.setColor(row.bg, { 0, 0, 0, 0 }) S.setColor(row.mark, { 0, 0, 0, 0 })
-    row.num:SetText("") row.choice:SetText("") row.roll:SetText("") row.wear:SetText("")
+    row.num:SetText("") row.choice:SetText("") row.roll:SetText("") row.range:SetText("") row.wear:SetText("")
     row.wearHit.ids = nil
     row.under:Hide() row.count:SetText("")
     row.player:SetPoint("LEFT", COLS.player - 1, 0)
@@ -563,16 +568,11 @@ function Popup:RefreshList()
   end
 
   -- passed and not answered
-  local passed, answered = {}, {}
+  local passed = {}
   for name, k in pairs(view.interest) do
-    answered[U.fullKey(name)] = true
     if k == "PASS" then passed[#passed + 1] = name end
   end
-  for name in pairs(view.rolls) do answered[U.fullKey(name)] = true end
-  local waiting = {}
-  for _, name in ipairs(Roll.group()) do
-    if not answered[U.fullKey(name)] then waiting[#waiting + 1] = name end
-  end
+  local waiting = Roll.notAnswered(Roll.group(), view.interest, view.rolls)
   table.sort(passed) table.sort(waiting)
   f.listCount:SetText(rolled .. " rolled \194\183 " .. #passed .. " passed \194\183 " .. #waiting .. " not answered")
   local foot = {}

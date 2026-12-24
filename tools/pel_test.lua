@@ -2482,6 +2482,12 @@ do
     Rl.session = { id = 77, item = { id = 5000 }, interest = {}, rolls = {}, lockedChoice = {}, worn = {}, present = { "John Doe", "John Smith" } }
     Rl.incoming = nil
     Rl:OnAddon("I;77;MS;111", "John Doe")
+    local NA = Rl.notAnswered
+    check("30: a first name in the group matches the full name that rolled",
+      #NA({ "Deckard", "Huhrok" }, { ["Deckard Paine"] = "TM" }, { ["Huhrok Blankstare"] = { value = 29 } }) == 0)
+    check("30: two with one first name need two answers", #NA({ "Deckard", "Deckard" }, { ["Deckard Paine"] = "TM" }) == 1)
+    check("30: an exact name is never taken by a first name", NA({ "John", "John Doe" }, { ["John Doe"] = "MS" })[1] == "John")
+    check("30: another player with the same first name still waits", NA({ "John Smith" }, { ["John Doe"] = "MS" })[1] == "John Smith")
     check("29: only the one who answered stops waiting", #Rl:Waiting() == 1 and Rl:Waiting()[1].name == "John Smith")
     Rl:OnAddon("I;77;OS;222", "John Smith")
     check("29: worn gear isn't mixed up", G.worn("John Doe", "INVTYPE_HEAD", Rl.session.worn)[1] == 111 and G.worn("John Smith", "INVTYPE_HEAD", Rl.session.worn)[1] == 222)

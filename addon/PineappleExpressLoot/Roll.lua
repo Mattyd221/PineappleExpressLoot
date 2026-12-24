@@ -372,16 +372,39 @@ function Roll:GiveStaged(name, kind)
   return true, entry, how
 end
 
+-- Names from the group that match nobody in answered (a set or list of tables keyed
+-- by name). The game can give a group member's first name only ("Deckard") while the
+-- roll came from "Deckard Paine", so what's left after the exact matches is paired
+-- one for one on the first name: two Deckards need two answers.
+function Roll.notAnswered(names, ...)
+  local left, seen = {}, {}
+  for i = 1, select("#", ...) do
+    for name in pairs((select(i, ...)) or {}) do
+      local fk = U.fullKey(name)
+      if not seen[fk] then seen[fk] = true left[#left + 1] = name end
+    end
+  end
+  local function pair(list, fits)
+    local out = {}
+    for _, name in ipairs(list) do
+      local hit
+      for i, a in ipairs(left) do if fits(name, a) then hit = i break end end
+      if hit then table.remove(left, hit) else out[#out + 1] = name end
+    end
+    return out
+  end
+  local rest = pair(names or {}, function(n, a) return U.fullKey(n) == U.fullKey(a) end)
+  return pair(rest, U.samePlayer)
+end
+
 -- Present players who haven't answered or rolled: { { name, offline }, ... }.
 -- Anyone whose class can't use the item isn't waited for.
 function Roll:Waiting(s)
   s = s or self.session
-  local out, answered = {}, {}
+  local out = {}
   if not s then return out end
-  for name in pairs(s.interest) do answered[U.fullKey(name)] = true end
-  for name in pairs(s.rolls) do answered[U.fullKey(name)] = true end
-  for _, name in ipairs(s.present or {}) do
-    if not answered[U.fullKey(name)] and playerCanUse(s, name) then
+  for _, name in ipairs(Roll.notAnswered(s.present, s.interest, s.rolls)) do
+    if playerCanUse(s, name) then
       local unit = PEL.Trade and PEL.Trade.UnitFor and PEL.Trade:UnitFor(name)
       local on = not (unit and UnitIsConnected) or UnitIsConnected(unit)
       out[#out + 1] = { name = name, offline = not on }

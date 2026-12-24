@@ -179,6 +179,19 @@ if screen:match("^popup") then
     I.Siid = "TM" Rr.Siid = { value = 41, min = 1, max = 100 }
     I.Moonie = "PASS" I.Zoid = "PASS"
     if screen == "popup/raider" then I.Seebo = nil Rr.Seebo = nil end
+    if screen == "popup/tmog" then   -- three-digit transmog rolls, and a group that gives first names only
+      for k in pairs(I) do I[k] = nil end for k in pairs(Rr) do Rr[k] = nil end
+      PEL.Roll.incoming.chosen = "MS"
+      grp = { "Form Issues", "Half", "Huhrok", "Deckard", "Uncle", "Muraki", "Oryhara", "Lemoni", "Zan Mongo", "Tempo" }
+      GetNumGroupMembers = function() return #grp end
+      I["Form Issues"] = "MS" Rr["Form Issues"] = { value = 99, min = 1, max = 100 }
+      I["Half One"] = "OS" Rr["Half One"] = { value = 50, min = 1, max = 69 }
+      I["Huhrok Blankstare"] = "OS" Rr["Huhrok Blankstare"] = { value = 29, min = 1, max = 69 }
+      I["Deckard Paine"] = "TM" Rr["Deckard Paine"] = { value = 316, min = 69, max = 420 }
+      I["Uncle Saki"] = "TM" Rr["Uncle Saki"] = { value = 113, min = 69, max = 420 }
+      I.Tempo = "TM"
+      I["Muraki Din"] = "PASS" I["Oryhara Druid"] = "PASS"
+    end
     if screen == "popup/passed" then I["Form Issues"] = "PASS" Rr["Form Issues"] = nil end
     if screen == "popup/bis" then
       I["Form Issues"] = nil Rr["Form Issues"] = nil
