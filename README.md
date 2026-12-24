@@ -113,7 +113,7 @@ sharing all talk to each other over addon messages.
 
 ## Commands
 
-`/pel` (or `/420`, `/pxl`, `/pl`) opens the window. See [docs/PXL-commands.txt](docs/PXL-commands.txt) for the full
+`/pel` (or `/420`, `/dn`, `/pxl`, `/pl`) opens the window. See [docs/PXL-commands.txt](docs/PXL-commands.txt) for the full
 list.
 
 | Command | What it does |

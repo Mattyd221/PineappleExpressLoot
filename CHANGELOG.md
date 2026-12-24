@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.32 (December 2026)
+
+- **/dn** opens the main window too, the same as /pel, /420 and /pxl.
+
 ## 1.0.31 (December 2026)
 
 - **/pel and /420** open the main window too, the same as /pxl. They take the same extras, such as /pel roll.

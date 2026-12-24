@@ -2,6 +2,9 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.32", date = "December 2026", items = {
+    "|cffffffff/dn|r opens the main window too, the same as /pel, /420 and /pxl.",
+  } },
   { version = "1.0.31", date = "December 2026", items = {
     "|cffffffff/pel and /420|r open the main window too, the same as /pxl. They take the same extras, such as /pel roll.",
     "|cffffffffSort almost any list:|r click a column heading to sort by it, for example by date, player, item or boss. Click it again to turn the order around. A small arrow shows which one is in use, and each list remembers it.",

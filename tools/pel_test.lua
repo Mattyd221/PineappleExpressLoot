@@ -478,6 +478,7 @@ do
   check("award command points to the window", said and said:find("All awards") ~= nil)
   SlashCmdList["PINEAPPLELOOT"]("nonsense")
   check("unknown command prints help", said == PEL.SLASH_HELP[#PEL.SLASH_HELP])
+  check("32: /dn is a command", SLASH_PINEAPPLELOOT5 == "/dn")
   check("31: /pel and /420 are commands", SLASH_PINEAPPLELOOT3 == "/pel" and SLASH_PINEAPPLELOOT4 == "/420")
   PEL.Print = oldP
   realprint("roster: " .. pass .. " passed, " .. fail .. " failed")
