@@ -1131,7 +1131,7 @@ local function buildSettings(parent, defs)
       row.check = toggle(holder, function(self)
         local on = self:GetChecked() and true or false
         if def.set then def.set(on) else PEL.db.settings.prefs[def.key] = on end
-        PEL:Fire("DATA")
+        PEL:Fire("PREFS")
       end)
       row.check:SetPoint("RIGHT", -120, 0)
     end
@@ -1880,13 +1880,15 @@ B["dist/All awards"] = function(p)
   void:SetPoint("BOTTOMRIGHT", -18, 16)
   void.text:SetTextColor(C.red[1], C.red[2], C.red[3])
 
-  PEL:On("AWARDS", function() PEL:Fire("DATA") end)
   local shownFor
 
   return function()
     if PEL.UI.pendingEdit then editing = PEL.UI.pendingEdit adding = nil PEL.UI.pendingEdit = nil end
     -- everyone reads this page; only the master looter adds, edits or removes
     local officer = PEL.Awards.canEdit()
+    local soloEdit = officer and not (IsInGroup and IsInGroup())
+    cn:SetText(soloEdit and (hex(C.gold) .. "Editing solo — export (PXL1:) in Export & Sync to share with the guild|r")
+      or "Changes are logged and go to the group automatically")
     if not officer then editing, adding = nil, nil end
     local open = officer and (editing or adding)
     -- layout depends on whether the card is showing
@@ -2069,9 +2071,19 @@ B["dist/Sync"] = function(p)
   live:SetWordWrap(true)
   local groupNote = label(p, 12, C.muted)
   local sendBtn = button(p, "Send to group now", 140, 24, function()
-    -- pressing it is a decision: officers who edited their own copy take this one (they can undo)
+    local ps = PEL.Live and PEL.Live.probeState
+    if (PEL.Live and PEL.Live.staleHold) or ps == "pending" or ps == "probing" or ps == "held" then
+      groupNote:SetText(hex(C.gold) .. "Live sync is paused while checking officer data.|r")
+      return
+    end
+    -- Pressing it is an explicit ML decision: overrides Layer 2 so raiders (who can't open
+    -- Export & Sync) and stuck officers always take the ML's copy (officers can Undo).
     local ok = PEL.Live.send(true, { overrideStale = true })
-    groupNote:SetText(ok and "Sending to the group..." or (hex(C.red) .. "Only the master looter in a group can send.|r"))
+    if ok then
+      groupNote:SetText("Sending to the group...")
+    else
+      groupNote:SetText(hex(C.red) .. "Only the master looter in a group can send.|r")
+    end
   end)
   sendBtn:SetPoint("TOPLEFT", 0, -44)
   local askBtn = button(p, "Ask for latest", 120, 24, function()
@@ -2079,6 +2091,13 @@ B["dist/Sync"] = function(p)
     groupNote:SetText("Asked the master looter for the latest data.")
   end)
   askBtn:SetPoint("TOPLEFT", 0, -44)
+  local acceptBtn = button(p, "Accept ML's copy", 140, 24, function()
+    if PEL.Live.acceptBlocked and PEL.Live.acceptBlocked() then
+      groupNote:SetText("Accepted the master looter's copy.")
+    end
+  end, true)
+  acceptBtn:SetPoint("LEFT", askBtn, "RIGHT", 8, 0)
+  acceptBtn:Hide()
   local undoBtn = button(p, "Undo last update", 130, 24, function()
     if PEL.Live.undo() then groupNote:SetText("Put back your data from before the last update.") end
   end)
@@ -2225,18 +2244,21 @@ B["dist/Sync"] = function(p)
 
   return function()
     local st = PEL.Live.status
+    local grouped = IsInGroup and IsInGroup()
     local ml = PEL:RealMasterLooter()
     local hold = ml and PEL.Live.staleHold
     local blocked = (not ml) and PEL.Live.staleBlocked
     local t = function(x) return x and date("%H:%M", x) or "" end
     sendBtn:SetShown(ml and not hold)
     askBtn:SetShown(not ml)
+    acceptBtn:SetShown(blocked and blocked.doc and PEL:IsOfficer() and true or false)
     recoverBtn:SetShown(hold and true or false)
     forceBtn:SetShown(hold and true or false)
     if hold then recoverBtn:SetText("Recover from " .. tostring(hold.peer)) end
-    local hasUndo = not ml and PEL.db and PEL.db.liveBackup and PEL:IsOfficer()
+    local hasUndo = PEL.db and PEL.db.liveBackup and PEL:CanManage() and not hold
     undoBtn:ClearAllPoints()
-    undoBtn:SetPoint("LEFT", ml and sendBtn or askBtn, "RIGHT", 8, 0)
+    local undoAnchor = (ml and sendBtn) or ((blocked and blocked.doc and PEL:IsOfficer()) and acceptBtn) or askBtn
+    undoBtn:SetPoint("LEFT", undoAnchor, "RIGHT", 8, 0)
     undoBtn:SetShown(hasUndo and true or false)
     if hold then
       live:SetText(hex(C.red) .. "Sharing is paused:|r " .. tostring(hold.peer) .. " has newer loot data ("
@@ -2247,6 +2269,8 @@ B["dist/Sync"] = function(p)
     elseif blocked then
       live:SetText(hex(C.gold) .. "Protected local data:|r ignored an older copy from " .. tostring(blocked.from)
         .. " (their rev " .. tostring(blocked.incoming.rev) .. " vs your rev " .. tostring(blocked.mine.rev) .. ").")
+    elseif not grouped and PEL:IsOfficer() then
+      live:SetText(hex(C.gold) .. "Editing solo:|r changes stay on this computer until you export (PXL1:) above or lead the next raid as master looter.")
     elseif st.got then
       live:SetText(hex(C.green) .. "Up to date|r with " .. tostring(st.gotFrom) .. " as of " .. t(st.got) .. ". Updates arrive automatically.")
     else
@@ -2383,7 +2407,10 @@ B["prio/BiS"] = function(p)
     end
   end
   pullSims:SetScript("OnClick", function()
-    if not PEL:IsOfficer() then result:SetText(hex(C.red) .. "Only officers can import BiS lists.|r") return end
+    if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+      result:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import BiS lists.|r")
+      return
+    end
     local ok, err = pcall(function()
       local entries, info = PEL.Bis.pullSims()
       if not entries then result:SetText(hex(C.red) .. tostring(info) .. "|r") return end
@@ -2424,9 +2451,9 @@ B["prio/BiS"] = function(p)
   end)
 
   return function()
-    local officer = PEL:IsOfficer()
-    for _, b in ipairs({ check, add, replace, pull, pullAll, pullSims }) do if officer then b:Enable() else b:Disable() end end
-    if not officer and not parsed then result:SetText(hex(C.red) .. "Locked · Officers only|r  Everyone can read the derived prio below.") end
+    local canEdit = PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()
+    for _, b in ipairs({ check, add, replace, pull, pullAll, pullSims }) do if canEdit then b:Enable() else b:Disable() end end
+    if not canEdit and not parsed then result:SetText(hex(C.red) .. "Locked \194\183 Master looter (or officer solo) only|r  Everyone can read the derived prio below.") end
     -- Cap the list: building and querying hundreds of rows at once froze the client.
     local rows, all = {}, PEL.Bis.items()
     local CAP = 120
@@ -2510,10 +2537,10 @@ B["prio/Manual"] = function(p)
   end)
 
   return function()
-    local officer = PEL:IsOfficer()
-    for _, b in ipairs({ check, add, replace }) do if officer then b:Enable() else b:Disable() end end
-    if not officer and not parsed then
-      result:SetText(hex(C.red) .. "Locked · Officers only|r  Everyone can read the prio below.")
+    local canEdit = PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()
+    for _, b in ipairs({ check, add, replace }) do if canEdit then b:Enable() else b:Disable() end end
+    if not canEdit and not parsed then
+      result:SetText(hex(C.red) .. "Locked \194\183 Master looter (or officer solo) only|r  Everyone can read the prio below.")
     end
     local rows = {}
     local ids = {}
@@ -2892,6 +2919,8 @@ B["drops/Lockouts"] = function(p)
     elseif o.status == "held" then
       local tText = (PEL.Bags and PEL.Bags.timeText) and PEL.Bags.timeText(math.floor(o.left or 0)) or ""
       return hex(C.gold) .. "In ML bags" .. (tText ~= "" and (" (" .. tText .. ")") or "") .. "|r"
+    elseif o.status == "traded" then
+      return hex(C.gold) .. "Traded to " .. tostring(o.who) .. "|r  " .. hex(C.muted) .. "no award|r"
     end
     return hex(C.muted) .. "Not awarded|r"
   end
@@ -2959,18 +2988,19 @@ B["drops/Lockouts"] = function(p)
 
     local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
     local awards = PEL.state and PEL.state.log or {}
-    local outcomes = Drops.resolveOutcomes(cur.drops, awards, held, time())
+    local outcomes = Drops.resolveOutcomes(cur.drops, awards, held, time(), PEL.state and PEL.state.trades)
 
     local filtered = {}
-    local nAw, nAuto, nHeld, nUn = 0, 0, 0, 0
+    local nAw, nAuto, nHeld, nTr, nUn = 0, 0, 0, 0, 0
     for _, d in ipairs(cur.drops) do
-      if selectedDay == "ALL" or d.day == selectedDay then
+      if selectedDay == "ALL" or Drops.displayDay(d) == selectedDay then
         local o = outcomes[d.id or d]
         if matchesSearch(d, o) then
           filtered[#filtered + 1] = d
           if o and o.status == "awarded" then nAw = nAw + 1
           elseif o and o.status == "auto" then nAuto = nAuto + 1
           elseif o and o.status == "held" then nHeld = nHeld + 1
+          elseif o and o.status == "traded" then nTr = nTr + 1
           else nUn = nUn + 1 end
         end
       end
@@ -3003,6 +3033,7 @@ B["drops/Lockouts"] = function(p)
     if nAw > 0 then parts[#parts + 1] = nAw .. " awarded" end
     if nAuto > 0 then parts[#parts + 1] = nAuto .. " auto-looted" end
     if nHeld > 0 then parts[#parts + 1] = nHeld .. " in bags" end
+    if nTr > 0 then parts[#parts + 1] = nTr .. " traded, no award" end
     if nUn > 0 then parts[#parts + 1] = nUn .. " unclaimed" end
     foot:SetText(table.concat(parts, " \194\183 "))
   end
@@ -3051,7 +3082,7 @@ B["drops/Up next"] = function(p)
     if not Drops then return end
     local st = PEL.state or {}
     local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
-    shown = Drops.upNext(st.drops, st.log, held, time())
+    shown = Drops.upNext(st.drops, st.log, held, time(), st.trades)
     local mine = st.active and st.active[PEL:Me()] or {}
     local rows, still = {}, false
     for _, d in ipairs(shown) do
@@ -3411,12 +3442,19 @@ B["reserves/Import"] = function(p)
   local check = button(p, "Check", 100, 26, doCheck)
   check:SetPoint("TOPLEFT", look, "BOTTOMLEFT", 0, -12)
   go = button(p, "Import and count this week", RIGHT_W, 32, function()
-    if not PEL:CanManage() then return end
+    if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+      foundNote:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import.|r")
+      return
+    end
     -- always read what's in the box now (Dec 22): it used to reuse the export
     -- from the last Check, so a newly pasted one said "No changes" until Cancel
     doCheck()
     if not current then return end
-    local res = PEL.Softres.import(current)
+    local res, err = PEL.Softres.import(current)
+    if not res then
+      foundNote:SetText(hex(C.red) .. tostring(err or "Only the master looter, or an officer outside a group, can import.") .. "|r")
+      return
+    end
     if res.changed and PEL.Announce then PEL.Announce.softresImported() end
     foundNote:SetTextColor(C.green[1], C.green[2], C.green[3])
     local msg = res.changed and string.format("Imported. %d raiders' reserves changed%s.", #res.changes,
@@ -3437,7 +3475,7 @@ B["reserves/Import"] = function(p)
   check:SetPoint("BOTTOMLEFT", left, "BOTTOMLEFT", 12, 10)
 
   return function()
-    if PEL:CanManage() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only officers or the master looter can import.|r") end
+    if PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import.|r") end
   end
 end
 
@@ -3555,7 +3593,7 @@ B["bags/Bags"] = function(p)
         waitRows[#waitRows + 1] = { it.link, classColor(pl and pl.class) .. e.name .. "|r", cell, item = it.itemId,
           btn = { act = { text = "Trade", fn = function()
             PEL.Trade:Award(e.name, it.itemId, it.link)
-            if not e.waiting then e.waiting = true PEL:Fire("DATA") end
+            if not e.waiting and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then e.waiting = true PEL:Fire("DATA") end
           end } } }
       end
     end
@@ -3706,54 +3744,56 @@ B["auto/Rules"] = function(p)
   end
 end
 
+function UI.tonightCards()
+  local cards = {}
+  for _, e in ipairs(tonight()) do
+    local status = awardStatus(e)
+    local steps = {
+      { text = "Dropped", kind = "dark" },
+      { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = (e.kind == "MS" and "ms") or (e.kind == "OS" and "os") or (e.kind == "TM" and "tm") or "reserve" },
+    }
+    local bad = false
+    -- every trade of this item that involves the winner: the hand-over, then
+    -- anything they passed it on to
+    local chain = {}
+    for _, x in ipairs(PEL.Trade.chain(e.item, (e.t or 0) - 60)) do
+      if U.samePlayer(x.to or "", e.name) or U.samePlayer(x.from or "", e.name) then chain[#chain + 1] = x end
+    end
+    for _, x in ipairs(chain) do
+      local toWinner = U.samePlayer(x.to or "", e.name)
+      local passed = (not toWinner) and U.samePlayer(x.from or "", e.name)
+      steps[#steps + 1] = {
+        text = (passed and ("Passed on to " .. tostring(x.to)) or ("Traded to " .. tostring(x.to)))
+               .. ((not passed and x.from and x.from ~= PEL:Me()) and (" by " .. x.from) or "")
+               .. " \194\183 " .. (date and date("%H:%M", x.t or 0) or ""),
+        kind = toWinner and "green" or "gold" }
+    end
+    if #chain > 0 then
+      -- shown above
+    elseif e.given == "trade" then
+      steps[#steps + 1] = { text = "Traded to " .. e.name, kind = "green" }
+    elseif e.given then
+      steps[#steps + 1] = { text = (e.given == "manual" and "Marked handed over") or (e.given == "dismissed" and "Dismissed") or ("Given (" .. tostring(e.given) .. ")"), kind = "green" }
+    else
+      steps[#steps + 1] = { text = "Not handed over yet", kind = (time() - (e.t or 0)) > 300 and "red" or "gray" }
+      bad = (time() - (e.t or 0)) > 300
+    end
+    local card = { item = e.item, steps = steps, note = tostring(status or ""), bad = bad,
+                   right = { text = (date and date("%H:%M", e.t or 0) or ""), kind = "gray" } }
+    if not e.given and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then
+      card.buttons = { { text = "Mark handed over", fn = function() PEL.Trade:MarkGiven(e, "manual") end } }
+      if bad then card.buttons[2] = { text = "Dismiss", ghost = true, fn = function() PEL.Trade:MarkGiven(e, "dismissed") end } end
+    end
+    cards[#cards + 1] = card
+  end
+  if #cards == 0 then cards[1] = { title = hex(C.muted) .. "No awards in the last 14 hours.|r" } end
+  return cards
+end
+
 B["trades/Tonight"] = function(p)
   local list = cardList(p, 0)
   return function()
-    local cards = {}
-    local officer = PEL:IsOfficer()
-    for _, e in ipairs(tonight()) do
-      local status, kind = awardStatus(e)
-      local pl = PEL.state.players[e.name]
-      local steps = {
-        { text = "Dropped", kind = "dark" },
-        { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = (e.kind == "MS" and "ms") or (e.kind == "OS" and "os") or (e.kind == "TM" and "tm") or "reserve" },
-      }
-      local bad = false
-      -- every trade of this item that involves the winner: the hand-over, then
-      -- anything they passed it on to
-      local chain = {}
-      for _, x in ipairs(PEL.Trade.chain(e.item, (e.t or 0) - 60)) do
-        if U.key(x.to or "") == U.key(e.name) or U.key(x.from or "") == U.key(e.name) then chain[#chain + 1] = x end
-      end
-      for _, x in ipairs(chain) do
-        local toWinner = U.key(x.to or "") == U.key(e.name)
-        local passed = (not toWinner) and U.key(x.from or "") == U.key(e.name)
-        steps[#steps + 1] = {
-          text = (passed and ("Passed on to " .. tostring(x.to)) or ("Traded to " .. tostring(x.to)))
-                 .. ((not passed and x.from and x.from ~= PEL:Me()) and (" by " .. x.from) or "")
-                 .. " \194\183 " .. (date and date("%H:%M", x.t or 0) or ""),
-          kind = toWinner and "green" or "gold" }
-      end
-      if #chain > 0 then
-        -- shown above
-      elseif e.given == "trade" then
-        steps[#steps + 1] = { text = "Traded to " .. e.name, kind = "green" }
-      elseif e.given then
-        steps[#steps + 1] = { text = (e.given == "manual" and "Marked handed over") or (e.given == "dismissed" and "Dismissed") or ("Given (" .. tostring(e.given) .. ")"), kind = "green" }
-      else
-        steps[#steps + 1] = { text = "Not handed over yet", kind = (time() - (e.t or 0)) > 300 and "red" or "gray" }
-        bad = (time() - (e.t or 0)) > 300
-      end
-      local card = { item = e.item, steps = steps, note = tostring(status or ""), bad = bad,
-                     right = { text = (date and date("%H:%M", e.t or 0) or ""), kind = "gray" } }
-      if not e.given and PEL:CanManage() then
-        card.buttons = { { text = "Mark handed over", fn = function() PEL.Trade:MarkGiven(e, "manual") end } }
-        if bad then card.buttons[2] = { text = "Dismiss", ghost = true, fn = function() PEL.Trade:MarkGiven(e, "dismissed") end } end
-      end
-      cards[#cards + 1] = card
-    end
-    if #cards == 0 then cards[1] = { title = hex(C.muted) .. "No awards in the last 14 hours.|r" } end
-    list:Set(cards)
+    list:Set(UI.tonightCards())
   end
 end
 
@@ -3812,7 +3852,7 @@ local function mismatchCards()
   -- dismissals live in the shared data so the master looter's choices reach everyone
   local dis = dismissedStore()
   local aw = tonight()
-  local canManage = PEL:CanManage()
+  local canEdit = PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()
   for _, e in ipairs(aw) do
     local _, kind = awardStatus(e)
     local key = "a" .. tostring(e.id)
@@ -3820,9 +3860,9 @@ local function mismatchCards()
       local c = { item = e.item, bad = true, right = { text = "Needs a look", kind = "red" },
         steps = { { text = "Dropped", kind = "dark" }, { text = "Awarded to " .. e.name .. " \194\183 " .. kindText(e.kind), kind = "ms" }, { text = "Never handed over", kind = "red" } },
         note = "The award was logged but no trade or master loot was seen." }
-      if canManage then
+      if canEdit then
         c.buttons = { { text = "Accept trade", fn = function() PEL.Trade:MarkGiven(e, "manual") end },
-                      { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+                      { text = "Dismiss", ghost = true, fn = function() PEL.Trade:DismissMismatch(key) end } }
       end
       cards[#cards + 1] = c
     end
@@ -3830,23 +3870,23 @@ local function mismatchCards()
   local cutoff = time() - 14 * 3600
   for _, t in ipairs(PEL.state.trades or {}) do
     local key = "t" .. tostring(t.t) .. ":" .. tostring(t.itemId)
-    if (t.t or 0) >= cutoff and not dis[key] then
+    if (t.t or 0) >= cutoff and not dis[key] and not t.back then   -- given back: nothing to award
       -- matched: it went to the winner, or the winner passed it on (shown on Tonight)
       local matched
       for _, e in ipairs(aw) do
-        if e.item == t.itemId and (U.key(e.name) == U.key(t.to) or U.key(e.name) == U.key(t.from or "")) then matched = true break end
+        if e.item == t.itemId and (U.samePlayer(e.name, t.to or "") or U.samePlayer(e.name, t.from or "")) then matched = true break end
       end
       if not matched then
         local c = { item = t.itemId, bad = true, right = { text = "Needs a look", kind = "gold" },
           steps = { { text = "Traded to " .. tostring(t.to), kind = "green" }, { text = "No matching award", kind = "red" } },
           note = "A trade happened for an item nobody was awarded." }
-        if canManage then
+        if canEdit then
           c.buttons = { { text = "Record winner", fn = function()
                             local added = PEL.Awards:Add(t.to, t.itemId, "MS")
                             if added then PEL.Trade:MarkGiven(added, "trade") end
                           end },
-                        { text = "Disenchanted", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end },
-                        { text = "Dismiss", ghost = true, fn = function() dis[key] = true PEL:Fire("DATA") end } }
+                        { text = "Disenchanted", ghost = true, fn = function() PEL.Trade:DismissMismatch(key) end },
+                        { text = "Dismiss", ghost = true, fn = function() PEL.Trade:DismissMismatch(key) end } }
         end
         cards[#cards + 1] = c
       end
@@ -3954,10 +3994,10 @@ B["roll/Roll order"] = function(p)
   local reason = inputBox(right, IN)
   reason:SetPoint("TOPLEFT", 14, -190)
   reason:SetScript("OnTextChanged", function(self)
-    if Roll.session then Roll.session.reason = self:GetText() end
+    if Roll.session then Roll.session.reason = self:GetText() Roll.saveSession() end
   end)
   local back = button(right, "Back to suggested winner", IN, 22, function()
-    if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end
+    if Roll.session then Roll.session.selected = nil Roll.saveSession() PEL:Fire("ROLL") end
   end)
   back:SetPoint("TOPLEFT", 14, -220)
   -- roll controls, one row along the bottom of the card
@@ -4086,8 +4126,9 @@ B["roll/Roll order"] = function(p)
       note:Hide() back:Hide()
     end
     local kindLabel = s.kind or "default"
+    local canAward = can and (not (IsInGroup and IsInGroup()) or (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()))
     award:SetText(winner and ("Award to " .. winner .. (s.kind and (" as " .. s.kind) or "")) or "Award")
-    if can and winner and not s.awarded then award:Enable() else award:Disable() end
+    if canAward and winner and not s.awarded then award:Enable() else award:Disable() end
     setKinds(s.kind, can and not s.awarded)
     explain:SetText(s.kind and ("Counts as " .. s.kind .. ". The override and your name are logged.") or "Kind follows the stage the winner is in. Pick MS, OS or TM to override.")
     -- once awarded there is nothing left to close or cancel
@@ -5345,21 +5386,8 @@ function UI:Build()
   edged(f, C.bg, C.outer)
   outline(f, C.outer)
   if UISpecialFrames then table.insert(UISpecialFrames, "PineappleLootWindow") end
-  -- Escape always closes the main window, even with popouts or the roll popup
-  -- open. The Roll and Bags pop-outs and the roll popup close on the next Escape.
-  if f.EnableKeyboard and f.SetPropagateKeyboardInput then
-    f:EnableKeyboard(true)
-    f:SetPropagateKeyboardInput(true)
-    f:SetScript("OnKeyDown", function(self, key)
-      if key == "ESCAPE" then
-        pcall(self.SetPropagateKeyboardInput, self, false)
-        self:Hide()
-      else
-        pcall(self.SetPropagateKeyboardInput, self, true)
-      end
-    end)
-    f:HookScript("OnShow", function(self) pcall(self.SetPropagateKeyboardInput, self, true) UI.resetQualityRetry() end)
-  end
+  -- Rely on UISpecialFrames for Escape closing (avoids calling protected SetPropagateKeyboardInput in combat).
+  f:HookScript("OnShow", function() UI.resetQualityRetry() end)
 
   self.role = titleBar(f, "Pineapple Express Loot", true)
 
@@ -5427,6 +5455,9 @@ function UI:Build()
   self.views, self.detached = {}, {}
 
   PEL:On("DATA", function() UI:ScheduleRefresh(0.05) end)
+  PEL:On("PREFS", function() UI:ScheduleRefresh(0.05) end)
+  PEL:On("HISTORY", function() UI:ScheduleRefresh(0.05, "dist", "Sync") end)
+  PEL:On("AWARDS", function() UI:ScheduleRefresh(0.05, "dist") end)
   PEL:On("ITEMINFO", function() UI:ScheduleRefresh(0.15) end)
   PEL:On("ROLE", function() UI:RefreshAll() end)
   PEL:On("ROLL", function() UI:UpdateRollPill() end)
@@ -5538,6 +5569,14 @@ local function managed(sec)
   return true
 end
 
+local function roleBadgeText()
+  local text = PEL:RoleText()
+  if not (IsInGroup and IsInGroup()) and PEL:IsOfficer() then
+    return text .. " \194\183 Solo (export PXL1: to share)"
+  end
+  return text
+end
+
 function UI:Select(secKey, tabName)
   self:Build()
   local sec = byKey[secKey]
@@ -5559,7 +5598,7 @@ function UI:Select(secKey, tabName)
     if tabName then d.view.tab = tabName end
     d.frame:Show()
     if d.frame.Raise then d.frame:Raise() end
-    d.role:SetText(PEL:RoleText())
+    d.role:SetText(roleBadgeText())
     d.view:Refresh()
     if self.frame and self.frame:IsShown() and not self.current then self.current = "reserves" self:RefreshAll() end
     return
@@ -5579,7 +5618,7 @@ end
 function UI:RefreshAll()
   if not self.frame then return end
   if self.frame:IsShown() then
-    self.role:SetText(PEL:RoleText())
+    self.role:SetText(roleBadgeText())
     -- lay the side menu out again: sections this role can't use are not shown at all
     do
       local ny, lastGroup = 10, nil
@@ -5634,7 +5673,7 @@ function UI:RefreshAll()
       if not allowed(d.sec) then
         d.frame:Hide()
       else
-        d.role:SetText(PEL:RoleText())
+        d.role:SetText(roleBadgeText())
         d.view:Refresh()
       end
     end
@@ -5810,7 +5849,7 @@ function UI:BuildBags()
       if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then ChatEdit_InsertLink(d.link) return end
       if d.award then
         PEL.Trade:Award(d.winner, d.itemId, d.link)
-        if not d.award.waiting then d.award.waiting = true PEL:Fire("DATA") end
+        if not d.award.waiting and PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then d.award.waiting = true PEL:Fire("DATA") end
       else
         if PEL.Roll:Stage(d.link) then PEL.UI:OpenRoll() end
       end
@@ -6233,7 +6272,7 @@ function UI:BuildRollStrip()
   wnote:SetPoint("LEFT", wname, "RIGHT", 8, 0)
   wnote:SetPoint("RIGHT", -58, 0)
   wnote:SetWordWrap(false)
-  local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil PEL:Fire("ROLL") end end)
+  local undo = button(foot, "Undo pick", 54, 18, function() if Roll.session then Roll.session.selected = nil Roll.saveSession() PEL:Fire("ROLL") end end)
   setFont(undo.text, 10, true)
   undo:SetPoint("TOPRIGHT", 0, -4)
   local award = button(foot, "Award", RS_W - 12 - 4 * 44 - 4, 26, function() Roll:Award() end, true)
@@ -6262,7 +6301,7 @@ function UI:BuildRollStrip()
   local reason = inputBox(foot, RS_W - 12 - 40)
   reason:SetHeight(20)
   reason:SetPoint("TOPLEFT", 40, -57)
-  reason:SetScript("OnTextChanged", function(self) if Roll.session then Roll.session.reason = self:GetText() end end)
+  reason:SetScript("OnTextChanged", function(self) if Roll.session then Roll.session.reason = self:GetText() Roll.saveSession() end end)
   local third = math.floor((RS_W - 12 - 8) / 3)
   local rr = button(foot, "Re-roll", third, 20, function() Roll:Reroll() end)
   rr:SetPoint("TOPLEFT", 0, -82)
@@ -6308,7 +6347,8 @@ function UI:BuildRollStrip()
       rbox:ClearAllPoints()
       rbox:SetPoint("TOPLEFT", 0, -(rh + 10)) rbox:SetPoint("TOPRIGHT", 0, -(rh + 10))
       if can then startB:Enable() else startB:Disable() end
-      if can and giveWho:GetValue() then giveB:Enable() else giveB:Disable() end
+      local canAward = can and (not (IsInGroup and IsInGroup()) or (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()))
+      if canAward and giveWho:GetValue() then giveB:Enable() else giveB:Disable() end
       ready:Show()
       self:SetHeight(82 + rh + 10 + 98)
       return
@@ -6479,13 +6519,14 @@ function UI:BuildRollStrip()
     else
       wnote:SetText(s.kind and ("counts as " .. s.kind .. ", logged") or "") undo:Hide()
     end
+    local canAward = can and (not (IsInGroup and IsInGroup()) or (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()))
     award:SetText(winner and ("Award to " .. winner .. (s.kind and (" as " .. s.kind) or "")) or "Award")
-    if can and winner and not s.awarded then award:Enable() else award:Disable() end
+    if canAward and winner and not s.awarded then award:Enable() else award:Disable() end
     for k, b in pairs(kinds) do
       b.tone = (k == s.kind) and "active" or nil
       if can and not s.awarded then b:Enable() else b:Disable() end
     end
-    if can and not s.awarded and Roll.disenchanter() then deB:Enable() else deB:Disable() end
+    if canAward and not s.awarded and Roll.disenchanter() then deB:Enable() else deB:Disable() end
     if can and not s.closed and not s.awarded then stop:Enable() else stop:Disable() end
     if can and not s.awarded then cancel:Enable() rr:Enable() else cancel:Disable() rr:Disable() end
     self:SetHeight(y + 6 + 104 + 4)
@@ -6500,6 +6541,7 @@ function UI:BuildRollStrip()
   f:SetScript("OnShow", function(self) self:Refresh() end)
   PEL:On("ROLL", function() if f:IsShown() then f:Refresh() end end)
   PEL:On("GEAR", function() if f:IsShown() then f:Refresh() end end)
+  PEL:On("HISTORY", function() if f:IsShown() then f:Refresh() end end)
   PEL:On("ITEMINFO", function() if f:IsShown() then f:Refresh() end end)
   f:Hide()
   self.rollStrip = f
@@ -6559,6 +6601,6 @@ function UI:Detach(secKey, tab)
   d = d or self:BuildDetached(sec)
   if tab then d.view.tab = tab end
   d.frame:Show()
-  d.role:SetText(PEL:RoleText())
+  d.role:SetText(roleBadgeText())
   d.view:Refresh()
 end

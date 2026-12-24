@@ -110,7 +110,10 @@ end
 
 -- mode "merge" replaces rows for the same class, spec, slot and list; "replace" archives the old data.
 function B.apply(entries, mode)
-  if not PEL:IsOfficer() then PEL:Print("Only officers can import BiS lists.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can import BiS lists.")
+    return false
+  end
   local st = PEL.state
   if mode == "replace" then
     st.bisArchive = st.bisArchive or {}
@@ -248,7 +251,7 @@ local function positions()
   if posCache.src == list and posCache.n == #list and posCache.map then return posCache.map end
   local map = {}
   for _, e in ipairs(list) do
-    local k = table.concat({ e.c, e.s or "", e.l or "", e.slot or "", e.id }, "|")
+    local k = table.concat({ e.c, e.s or "", e.l or "", (e.slot or ""):lower(), e.id }, "|")
     if not map[k] or posOf(e) < map[k] then map[k] = posOf(e) end
   end
   posCache.src, posCache.n, posCache.map = list, #list, map
@@ -267,13 +270,13 @@ function B.needs(name, itemId)
     local specOk = true
     if cfg.bySpec and pl.spec and e.s then specOk = (e.s:lower() == pl.spec:lower()) end
     if e.c == (pl.class or ""):upper() and specOk and e.r <= cfg.maxRank then
-      local inv = PEL.Gear.SLOTS[e.slot or ""]
+      local inv = PEL.Gear.SLOTS[(e.slot or ""):lower()]
       if inv then
         seen = true
         local cur = snap.slots[inv] or 0
         local pc
         if cur == 0 then pc = 1000
-        else pc = map[table.concat({ e.c, e.s or "", e.l or "", e.slot or "", cur }, "|")] or 500 end
+        else pc = map[table.concat({ e.c, e.s or "", e.l or "", (e.slot or ""):lower(), cur }, "|")] or 500 end
         if pc > posOf(e) then upgrade = true end
       end
     end

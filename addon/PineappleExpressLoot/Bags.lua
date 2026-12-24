@@ -61,13 +61,13 @@ end
 
 local scanTip
 local function tipLines(bag, slot)
-  scanTip = scanTip or CreateFrame("GameTooltip", "PELScanTip", UIParent, "GameTooltipTemplate")
+  scanTip = scanTip or CreateFrame("GameTooltip", "PELBagsScanTip", UIParent, "GameTooltipTemplate")
   scanTip:SetOwner(UIParent, "ANCHOR_NONE")
   scanTip:ClearLines()
   scanTip:SetBagItem(bag, slot)
   local out = {}
   for i = 1, (tonumber(scanTip:NumLines()) or 0) do
-    local fs = _G["PELScanTipTextLeft" .. i]
+    local fs = _G["PELBagsScanTipTextLeft" .. i]
     out[#out + 1] = fs and fs:GetText() or ""
   end
   return out
@@ -322,13 +322,14 @@ function Bags:OnLootOpened()
   for _, it in ipairs(items) do
     local rule = (not inCombat) and s.autoEnabled and Bags:RuleFor(it.itemId, it.quality)
     local idx = rule and candidateIndex(it.slot, rule.target)
+    local usedKeepFallback = false
     if rule and not idx then
       -- the target can't take it: follow the fallback choice
       local mode = s.autoFallback or "keep"
       if mode == "keep" then
         local me = UnitName and UnitName("player")
         idx = me and candidateIndex(it.slot, me)
-        if idx then rule = { target = me } end
+        if idx then rule = { target = me } usedKeepFallback = true end
       elseif mode == "ask" then
         PEL:Print("Auto-loot: " .. rule.target .. " can't take " .. it.link .. ". Left on the corpse for you to decide.")
       end
@@ -339,8 +340,16 @@ function Bags:OnLootOpened()
         given[#given + 1] = it.link .. " -> " .. rule.target
         sent = sent + 1
         byTarget[rule.target] = (byTarget[rule.target] or 0) + 1
-        if slotDrops[it.slot] and PEL.Drops and PEL.Drops.TagAutoLoot then
-          if PEL.Drops:TagAutoLoot(slotDrops[it.slot], rule.target) then dropsTagged = true end
+        -- Do not mark fallback "keep" items held by ML as terminal auto-loots (they still need rolling/awarding).
+        if not usedKeepFallback and PEL.Drops and PEL.Drops.TagAutoLoot then
+          local dropEntry = slotDrops[it.slot]
+          if not dropEntry and PEL.Drops.FindUntaggedDrop then
+            dropEntry = PEL.Drops:FindUntaggedDrop(it.itemId, it.sources)
+          end
+          if dropEntry and PEL.Drops:TagAutoLoot(dropEntry, rule.target) then
+            dropsTagged = true
+            if not slotDrops[it.slot] then newDrops[#newDrops + 1] = dropEntry end
+          end
         end
       else left[#left + 1] = it end
     else
@@ -376,6 +385,10 @@ function Bags:OnLootOpened()
 end
 
 function Bags:PostNow()
+  if not (PEL.CanManage and PEL:CanManage()) then
+    PEL:Print("Only officers or the master looter can announce loot.")
+    return
+  end
   local items = lootItems()
   if #items == 0 then PEL:Print("Open a loot window first.") return end
   local threshold = GetLootThreshold and GetLootThreshold() or 2
@@ -400,17 +413,23 @@ end
 -- yet (still in the bags) covers one copy of that item.
 ----------------------------------------------------------------------
 -- Splits the tradable loot in my bags: still to roll, and awarded but not
--- traded yet ({ it, award } pairs, oldest award first).
+-- traded yet ({ it, award } pairs, oldest award first). What I won myself is in
+-- neither list: it stays in my bags with its timer running, but it's done.
 function Bags.split(scan)
   scan = scan or Bags:Scan()
   local cutoff = time() - 14 * 3600
-  local owed = {}
+  local owed, mine = {}, {}
+  local me = PEL:Me() or ""
   local entries = PEL.Awards and PEL.Awards:Entries() or {}
   for i = #entries, 1, -1 do   -- Entries is newest first: hand out to the oldest award first
     local e = entries[i]
-    if (e.t or 0) >= cutoff and not e.given and e.item then
-      owed[e.item] = owed[e.item] or {}
-      table.insert(owed[e.item], e)
+    if (e.t or 0) >= cutoff and e.item then
+      if U.samePlayer(e.name or "", me) then
+        mine[e.item] = (mine[e.item] or 0) + 1
+      elseif not e.given then
+        owed[e.item] = owed[e.item] or {}
+        table.insert(owed[e.item], e)
+      end
     end
   end
   local open, awaiting = {}, {}
@@ -422,6 +441,29 @@ function Bags.split(scan)
     end
   end
   table.sort(open, function(a, b) return a.left < b.left end)
+  if next(mine) then
+    -- My copy may be equipped already, so never hide a copy the drop log says
+    -- nobody has been given yet. Of several, mine is the one that dropped first.
+    local copies, unawarded = {}, {}
+    for _, it in ipairs(open) do copies[it.itemId] = (copies[it.itemId] or 0) + 1 end
+    if PEL.Drops and PEL.Drops.upNext then
+      local inBags = {}
+      for _, it in ipairs(scan) do if it.left and it.itemId then inBags[#inBags + 1] = { itemId = it.itemId, left = it.left, by = me } end end
+      for _, d in ipairs(PEL.Drops.upNext(PEL.state.drops, PEL.state.log, inBags, time(), PEL.state.trades)) do
+        unawarded[d.item] = (unawarded[d.item] or 0) + d.qty
+      end
+    end
+    local kept = {}
+    for _, it in ipairs(open) do
+      local id = it.itemId
+      if (mine[id] or 0) > 0 and copies[id] > (unawarded[id] or 0) then
+        mine[id], copies[id] = mine[id] - 1, copies[id] - 1
+      else
+        kept[#kept + 1] = it
+      end
+    end
+    open = kept
+  end
   table.sort(awaiting, function(a, b) return a.it.left < b.it.left end)
   return open, awaiting
 end
@@ -461,6 +503,9 @@ end
 ----------------------------------------------------------------------
 function Bags:PublishHeld()
   if not PEL.db or not (PEL.RealMasterLooter and PEL:RealMasterLooter()) then return false end
+  -- Defer publishing held bags while Live sync is probing or held after crash/ML swap.
+  local ps = PEL.Live and PEL.Live.probeState
+  if (PEL.Live and PEL.Live.staleHold ~= nil) or ps == "pending" or ps == "probing" or ps == "held" then return false end
   local now = time()
   local items, ids = {}, {}
   for _, it in ipairs(Bags:Scan()) do

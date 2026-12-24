@@ -55,6 +55,10 @@ end
 -- Add new players to the roster and count the reserves for the current raid week.
 -- Returns result table, or nil and an error. Importing the same week twice is harmless.
 function S.import(doc, weekId)
+  if (IsInGroup and IsInGroup()) and not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("While in a group, only the master looter can import soft reserves.")
+    return nil, "not master looter"
+  end
   local state = PEL.state
   local reserves, classes = S.reserves(doc)
   local added = {}

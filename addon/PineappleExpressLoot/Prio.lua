@@ -181,7 +181,10 @@ end
 
 -- mode "merge" adds or updates the listed items; "replace" drops everything else first.
 function P.apply(entries, mode)
-  if not PEL:IsOfficer() then PEL:Print("Only officers can import prio.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can import prio.")
+    return false
+  end
   local store = P.store()
   local before = P.count()
   if mode == "replace" then
@@ -199,7 +202,10 @@ function P.apply(entries, mode)
 end
 
 function P.set(itemId, exprText, note)
-  if not PEL:IsOfficer() then PEL:Print("Only officers can edit prio.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can edit prio.")
+    return false
+  end
   local e, err = P.parseExpr(exprText)
   if not e then PEL:Print("Could not read that prio: " .. tostring(err)) return false end
   P.store()[tonumber(itemId)] = { prio = e.prio, teamRank = e.teamRank or nil, note = (note and note ~= "") and note or nil }
@@ -209,7 +215,10 @@ function P.set(itemId, exprText, note)
 end
 
 function P.clear(itemId)
-  if not PEL:IsOfficer() then PEL:Print("Only officers can edit prio.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can edit prio.")
+    return false
+  end
   P.store()[tonumber(itemId)] = nil
   PEL:Audit("prio_clear", { item = itemId })
   PEL:Fire("DATA")

@@ -252,7 +252,7 @@ function V:OnAddon(text, sender)
     else
       V.send(reply)
     end
-    if V.canCheck() then
+    if V.canCheck() and not (V.last and not V.last.done) then
       V.begin(reqId, PEL:Canonical(U.stripRealm(sender)))
     end
   elseif op == "R" then

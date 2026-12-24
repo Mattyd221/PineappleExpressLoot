@@ -64,6 +64,38 @@ function T:Waiting(name)
   return e and #e.items or 0
 end
 
+-- Move queued items when a player is renamed on the roster.
+function T:MigratePending(oldName, newName)
+  local e, oldKey = pendingEntry(self, oldName or "")
+  if not e then return false end
+  local newKey = U.fullKey(newName or "")
+  if newKey == "" then return false end
+  self.pending[oldKey] = nil
+  local dst = self.pending[newKey]
+  if dst then
+    for _, it in ipairs(e.items) do dst.items[#dst.items + 1] = it end
+  else
+    e.name = newName
+    self.pending[newKey] = e
+  end
+  PEL:Fire("TRADE")
+  return true
+end
+
+-- Dismiss a mismatch card (same edit rule as awards: ML in group, or officer solo).
+function T:DismissMismatch(key)
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can dismiss mismatches.")
+    return false
+  end
+  local st = PEL.state
+  st.dismissed = st.dismissed or {}
+  st.dismissed[key] = true
+  PEL:Audit("mismatch_dismiss", { key = key })
+  PEL:Fire("DATA")
+  return true
+end
+
 ----------------------------------------------------------------------
 -- Who can I trade right now?
 ----------------------------------------------------------------------
@@ -135,6 +167,11 @@ function T:FindInBags(itemId, used)
 end
 
 function T:OnTradeShow()
+  -- If a previous trade finished just before this one opened (before its 1s close
+  -- timer settled), finalize it synchronously so nothing is lost.
+  if self.inTrade and self.completed and not self.done then
+    self:Finish()
+  end
   self.completed = false
   self.inTrade = nil
   self.done = false
@@ -208,7 +245,7 @@ function T:Finish()
   if #given == 0 then for _, it in ipairs(t.items or {}) do given[#given + 1] = it.itemId end end
   local e, pkey = pendingEntry(self, t.name)
   local st = PEL.db and PEL.db.state
-  local marked = 0
+  local marked, recorded = 0, 0
   -- Only loot hand-overs go in the shared data: everything the master looter
   -- trades, and anyone's trade of a queued or awarded item. An officer trading a
   -- potion stays out of it (it would also show up as a mismatch for everyone).
@@ -235,28 +272,40 @@ function T:Finish()
       end
       -- loot awarded tonight to anyone counts too, so a winner passing their
       -- item on to someone else is seen
-      local loot = matched or T.awardedTonight(id)
+      -- and so does giving back (or passing on) loot I was only handed to hold
+      local handed = not ml and T.handedTo(PEL:Me(), id)
+      local loot = matched or handed or T.awardedTonight(id)
       if ml or loot then
+        local canonTo = PEL:Canonical(U.stripRealm(t.name))
         st.trades = st.trades or {}
-        table.insert(st.trades, { t = time(), from = PEL:Me(), to = t.name, itemId = id })
+        table.insert(st.trades, { t = time(), from = PEL:Me(), to = canonTo, itemId = id,
+          back = (handed and U.samePlayer(handed.from or "", canonTo)) or nil })
+        recorded = recorded + 1
         -- the master looter keeps the shared record: tell them
-        if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. t.name) end
+        if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. canonTo) end
       end
     end
   end
   if e and #e.items == 0 and pkey then self.pending[pkey] = nil end
-  PEL:Audit("trade_complete", { to = t.name, items = #given, marked = marked })
-  if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
-  PEL:Fire("TRADE")
-  PEL:Fire("DATA")
-  if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
+  if marked > 0 or recorded > 0 then
+    PEL:Audit("trade_complete", { to = t.name, items = #given, marked = marked })
+    if marked > 0 then PEL:Print("Trade with " .. t.name .. " complete. Marked " .. marked .. " award" .. (marked == 1 and "" or "s") .. " as handed over.") end
+    PEL:Fire("TRADE")
+    PEL:Fire("DATA")
+    if PEL.Live and PEL.Live.flushSoon then PEL.Live.flushSoon() end
+  end
 end
 
 function T:OnTradeClosed()
-  -- "Trade complete" can arrive just after the window closes, so wait a moment
+  -- "Trade complete" can arrive just after the window closes, so wait a moment.
+  -- Capture the closed trade reference so a rapid back-to-back trade isn't wiped.
+  local closed = self.inTrade
   local function settle()
+    if T.inTrade ~= closed then return end
     T:Finish()
-    T.inTrade, T.completed, T.done = nil, false, false
+    if T.inTrade == closed then
+      T.inTrade, T.completed, T.done = nil, false, false
+    end
   end
   if C_Timer and C_Timer.After then C_Timer.After(1, settle) else settle() end
 end
@@ -266,6 +315,15 @@ function T.awardedTonight(itemId)
   local cutoff = time() - 14 * 3600
   for _, w in ipairs((PEL.state and PEL.state.log) or {}) do
     if w.type == "win" and not w.void and (w.t or 0) >= cutoff and (w.item == itemId or w.itemId == itemId) then return w end
+  end
+end
+
+-- The latest trade in the last 14 hours that gave this item to this player.
+function T.handedTo(name, itemId)
+  local cutoff, trades = time() - 14 * 3600, (PEL.state and PEL.state.trades) or {}
+  for i = #trades, 1, -1 do
+    local x = trades[i]
+    if x.itemId == itemId and (x.t or 0) >= cutoff and U.samePlayer(x.to or "", name or "") then return x end
   end
 end
 
@@ -282,7 +340,9 @@ function T:Reported(from, itemId, to)
   for _, x in ipairs(st.trades) do
     if x.itemId == itemId and U.samePlayer(x.from or "", from) and U.samePlayer(x.to or "", to) and now - (x.t or 0) < 300 then return false end
   end
-  table.insert(st.trades, { t = now, from = PEL:Canonical(from), to = PEL:Canonical(to), itemId = itemId, reported = true })
+  local handed = T.handedTo(from, itemId)
+  table.insert(st.trades, { t = now, from = PEL:Canonical(U.stripRealm(from)), to = PEL:Canonical(U.stripRealm(to)), itemId = itemId, reported = true,
+    back = (handed and U.samePlayer(handed.from or "", to)) or nil })
   -- someone else handing an award to its winner (an officer holding loot) counts as handed over
   for _, w in ipairs(st.log or {}) do
     if w.type == "win" and not w.void and not w.given and w.item == itemId and U.samePlayer(w.name or "", to) then
@@ -307,7 +367,10 @@ end
 
 -- An officer marks an award as handed over by hand (traded outside the addon, etc.).
 function T:MarkGiven(entry, how)
-  if not PEL:CanManage() then PEL:Print("Only officers or the master looter can do that.") return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
+    PEL:Print("Only the master looter, or an officer outside a group, can do that.")
+    return false
+  end
   entry.given = how or "manual"
   entry.waiting = nil
   local e, pkey = pendingEntry(self, entry.name or "")

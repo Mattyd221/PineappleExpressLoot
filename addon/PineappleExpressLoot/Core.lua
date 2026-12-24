@@ -59,6 +59,11 @@ function PEL:Init()
   db.state.nextDropId = db.state.nextDropId or 0
   db.state.dropClears = db.state.dropClears or {}
   db.dropSeen = db.dropSeen or {}
+  -- Clear display-only itemCache once to heal entries corrupted by the earlier PELScanTip collision.
+  if (db.itemCacheSchema or 0) < 2 then
+    db.itemCache = {}
+    db.itemCacheSchema = 2
+  end
   db.settings = db.settings or newDB().settings
   db.settings.officers = db.settings.officers or {}
   db.settings.officerRankIndex = nil   -- old saved cutoff (was 1); the guild's rule is fixed in code now
@@ -134,7 +139,10 @@ PEL.OFFICER_MAX_RANK = 2
 function PEL:RealOfficer()
   local me = UnitName and UnitName("player") or ""
   local offs = self.db and self.db.settings and self.db.settings.officers
-  if offs and (offs[U.fullKey(me)] or offs[U.key(me)]) then return true end
+  if offs then
+    local fk = U.fullKey(me)
+    if offs[fk] or (not fk:find(" ", 1, true) and offs[U.key(me)]) then return true end
+  end
   if IsInGuild and IsInGuild() and GetGuildInfo then
     local _, _, rankIndex = GetGuildInfo("player")
     if rankIndex and rankIndex <= PEL.OFFICER_MAX_RANK then return true end
@@ -298,7 +306,10 @@ function PEL:SplitPlayerArg(text)
 end
 
 function PEL:SetSpec(name, spec)
-  if not self:IsOfficer() then self:Print("Only officers can change specs.") return false end
+  if not (self.Awards and self.Awards.canEdit and self.Awards.canEdit()) then
+    self:Print("Only the master looter, or an officer outside a group, can change specs.")
+    return false
+  end
   local canon = self:Canonical(name)
   local pl = self.state.players[canon]
   if not pl then self:Print(name .. " is not on the roster.") return false end
@@ -309,7 +320,10 @@ function PEL:SetSpec(name, spec)
   return true
 end
 function PEL:SetClass(name, class)
-  if not self:IsOfficer() then self:Print("Only officers can change classes.") return false end
+  if not (self.Awards and self.Awards.canEdit and self.Awards.canEdit()) then
+    self:Print("Only the master looter, or an officer outside a group, can change classes.")
+    return false
+  end
   local canon = self:Canonical(name)
   local pl = self.state.players[canon]
   if not pl then self:Print(name .. " is not on the roster.") return false end

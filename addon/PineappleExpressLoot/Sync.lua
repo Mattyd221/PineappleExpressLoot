@@ -107,9 +107,26 @@ function S.parse(text)
   return S.normalizeDoc(doc)
 end
 
--- Shared by the import box and live updates: fixes key types after JSON.
+local function stripNull(v, seen)
+  if v == U.null then return nil end
+  if type(v) ~= "table" then return v end
+  seen = seen or {}
+  if seen[v] then return v end
+  seen[v] = true
+  for k, val0 in pairs(v) do
+    if val0 == U.null then
+      v[k] = nil
+    elseif type(val0) == "table" then
+      stripNull(val0, seen)
+    end
+  end
+  return v
+end
+
+-- Shared by the import box and live updates: fixes key types and strips JSON nulls.
 function S.normalizeDoc(doc)
   if type(doc) ~= "table" or type(doc.players) ~= "table" then return nil, "no players in this export" end
+  stripNull(doc)
   for _, m in ipairs(ITEM_MAPS) do doc[m] = numericKeys(doc[m]) end
   doc.wins = doc.wins or {}
   local pr = {}
@@ -127,7 +144,7 @@ local function label(player, path) return player .. " · " .. path end
 -- Format a player's active reserve set as sorted item ids ("101, 202" or "—").
 local function activeText(map)
   local ids = {}
-  for id, on in pairs(map or {}) do if on then ids[#ids + 1] = tonumber(id) or id end end
+  for id, on in pairs(map or {}) do if val(on) then ids[#ids + 1] = tonumber(id) or id end end
   table.sort(ids)
   if #ids == 0 then return "—" end
   local out = {}
@@ -163,7 +180,7 @@ function S.diff(doc)
       conflict(name, "player", "class", mine.class, val(theirs.class), "class")
       local tw, mw = doc.wins[name] or {}, st.wins[name] or {}
       for _, f in ipairs(WIN_FIELDS) do
-        conflict(name, "wins", f, mw[f] or 0, tw[f] or 0, "wins " .. f)
+        conflict(name, "wins", f, val(mw[f]) or 0, val(tw[f]) or 0, "wins " .. f)
       end
       for _, m in ipairs({ "weeks", "spent" }) do
         local mm, tm = (st[m][name] or {}), (doc[m][name] or {})
@@ -174,7 +191,7 @@ function S.diff(doc)
         for id in pairs(seen) do ids[#ids + 1] = id end
         table.sort(ids)
         for _, id in ipairs(ids) do
-          conflict(name, m, id, mm[id] or 0, tm[id] or 0, m .. " item " .. id)
+          conflict(name, m, id, val(mm[id]) or 0, val(tm[id]) or 0, m .. " item " .. id)
         end
       end
       local ma, ta = activeText(st.active and st.active[name]), activeText(doc.active and doc.active[name])
@@ -216,33 +233,62 @@ function S.diff(doc)
                                         entry = doc.bis or {}, text = "BiS lists (all rows)" }
     end
     local mc, tc = PEL.Bis.cfg(), doc.bisCfg or {}
+    local normTc = { maxRank = val(tc.maxRank) or 3, bySpec = val(tc.bySpec) and true or false, gear = val(tc.gear) ~= false }
     local function cs(c) return "rank<=" .. tostring(c.maxRank) .. (c.bySpec and " by spec" or " by class") .. (c.gear == false and ", gear off" or ", gear on") end
-    if cs(mc) ~= cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }) then
+    if cs(mc) ~= cs(normTc) then
       d.conflicts[#d.conflicts + 1] = { player = "BiS settings", kind = "bisCfg", field = "bisCfg", mine = cs(mc),
-                                        theirs = cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }), entry = tc, text = "BiS settings" }
+                                        theirs = cs(normTc), entry = normTc, text = "BiS settings" }
     end
   end
-  -- Log entries missing here (matched on time, player, item and type) + void state diffs (matched with id).
-  local have, byId = {}, {}
-  local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
-  local function voidKey(e) return tostring(e.id or "") .. "|" .. sig(e) end
-  for _, e in ipairs(st.log) do
-    have[sig(e)] = true
-    byId[voidKey(e)] = e
+  -- Log entries missing here (matched by stable uid when present, else content signature
+  -- without cross-matching distinct uids) + void state diffs (independent of local id).
+  local function hasUid(e) return type(e.uid) == "string" and e.uid ~= "" end
+  local function isVoid(e) return val(e and e.void) and true or false end
+  local function entrySig(e)
+    if e.type == "adjust" then
+      return table.concat({ tostring(e.t), tostring(e.name), tostring(e.field), tostring(e.from), tostring(e.to), "adjust" }, "|")
+    end
+    return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|")
   end
-  for _, e in ipairs(doc.log or {}) do
-    local k = sig(e)
-    if not have[k] then
+  local byUid, bySig, used, matched = {}, {}, {}, {}
+  for _, e in ipairs(st.log) do
+    if hasUid(e) then byUid[e.uid] = e end
+    local k = entrySig(e)
+    bySig[k] = bySig[k] or {}
+    bySig[k][#bySig[k] + 1] = e
+  end
+  local incLog = doc.log or {}
+  for i, e in ipairs(incLog) do
+    if hasUid(e) and byUid[e.uid] and not used[byUid[e.uid]] then
+      matched[i] = byUid[e.uid]
+      used[byUid[e.uid]] = true
+    end
+  end
+  for i, e in ipairs(incLog) do
+    if not matched[i] then
+      local list = bySig[entrySig(e)]
+      if list then
+        for _, cand in ipairs(list) do
+          if not used[cand] and (not hasUid(e) or not hasUid(cand)) then
+            matched[i] = cand
+            used[cand] = true
+            break
+          end
+        end
+      end
+    end
+  end
+  for i, e in ipairs(incLog) do
+    local cur = matched[i]
+    if not cur then
       d.logAdds = d.logAdds + 1
     else
-      local vk = voidKey(e)
-      local cur = byId[vk]
-      if cur then
-        local mv, tv = cur.void and true or false, e.void and true or false
-        if mv ~= tv then
-          conflict(tostring(e.name or "award"), "void", vk, mv and "void" or "active", tv and "void" or "active",
-            "award " .. tostring(e.item or ""), { entry = cur, voidVal = tv })
-        end
+      local mv, tv = isVoid(cur), isVoid(e)
+      if mv ~= tv then
+        local k = entrySig(e)
+        local vk = hasUid(e) and e.uid or (tostring(cur.id or "") .. "|" .. k)
+        conflict(tostring(e.name or "award"), "void", vk, mv and "void" or "active", tv and "void" or "active",
+          "award " .. tostring(e.item or ""), { entry = cur, voidVal = tv })
       end
     end
   end
@@ -276,17 +322,17 @@ function S.addHistory(doc)
   for _, e in ipairs(PEL.db.history) do have[sig(e)] = true end
   for _, e in ipairs(PEL.state.log or {}) do if e.type == "win" then have[sig(e)] = true end end
   for _, e in ipairs(doc.log or {}) do
-    if e.type == "win" and not e.void and e.kind ~= "DE" and type(e.name) == "string" and tonumber(e.item) and not have[sig(e)] then
+    if e.type == "win" and not val(e.void) and e.kind ~= "DE" and type(e.name) == "string" and tonumber(e.item) and not have[sig(e)] then
       have[sig(e)] = true
       added = added + 1
       PEL.db.history[#PEL.db.history + 1] = { name = e.name, item = tonumber(e.item), t = tonumber(e.t), kind = e.kind }
     end
   end
   PEL:Audit("history_add", { from = doc.exportedBy, added = added })
-  PEL:Fire("DATA")
+  PEL:Fire("HISTORY")
   return true, added
 end
-function S.clearHistory() PEL.db.history = nil PEL:Fire("DATA") end
+function S.clearHistory() PEL.db.history = nil PEL:Fire("HISTORY") end
 function S.historyCount() return #((PEL.db and PEL.db.history) or {}) end
 
 function S.unresolved(d)
@@ -304,10 +350,10 @@ function S.apply(doc, d)
   for _, name in ipairs(d.new) do
     local p = doc.players[name]
     R.addPlayer(st, name, { class = val(p.class), spec = val(p.spec) })
-    for k, v in pairs(doc.wins[name] or {}) do st.wins[name][k] = v end
+    for k, v in pairs(doc.wins[name] or {}) do if v ~= U.null then st.wins[name][k] = v end end
     for _, m in ipairs(ITEM_MAPS) do
       st[m][name] = st[m][name] or {}
-      for id, v in pairs(doc[m][name] or {}) do st[m][name][id] = v end
+      for id, v in pairs(doc[m][name] or {}) do if v ~= U.null then st[m][name][id] = v end end
     end
   end
   local taken = 0
@@ -320,49 +366,93 @@ function S.apply(doc, d)
         st.active = st.active or {}
         st.counted = st.counted or {}
         local act, cnt = {}, {}
-        for id, on in pairs(c.entry or {}) do if on then act[id] = true end end
-        for id, on in pairs(c.counted or {}) do if on then cnt[id] = true end end
+        for id, on in pairs(c.entry or {}) do if on and on ~= U.null then act[id] = true end end
+        for id, on in pairs(c.counted or {}) do if on and on ~= U.null then cnt[id] = true end end
         for id in pairs(act) do cnt[id] = true end
         st.active[c.player] = act
         st.counted[c.player] = cnt
       elseif c.kind == "void" then
         if c.entry then c.entry.void = c.voidVal and true or nil end
       elseif c.kind == "bis" then
-        st.bis = c.entry
+        st.bis = stripNull(c.entry)
       elseif c.kind == "bisCfg" then
-        st.bisCfg = { maxRank = c.entry.maxRank or 3, bySpec = c.entry.bySpec and true or false, gear = c.entry.gear ~= false }
+        st.bisCfg = { maxRank = val(c.entry.maxRank) or 3, bySpec = val(c.entry.bySpec) and true or false, gear = val(c.entry.gear) ~= false }
       elseif c.kind == "prio" then
         st.prio = st.prio or {}
-        st.prio[c.field] = c.entry
+        st.prio[c.field] = stripNull(c.entry)
       elseif c.kind == "player" then
-        st.players[c.player][c.field] = c.theirs
+        st.players[c.player][c.field] = val(c.theirs)
       elseif c.kind == "wins" then
-        st.wins[c.player][c.field] = c.theirs
+        st.wins[c.player][c.field] = val(c.theirs) or 0
       else
         st[c.kind][c.player] = st[c.kind][c.player] or {}
-        st[c.kind][c.player][c.field] = (c.theirs ~= 0) and c.theirs or nil
+        local tv = val(c.theirs)
+        st[c.kind][c.player][c.field] = (tv and tv ~= 0) and tv or nil
       end
     end
   end
-  local have = {}
-  local function sig(e) return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|") end
-  for _, e in ipairs(st.log) do have[sig(e)] = true end
-  for _, e in ipairs(doc.log or {}) do
-    if not have[sig(e)] then
-      st.nextId = (st.nextId or 0) + 1
-      e.id = e.type == "win" and st.nextId or e.id
-      e.imported = true
-      st.log[#st.log + 1] = e
+  local function hasUid(e) return type(e.uid) == "string" and e.uid ~= "" end
+  local function entrySig(e)
+    if e.type == "adjust" then
+      return table.concat({ tostring(e.t), tostring(e.name), tostring(e.field), tostring(e.from), tostring(e.to), "adjust" }, "|")
+    end
+    return table.concat({ tostring(e.t), tostring(e.name), tostring(e.item), tostring(e.kind), tostring(e.type) }, "|")
+  end
+  local byUid, bySig, used, matched = {}, {}, {}, {}
+  for _, e in ipairs(st.log) do
+    if hasUid(e) then byUid[e.uid] = e end
+    local k = entrySig(e)
+    bySig[k] = bySig[k] or {}
+    bySig[k][#bySig[k] + 1] = e
+  end
+  local incLog = doc.log or {}
+  for i, e in ipairs(incLog) do
+    if hasUid(e) and byUid[e.uid] and not used[byUid[e.uid]] then
+      matched[i] = byUid[e.uid]
+      used[byUid[e.uid]] = true
     end
   end
+  for i, e in ipairs(incLog) do
+    if not matched[i] then
+      local list = bySig[entrySig(e)]
+      if list then
+        for _, cand in ipairs(list) do
+          if not used[cand] and (not hasUid(e) or not hasUid(cand)) then
+            matched[i] = cand
+            used[cand] = true
+            break
+          end
+        end
+      end
+    end
+  end
+  local logAdded = 0
+  for i, e in ipairs(incLog) do
+    if not matched[i] then
+      st.nextId = (st.nextId or 0) + 1
+      e.id = e.type == "win" and st.nextId or e.id
+      stripNull(e)
+      e.imported = true
+      st.log[#st.log + 1] = e
+      logAdded = logAdded + 1
+    end
+  end
+  local dropAdded = 0
   if PEL.Drops and PEL.Drops.merge then
-    PEL.Drops.merge(st, doc)
+    dropAdded = PEL.Drops.merge(st, doc) or 0
   else
     st.drops = st.drops or {}
   end
+  local appliedAdded = 0
   st.applied = st.applied or {}
-  for k, v in pairs(doc.applied or {}) do st.applied[k] = v end
+  for k, v in pairs(doc.applied or {}) do
+    if v ~= U.null and st.applied[k] ~= v then st.applied[k] = v appliedAdded = appliedAdded + 1 end
+  end
+  local didChange = (taken > 0 or #d.new > 0 or logAdded > 0 or dropAdded > 0 or appliedAdded > 0)
+  if didChange and tonumber(doc.rev) and tonumber(doc.rev) > (tonumber(st.rev) or 0) then
+    st.rev = tonumber(doc.rev)
+  end
   PEL:Audit("import", { from = doc.exportedBy, at = doc.exportedAt, newPlayers = #d.new, taken = taken, kept = #d.conflicts - taken, log = d.logAdds, drops = d.dropAdds })
-  PEL:Fire("DATA")
+  if didChange then PEL:Fire("DATA") end
   return true
 end

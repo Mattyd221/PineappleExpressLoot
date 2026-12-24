@@ -244,6 +244,67 @@ end
 Roll.session = nil
 local nextId = 0
 
+local ACTIVE_ROLL_TTL = 1800  -- 30 minutes: discard stale saved rolls across long logouts
+function Roll.saveSession()
+  if not PEL.db then return end
+  local s = Roll.session
+  if not s or s.awarded or s.direct then
+    PEL.db.activeRoll = nil
+    return
+  end
+  local interest, rolls, locked, worn, present = {}, {}, {}, {}, {}
+  for k, v in pairs(s.interest or {}) do interest[k] = v end
+  for k, r in pairs(s.rolls or {}) do rolls[k] = { value = r.value, min = r.min, max = r.max } end
+  for k, v in pairs(s.lockedChoice or {}) do locked[k] = v end
+  for k, w in pairs(s.worn or {}) do
+    local c = {}
+    for i, id in ipairs(w) do c[i] = id end
+    worn[k] = c
+  end
+  for i, n in ipairs(s.present or {}) do present[i] = n end
+  PEL.db.activeRoll = {
+    id = s.id,
+    item = s.item and {
+      id = s.item.id, name = s.item.name, link = s.item.link, quality = s.item.quality,
+      itemType = s.item.itemType, subType = s.item.subType, equipLoc = s.item.equipLoc,
+      icon = s.item.icon, category = s.item.category, loaded = s.item.loaded,
+    } or nil,
+    interest = interest, rolls = rolls, lockedChoice = locked, worn = worn, present = present,
+    startedAt = s.startedAt, seconds = s.seconds, closed = s.closed and true or false,
+    selected = s.selected, kind = s.kind, reason = s.reason,
+  }
+end
+
+function Roll.restoreSession()
+  local saved = PEL.db and PEL.db.activeRoll
+  if type(saved) ~= "table" or not saved.item or not saved.item.id then return false end
+  local now = time()
+  if saved.awarded or (now - (tonumber(saved.startedAt) or 0)) > ACTIVE_ROLL_TTL then
+    PEL.db.activeRoll = nil
+    return false
+  end
+  local remaining = (tonumber(saved.startedAt) or 0) + (tonumber(saved.seconds) or 30) - now
+  local expired = remaining <= 0
+  Roll.session = {
+    id = saved.id, item = saved.item,
+    interest = saved.interest or {}, rolls = saved.rolls or {},
+    lockedChoice = saved.lockedChoice or {}, worn = saved.worn or {},
+    present = saved.present or {},
+    startedAt = saved.startedAt, startedAtT = nil,
+    seconds = saved.seconds or 30,
+    closed = (saved.closed or expired) and true or false,
+    selected = saved.selected, kind = saved.kind, reason = saved.reason,
+  }
+  if not Roll.session.closed and C_Timer and C_Timer.After then
+    local sid = Roll.session.id
+    C_Timer.After(math.max(0.1, remaining), function()
+      if Roll.session and Roll.session.id == sid and not Roll.session.closed then Roll:Stop() end
+    end)
+  end
+  PEL:Fire("ROLL")
+  return true
+end
+
 function Roll.group()
   local names = {}
   local n = GetNumGroupMembers and GetNumGroupMembers() or 0
@@ -295,6 +356,10 @@ function Roll:GiveStaged(name, kind)
   local st = self.staged
   if not st or not name or name == "" then return false end
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
+  if (IsInGroup and IsInGroup()) and PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
+    PEL:Print("Only the master looter can award loot while in a group.")
+    return false
+  end
   if self.session and not self.session.awarded then PEL:Print("Finish the current roll first.") return false end
   local before = self.session
   nextId = nextId + 1
@@ -343,11 +408,30 @@ local function sendWinners(sid, itemId)
   if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
 end
 
+-- I'm the one handing out loot, the roll is over and I'm the winner, but nobody
+-- pressed Award. There is nothing to trade to myself, so this is easy to miss, and
+-- without an award the item stays in Raid Drops > Up next and no win is counted.
+function Roll:OwnWinPending()
+  local s = self.session
+  if not s or not s.closed or s.awarded then return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then return false end
+  local winner = self:Winner()
+  return winner ~= nil and U.samePlayer(winner, PEL:Me() or "")
+end
+local function remindOwnWin(s)
+  PEL:Print("You won " .. (s.item.link or s.item.name or "this item") .. ". Press Award to record it, or Cancel the roll, before you start the next one.")
+end
+
 function Roll:Start(itemOrLink, seconds)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can start a roll.") return false end
   local item = Roll.info(itemOrLink)
   if not item.id then PEL:Print("Could not read that item.") return false end
-  if self.session and not self.session.closed then self:Stop() end
+  local wasOpen = self.session and not self.session.closed
+  if wasOpen then self:Stop() end
+  if self:OwnWinPending() then
+    if not wasOpen then remindOwnWin(self.session) end   -- Stop has just said it
+    return false
+  end
   -- the master looter's own roll buttons are the ones this roll uses
   if PEL.ApplyMyRollButtons then pcall(PEL.ApplyMyRollButtons, PEL) end
   Roll.links = Roll.links or {}
@@ -379,6 +463,7 @@ function Roll:Start(itemOrLink, seconds)
     C_Timer.After(seconds, function() if Roll.session and Roll.session.id == sid and not Roll.session.closed then Roll:Stop() end end)
   end
   PEL:Audit("roll_start", { item = item.id, session = s.id })
+  Roll.saveSession()
   PEL:Fire("ROLL")
   return true
 end
@@ -435,6 +520,8 @@ function Roll:Stop()
   s.closed = true
   endLocal(s.id)
   PEL.Announce.rollEnd()
+  if self:OwnWinPending() then remindOwnWin(s) end
+  Roll.saveSession()
   PEL:Fire("ROLL")
 end
 
@@ -451,12 +538,14 @@ function Roll:SetKind(kind)
   local s = self.session
   if not s then return end
   if s.kind == kind then s.kind = nil else s.kind = kind end
+  Roll.saveSession()
   PEL:Fire("ROLL")
 end
 
 function Roll:Clear()
   if self.session then endLocal(self.session.id) end
   self.session = nil
+  Roll.saveSession()
   PEL:Fire("ROLL")
 end
 
@@ -607,6 +696,7 @@ function Roll:Select(name)
   local s = self.session
   if not s then return end
   if s.selected == name then s.selected = nil else s.selected = name end
+  Roll.saveSession()
   PEL:Fire("ROLL")
 end
 
@@ -727,6 +817,10 @@ end
 
 function Roll:Award(name, asDE)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can award.") return false end
+  if (IsInGroup and IsInGroup()) and PEL.Awards and PEL.Awards.canEdit and not PEL.Awards.canEdit() then
+    PEL:Print("Only the master looter can award loot while in a group.")
+    return false
+  end
   local s = self.session
   if not s then PEL:Print("No roll to award.") return false end
   asDE = asDE == "DE"
@@ -745,9 +839,8 @@ function Roll:Award(name, asDE)
   for _, st in ipairs(rows or {}) do for _, e in ipairs(st.entries) do if e.name == name then counts = st.counts end end end
   local offspec = (counts == "OS" and "OS") or (counts == "TM" and "TM") or false
   local plainMS = counts == "MS"
-  if s.direct and s.kind == "MS" then plainMS = true end
   if s.kind == "OS" then offspec, plainMS = "OS", false elseif s.kind == "TM" then offspec, plainMS = "TM", false
-  elseif s.kind == "MS" then offspec = false plainMS = plainMS or counts ~= nil end
+  elseif s.kind == "MS" then offspec = false plainMS = true end
   local kind
   if asDE then
     kind = "DE"   -- disenchanted: logged, but no win and no +1
@@ -757,13 +850,23 @@ function Roll:Award(name, asDE)
     kind = R.classifyWin(PEL.state, name, PEL.Prio:ItemFor(s.item.id, s.item.category, {}), offspec)
   end
 
-  -- hand it over: master loot if the loot window has it, otherwise a trade
+  -- hand it over: master loot if the loot window has it, otherwise self (already in ML bags) or a trade
   local how
   local slot = findLootSlot(s.item.id)
   local idx = slot and candidateIndex(slot, name)
   if slot and idx and GiveMasterLoot then
-    GiveMasterLoot(slot, idx)
+    if InCombatLockdown and InCombatLockdown() then
+      PEL:Print("Can't hand out master loot during combat. Wait for combat to end and press Award again.")
+      return false
+    end
+    local okGive, errGive = pcall(GiveMasterLoot, slot, idx)
+    if not okGive then
+      PEL:Print("Could not hand out master loot: " .. tostring(errGive))
+      return false
+    end
     how = "master loot"
+  elseif U.samePlayer(name, UnitName and UnitName("player") or "") then
+    how = "self"
   elseif PEL.Trade then
     PEL.Trade:Award(name, s.item.id, s.item.link)
     how = "trade"
@@ -773,12 +876,13 @@ function Roll:Award(name, asDE)
   if s.direct then note = "given without a roll" end
   if s.reason and s.reason ~= "" then note = (note and (note .. ". ") or "") .. s.reason end
   local rollInfo = s.rolls[name]
-  local entry = PEL.Awards:Add(name, s.item.id, kind, s.item.category, note)
-  -- keep every roll with the award, in ranking order, for Distribution > Roll history
-  if entry then entry.rolls = Roll.snapshot(s, rows) end
-  if entry and how == "master loot" then entry.given = "master loot" end
-  -- kept in the award itself so officers see "Waiting for trade" too
-  if entry and how == "trade" then entry.waiting = true end
+  local extra = {
+    rolls = Roll.snapshot(s, rows),
+    given = (how == "master loot" or how == "self") and how or nil,
+    waiting = (how == "trade") or nil,
+  }
+  local entry = PEL.Awards:Add(name, s.item.id, kind, s.item.category, note, extra)
+  if not entry then return false end
   if overridden then PEL:Audit("roll_override", { item = s.item.id, chosen = name, default = default }) end
   -- a button of its own (Biome, BiS...): say its name as well as what it counts as
   local choice = interestOf(s, name)
@@ -793,6 +897,7 @@ function Roll:Award(name, asDE)
   end
   s.closed = true
   s.awarded = name
+  Roll.saveSession()
   PEL:Fire("ROLL")
   -- show the result for a moment, then clear the window for the next item
   if C_Timer and C_Timer.After then
@@ -894,7 +999,7 @@ function Roll.isAuthorizedSender(sender)
   if not (IsInGroup and IsInGroup()) then return true end
   local fkey, key = U.fullKey(sender), U.key(sender)
   local offs = PEL.db and PEL.db.settings and PEL.db.settings.officers
-  if offs and (offs[fkey] or offs[key]) then return true end
+  if offs and (offs[fkey] or (not fkey:find(" ", 1, true) and offs[key])) then return true end
   if PEL.Live and PEL.Live.masterLooterName then
     local ml = PEL.Live.masterLooterName()
     if ml and U.samePlayer(ml, sender) then return true end
@@ -996,6 +1101,7 @@ function Roll:OnAddon(text, sender)
       local canon = rollName(sender, s)
       if R.isChoice(PEL.state.cfg, b) then
         if acceptChoice(s, canon, b) then
+          Roll.saveSession()
           self:QueuePlusOnes()
           PEL:Fire("ROLL")
         end
@@ -1063,6 +1169,7 @@ function Roll:OnSystem(msg)
   if s.rolls[canon] then return end   -- first roll counts
   s.rolls[canon] = { value = r.value, min = r.min, max = r.max }
   lockRoll(s, canon, r)
+  Roll.saveSession()
   self:QueuePlusOnes()
   PEL:Fire("ROLL")
 end
@@ -1228,6 +1335,9 @@ f:SetScript("OnEvent", function(_, event, a1, a2, a3, a4)
   if not PEL.db then return end
   if event == "CHAT_MSG_SYSTEM" then Roll:OnSystem(a1)
   elseif event == "CHAT_MSG_ADDON" then if not U.hidden(a1) and a1 == PREFIX then Roll:OnAddon(a2, a4) end
-  elseif event == "PLAYER_LOGIN" then Roll.hookAltClick() end
+  elseif event == "PLAYER_LOGIN" then
+    Roll.hookAltClick()
+    pcall(Roll.restoreSession)
+  end
   if event == "LOOT_OPENED" then Roll.hookAltClick() end
 end)
