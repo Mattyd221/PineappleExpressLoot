@@ -24,7 +24,7 @@ Hobby project, built for one guild's rules. It works with master loot only.
    `AddOns\PineappleExpressLoot\PineappleExpressLoot.toc`.
 3. Start the game (or restart it fully if it was running; a `/reload` won't load a new addon) and
    make sure Pineapple Express Loot is enabled in the AddOns list.
-4. Type `/pxl`, click the minimap button, or open Options > AddOns > Pineapple Express Loot.
+4. Type `/pel`, click the minimap button, or open Options > AddOns > Pineapple Express Loot.
 
 Everyone in the raid should run the same version: the roll popup, the roll buttons and live
 sharing all talk to each other over addon messages.
@@ -51,6 +51,7 @@ sharing all talk to each other over addon messages.
   decided, so raiders can see where they stand.
 - If the **master looter wins**, the Roll window opens with a gold bar asking them to press Award. The
   next roll waits until the win is awarded, cancelled or re-rolled.
+- A roll in progress **survives a `/reload`** by the master looter, for up to 30 minutes.
 - The master looter's **Roll window** suggests the winner and shows what each player wears in that slot
   and who hasn't rolled yet. They can pick someone else (logged as an override), and award by master
   loot or by trade. The winner gets the game's "You won" toast.
@@ -61,7 +62,8 @@ sharing all talk to each other over addon messages.
 ### Raid Drops
 - **Up next**: what dropped and hasn't been given out yet. Click an item to copy its name or Wowhead
   link and sim it before the roll.
-- **Lockouts**: every tracked raid drop by raid and boss, with who won it. Everyone can see it.
+- **Lockouts**: every tracked raid drop by raid and boss, with who won it. Everyone can see it. The boss
+  comes from the corpse the item was looted from.
 - Tracks epics and reserved items by default, recorded when the master looter opens the loot. Blues
   and greens can be added in Settings > Master looter.
 
@@ -87,6 +89,9 @@ sharing all talk to each other over addon messages.
 ### Distribution and trades
 - Award log with roll history for every item (every roll, not just the winner's), last wins and
   plus ones.
+- **Sorting**: click a column heading to sort by date, player, item and more, and click again to reverse
+  it. Works in Distribution, Up next, Reserves and Tradable now. Last wins sorts by name or newest win.
+- In a group, only the master looter can record or change awards. Outside a group, officers can.
 - **Trades**: awarded items queue for trade, the trade window fills itself, and completed trades
   are detected, including manual ones and items passed on by the winner.
 - **Loot timers**: a compact window listing tradable loot with its trade time left (up to 4 hours),
@@ -118,7 +123,7 @@ list.
 
 | Command | What it does |
 |---|---|
-| `/pxl` | Open or close the window |
+| `/pel`, `/420`, `/dn`, `/pxl` or `/pl` | Open or close the window. The commands below work with any of them |
 | `/pxl roll` | Roll window |
 | `/pxl popup` | Bring back the current roll's popup after it closed |
 | `/pxl autoroll` | Your auto roll list |
@@ -166,8 +171,8 @@ Website tests: `cd web && npm test`.
 
 ## Credits
 
-- **[Mattyd221](https://github.com/Mattyd221)** (Zipperz): collaborator. Raid Drops, the Trades > Mismatches
-  fixes and the checks on who can start rolls.
+- **[Mattyd221](https://github.com/Mattyd221)** (Zipperz): collaborator. Raid Drops and its boss names, the Trades > Mismatches
+  fixes, the version check, crash recovery and data safety, and the checks on who can start rolls.
 - [LibDeflate](https://github.com/SafeteeWoW/LibDeflate) by Haoqian He, zlib licence
   (`Libs/LibDeflate/LICENSE.txt`).
 - LibStub, public domain.
