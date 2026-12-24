@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.31 (December 2026)
+
+- **/pel and /420** open the main window too, the same as /pxl. They take the same extras, such as /pel roll.
+- **Sort almost any list:** click a column heading to sort by it, for example by date, player, item or boss. Click it again to turn the order around. A small arrow shows which one is in use, and each list remembers it.
+- **Where it works:** Distribution (All Awards, Totals, Roll History, Plus Ones, Versions), Raid Drops > Up Next, Reserves (By Player, By Item, Roster), Trades > Tradable Now and Prio > Manual.
+- **Last Wins** has "Sort by" buttons: by player name, or whoever won something most recently on top.
+- **Plus Ones:** rows stay put while you click - and +, so a second click can't land on somebody else.
+
 ## 1.0.30 (December 2026)
 
 No new files this time, so a /reload is enough. Works alongside 1.0.29 in the same raid, but everyone should update.

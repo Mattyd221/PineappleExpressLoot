@@ -362,7 +362,7 @@ local REMOVED = {
   spec = "Specs only mattered for BiS prio, which is off.", gear = "That debugging command was removed.",
 }
 local HELP = {
-  "/pxl   open or close the window (/pl works too)",
+  "/pxl   open or close the window (/pel, /pl and /420 work too)",
   "/pxl roll || reserves || loot || trades || timers || autoloot || settings   open that section in its own window",
   "/pxl class <player> <class>   officers: fix a player's class",
   "/pxl missing   post in raid who hasn't reserved yet",
@@ -378,6 +378,8 @@ PEL.SLASH_HELP = HELP
 
 SLASH_PINEAPPLELOOT1 = "/pxl"
 SLASH_PINEAPPLELOOT2 = "/pl"
+SLASH_PINEAPPLELOOT3 = "/pel"
+SLASH_PINEAPPLELOOT4 = "/420"
 SlashCmdList["PINEAPPLELOOT"] = function(msg)
   local cmd, rest = (msg or ""):match("^(%S*)%s*(.-)$")
   cmd = cmd:lower()

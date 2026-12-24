@@ -478,6 +478,7 @@ do
   check("award command points to the window", said and said:find("All awards") ~= nil)
   SlashCmdList["PINEAPPLELOOT"]("nonsense")
   check("unknown command prints help", said == PEL.SLASH_HELP[#PEL.SLASH_HELP])
+  check("31: /pel and /420 are commands", SLASH_PINEAPPLELOOT3 == "/pel" and SLASH_PINEAPPLELOOT4 == "/420")
   PEL.Print = oldP
   realprint("roster: " .. pass .. " passed, " .. fail .. " failed")
 end
@@ -3273,6 +3274,33 @@ do
     V.send, V.last, PEL.db.roleOverride = savedSend, savedLast, savedRole
   end)
   if not okVer then realprint("version check: " .. tostring(errVer)) fail = fail + 1 end
+end
+
+-- 1.0.31: Distribution lists sort by any column, and remember it
+do
+  local UIx, savedSt, savedUi = PEL.UI, PEL.state, PEL.db.ui
+  local ok, err = pcall(function()
+    PEL.db.ui = {}
+    PEL.state = { players = {}, log = {
+      { type = "win", id = 1, name = "Zoid", item = 1, kind = "MS", t = 300 }, { type = "win", id = 2, name = "alice", item = 2, kind = "OS", t = 100, weeks = 4 },
+      { type = "win", id = 3, name = "Bob", item = 3, kind = "MS", t = 200 }, { type = "win", id = 4, name = "Bob", item = 4, kind = "MS", t = 400 },
+      { type = "win", id = 5, name = "Gone", item = 5, kind = "MS", t = 500, void = true } } }
+    local function ids() local o = {} for _, e in ipairs(UIx.sortedAwards("t")) do o[#o + 1] = e.id end return table.concat(o, ",") end
+    check("31: newest first until something is picked", ids() == "4,1,3,2", ids())
+    UIx.setSort("t", "player", false)
+    check("31: by player, whatever the case, newest first within a player", ids() == "2,4,3,1", ids())
+    UIx.setSort("t", "player", true)
+    check("31: Z-A", ids() == "1,4,3,2", ids())
+    UIx.setSort("t", "date", false)
+    check("31: oldest first", ids() == "2,3,1,4", ids())
+    UIx.setSort("t", "weeks", true)
+    check("31: most weeks first", ids():sub(1, 1) == "2", ids())
+    UIx.setSort("t", "gone", true)
+    check("31: an unknown saved choice falls back to the date", ids() == "4,1,3,2", ids())
+    check("31: each list keeps its own order", UIx.sortOf("other", "date", true) == "date" and PEL.db.ui.sort.t.key == "gone")
+  end)
+  PEL.state, PEL.db.ui = savedSt, savedUi
+  if not ok then realprint("sort: " .. tostring(err)) fail = fail + 1 end
 end
 
 -- WS5: RefreshAll() coalescing, event scoping, and retryQuality() visibility guard

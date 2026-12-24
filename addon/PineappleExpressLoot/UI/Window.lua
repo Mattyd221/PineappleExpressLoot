@@ -678,6 +678,33 @@ local function plainText(s)
   return (tostring(s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
 end
 
+-- Sorting: the choice for each list is kept in db.ui.sort[list] = { key, desc }.
+function UI.sortOf(name, key, desc)
+  local s = PEL.db and PEL.db.ui and PEL.db.ui.sort and PEL.db.ui.sort[name]
+  if type(s) == "table" and s.key then return s.key, s.desc and true or false end
+  return key, desc
+end
+-- No key: back to the order the list opens with.
+function UI.setSort(name, key, desc)
+  PEL.db.ui = PEL.db.ui or {}
+  PEL.db.ui.sort = PEL.db.ui.sort or {}
+  PEL.db.ui.sort[name] = key and { key = key, desc = desc and true or false } or nil
+  PEL:Fire("SORT", name)
+end
+-- Sort by value(x); equal values keep the order they came in, and nil goes last both ways.
+function UI.sortBy(items, value, desc)
+  local v, at = {}, {}
+  for i, x in ipairs(items) do v[x], at[x] = value(x), i end
+  table.sort(items, function(a, b)
+    if v[a] ~= v[b] then
+      if v[a] == nil or v[b] == nil then return v[b] == nil end
+      if desc then return v[a] > v[b] end
+      return v[a] < v[b]
+    end
+    return at[a] < at[b]
+  end)
+  return items
+end
 local function newList(parent, cols, bottom, opts)
   opts = opts or {}
   -- compact: every list is about a quarter shorter per row than its screen asked for
@@ -703,6 +730,66 @@ local function newList(parent, cols, bottom, opts)
     h:SetWordWrap(false)
     setFont(h, 11, true)
     h:SetText(col[1])
+    list.heads = list.heads or {}
+    list.heads[#list.heads + 1] = { text = h, col = col }
+  end
+  -- Column headings that sort: keys[i] = { key, first click is descending }. The one in
+  -- use is gold with a small arrow; clicking it again turns the order around.
+  -- list:Order(items, value) puts the page's items in that order: value(item, key).
+  function list:Sortable(name, keys, key0, desc0)
+    local hasDefault = false
+    for i in ipairs(cols) do if keys[i] and keys[i][1] == key0 then hasDefault = true end end
+    function self:Order(items, value)
+      self.paintSort()
+      local key, desc = UI.sortOf(name, key0, desc0)
+      local known
+      for i in ipairs(cols) do if keys[i] and keys[i][1] == key then known = true end end
+      if known then UI.sortBy(items, function(x) return value(x, key) end, desc) end
+      return items
+    end
+    self.paintSort = function()
+      local key, desc = UI.sortOf(name, key0, desc0)
+      for i, hd in ipairs(self.heads) do
+        if hd.btn then
+          local on = keys[i][1] == key
+          local c = on and C.gold or C.muted
+          hd.text:SetTextColor(c[1], c[2], c[3])
+          for k, t in ipairs(hd.arrow) do
+            t:SetShown(on)
+            t:SetWidth(desc and (9 - k * 2) or (k * 2 - 1))   -- points down for Z-A and newest first
+          end
+        end
+      end
+    end
+    for i, hd in ipairs(self.heads) do
+      if keys[i] then
+        local w = math.min(hd.col[3], math.floor(textWidth(hd.text, hd.col[1]) + 18))
+        local b = CreateFrame("Button", nil, card)
+        b:SetHeight(24)
+        b:SetWidth(w)
+        if hd.col[4] == "CENTER" then b:SetPoint("TOP", hd.text, "TOP", 0, 7) else b:SetPoint("TOPLEFT", hd.text, "TOPLEFT", 0, 7) end
+        hd.btn, hd.arrow = b, {}
+        for k = 1, 4 do
+          local t = b:CreateTexture(nil, "ARTWORK")
+          t:SetPoint("CENTER", b, "RIGHT", -5, 3 - k)
+          t:SetHeight(1)
+          setColor(t, C.gold)
+          hd.arrow[k] = t
+        end
+        b:SetScript("OnEnter", function() hd.text:SetTextColor(C.text[1], C.text[2], C.text[3]) end)
+        b:SetScript("OnLeave", function() list.paintSort() end)
+        b:SetScript("OnClick", function()
+          local key, desc = UI.sortOf(name, key0, desc0)
+          local first = keys[i][2] and true or false
+          if key ~= keys[i][1] then key, desc = keys[i][1], first
+          elseif desc == first or hasDefault then desc = not desc
+          else key = nil end   -- third click: the list's own order, which no heading stands for
+          UI.setSort(name, key, desc)
+          list.paintSort()
+        end)
+      end
+    end
+    self.paintSort()
   end
   local hdrLine = card:CreateTexture(nil, "ARTWORK")
   hdrLine:SetPoint("TOPLEFT", 1, -25)
@@ -1344,6 +1431,19 @@ local function dateText(t) return t and date("%b %d", t) or "—" end
 local function kindText(k)
   return ({ RESERVE = "Reserve", MS = "MS", OS = "OS", TM = "TM", DE = "Disenchant" })[k] or tostring(k)
 end
+
+local AWARD_VALUE = {
+  item = function(e) return itemName(e.item):lower() end,
+  player = function(e) return tostring(e.name or ""):lower() end,
+  kind = function(e) return kindText(e.kind):lower() end,
+  weeks = function(e) return tonumber(e.weeks) or 0 end,
+  date = function(e) return tonumber(e.t) or 0 end,
+}
+-- Awards in the order picked for that list (newest first until something is picked).
+function UI.sortedAwards(name)
+  local key, desc = UI.sortOf(name, "date", true)
+  return UI.sortBy(PEL.Awards:Entries(), AWARD_VALUE[key] or AWARD_VALUE.date, desc)
+end
 -- Everyone an item can go to: the group first, then the rest of the roster.
 function UI.playerOptions(current)
   local out, seen = {}, {}
@@ -1453,6 +1553,7 @@ B["reserves/By player"] = function(p)
   holder:SetPoint("TOPLEFT", 0, 0)
   holder:SetPoint("BOTTOMRIGHT", -(RIGHT_W + 16), 0)
   local list = newList(holder, { { "Player", 0, 130 }, { "Reserve 1", 130, 175 }, { "Reserve 2", 305, 180 } }, 0, { rowH = 64 })
+  list:Sortable("byplayer", { { "name" }, { "1" }, { "2" } }, "name")
   local data = {}
 
   -- right: stacks
@@ -1551,7 +1652,12 @@ B["reserves/By player"] = function(p)
   return function()
     local rows, d = {}, {}
     local counts = {}
-    for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
+    local names = list:Order(U.sortedKeys(PEL.state.players), function(n, key)
+      if key == "name" then return n:lower() end
+      local id = activeItems(n)[tonumber(key)]
+      return id and itemName(id):lower() or nil
+    end)
+    for _, name in ipairs(names) do
       local pl = PEL.state.players[name]
       local ids = activeItems(name)
       local me = PEL.db.settings.prefs.highlightMine ~= false and PEL:Canonical(UnitName("player")) == name
@@ -1603,6 +1709,17 @@ B["dist/Last wins"] = function(p)
   hWon:SetPoint("TOPLEFT", NAME_W + 16, -13)
   setFont(hWon, 12, true)
   hWon:SetText("Won (newest first)")
+  -- players by name, or whoever won something most recently on top
+  local sortBtns = {}
+  for i, o in ipairs({ { "date", "Newest win", 92 }, { "name", "Name", 60 } }) do
+    local b = button(card, o[2], o[3], 20, function() UI.setSort("lastwins", o[1], o[1] == "date") end)
+    setFont(b.text, 11, true)
+    if i == 1 then b:SetPoint("TOPRIGHT", -12, -8) else b:SetPoint("RIGHT", sortBtns.date, "LEFT", -6, 0) end
+    sortBtns[o[1]] = b
+  end
+  local sl = label(card, 12, C.muted)
+  sl:SetPoint("RIGHT", sortBtns.name, "LEFT", -10, 0)
+  sl:SetText("Sort by")
   hline(card, C.rowLine, -37)
   local sf = CreateFrame("ScrollFrame", nil, card)
   sf:SetPoint("TOPLEFT", 1, -26)
@@ -1675,6 +1792,9 @@ B["dist/Last wins"] = function(p)
       table.insert(byPlayer[e.name], e)
     end
     table.sort(order)
+    local by = UI.sortOf("lastwins", "name", false)
+    if by == "date" then UI.sortBy(order, function(n) return byPlayer[n][1].t or 0 end, true) end
+    for k, b in pairs(sortBtns) do b.tone = (k == by) and "active" or nil b:Enable() end
     for i, name in ipairs(order) do
       local r = pool[i] or makeRow(i)
       pool[i] = r
@@ -1722,6 +1842,7 @@ B["dist/Roll history"] = function(p)
   left:SetWidth(410)
   -- Winner moved left and Date widened: in game the date was cut off (Dec 22)
   local awards = newList(left, { { "Item", 0, 175 }, { "Winner", 180, 120 }, { "Date", 310, 80 } }, 0, { rowH = 44, icon = true })
+  awards:Sortable("rollhistory", { { "item" }, { "player" }, { "date", true } }, "date", true)
   local right = CreateFrame("Frame", nil, p)
   right:SetPoint("TOPLEFT", left, "TOPRIGHT", 12, 0)
   right:SetPoint("BOTTOMRIGHT", 0, 34)
@@ -1734,8 +1855,9 @@ B["dist/Roll history"] = function(p)
 
   local function refresh()
     shown = {}
+    awards.paintSort()
     local rows = {}
-    for _, e in ipairs(PEL.Awards:Entries()) do
+    for _, e in ipairs(UI.sortedAwards("rollhistory")) do
       if type(e.rolls) == "table" and #e.rolls > 0 then
         shown[#shown + 1] = e
         if selected == nil then selected = e.id end
@@ -1787,6 +1909,11 @@ B["dist/All awards"] = function(p)
   for i, k in ipairs(SUM_KINDS) do sumCols[#sumCols + 1] = { k[2], 220 + (i - 1) * 90, 70, "CENTER" } end
   sumCols[#sumCols + 1] = { "Total", 220 + #SUM_KINDS * 90, 70, "CENTER" }
   local sumList = newList(holder, sumCols, 0, { rowH = 40 })
+  list:Sortable("awards", { { "item" }, { "player" }, { "kind" }, { "weeks", true }, { "date", true } }, "date", true)
+  local sumKeys = { { "name" } }
+  for _, k in ipairs(SUM_KINDS) do sumKeys[#sumKeys + 1] = { k[1], true } end
+  sumKeys[#sumKeys + 1] = { "total", true }
+  sumList:Sortable("totals", sumKeys, "total", true)
 
   -- filter chips
   local fl = label(p, 13, C.muted)
@@ -1814,7 +1941,7 @@ B["dist/All awards"] = function(p)
   clearAll.text:SetTextColor(C.red[1], C.red[2], C.red[3])
 
   local foot = label(p, 12, C.muted)
-  foot:SetText("To change who won something, click the winner's name. Winning a reserve uses up its weeks but keeps them in history. Every edit is logged with who changed it.")
+  foot:SetText("Click a column heading to sort. To change who won something, click the winner's name. Winning a reserve uses up its weeks. Every edit is logged.")
 
   -- editing card
   local card = box(p, C.bg, C.outer)
@@ -1942,10 +2069,10 @@ B["dist/All awards"] = function(p)
         t[e.kind] = (t[e.kind] or 0) + 1
         t.total = t.total + 1
       end
-      table.sort(names, function(a, b)
-        if by[a].total ~= by[b].total then return by[a].total > by[b].total end
-        return a < b
-      end)
+      sumList.paintSort()
+      table.sort(names)
+      local skey, sdesc = UI.sortOf("totals", "total", true)
+      UI.sortBy(names, function(n) if skey == "name" then return n:lower() end return by[n][skey] or 0 end, sdesc)
       local srows = {}
       for _, n in ipairs(names) do
         local pl = PEL.state.players[n]
@@ -1962,8 +2089,9 @@ B["dist/All awards"] = function(p)
       return
     end
     list.card:Show() sumList.card:Hide()
+    list.paintSort()
     local rows = {}
-    for _, e in ipairs(PEL.Awards:Entries()) do
+    for _, e in ipairs(UI.sortedAwards("awards")) do
       local kindOk = filter == "All" or (filter == "Reserve" and e.kind == "RESERVE") or (filter == e.kind)
       if kindOk then
         local pl = PEL.state.players[e.name]
@@ -1996,6 +2124,12 @@ B["dist/Plus ones"] = function(p)
       { key = "wm", x = 370, w = 32 }, { key = "wp", x = 442, w = 32 },
       { key = "om", x = 540, w = 32 }, { key = "op", x = 612, w = 32 },
       { key = "rs", x = -16, w = 110, right = true } } })
+  list:Sortable("plusones", { { "name" }, { "armor", true }, nil, { "weapon", true }, nil, { "os", true } }, "name")
+  -- After a - or + the rows stay where they are until you sort again or come back to
+  -- this page, so a second click can't land on somebody else.
+  local frozen
+  PEL:On("SORT", function(name) if name == "plusones" then frozen = nil end end)
+  holder:SetScript("OnShow", function() frozen = nil end)
   local reset = box(p, C.bg, C.redEdge)
   reset:SetPoint("BOTTOMLEFT", 0, 0)
   reset:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -2021,9 +2155,25 @@ B["dist/Plus ones"] = function(p)
     holder:SetPoint("BOTTOMRIGHT", 0, officer and 96 or 0)
     reset:SetShown(officer)
     local rows = {}
-    for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
+    local FIELD = { armor = "msArmor", weapon = "msWeapon", os = "os" }
+    local names = U.sortedKeys(PEL.state.players)
+    if frozen then
+      list.paintSort()
+      UI.sortBy(names, function(n) return frozen[n] end)
+    else
+      list:Order(names, function(n, key)
+        if key == "name" then return n:lower() end
+        return (PEL.state.wins[n] or {})[FIELD[key]] or 0
+      end)
+    end
+    for _, name in ipairs(names) do
       local pl, w0 = PEL.state.players[name], PEL.state.wins[name] or {}
-      local function adj(field, d) return function() PEL.Awards:AdjustPlusOne(name, field, d) end end
+      local function adj(field, d)
+        return function()
+          if not frozen then frozen = {} for i, n in ipairs(names) do frozen[n] = i end end
+          PEL.Awards:AdjustPlusOne(name, field, d)
+        end
+      end
       local a, wp, os = w0.msArmor or 0, w0.msWeapon or 0, w0.os or 0
       local function num(n) return (n > 0 and hex(C.gold) or "") .. n .. (n > 0 and "|r" or "") end
       local row = { classColor(pl.class) .. name .. "|r", "", num(a), "", num(wp), "", num(os) }
@@ -2323,6 +2473,7 @@ B["dist/Versions"] = function(p)
   holder:SetPoint("TOPLEFT", 0, -68)
   holder:SetPoint("BOTTOMRIGHT", 0, 0)
   local list = newList(holder, { { "Player", 0, 220 }, { "Version", 220, 140 }, { "Status", 360, 260 } }, 0)
+  list:Sortable("versions", { { "name" }, { "version", true }, { "status" } }, "status")
 
   local STATUS_META = {
     ok       = { text = "Up to date",  chip = "green", col = C.green },
@@ -2355,6 +2506,15 @@ B["dist/Versions"] = function(p)
     if sum.offline > 0 then parts[#parts + 1] = sum.offline .. " offline" end
     summary:SetText(table.concat(parts, "  \194\183  "))
 
+    local place = {}   -- they come in status order: outdated first
+    for i, r in ipairs(rows) do place[r] = place[rows[i - 1]] and rows[i - 1].status == r.status and place[rows[i - 1]] or i end
+    list:Order(rows, function(r, key)
+      if key == "name" then return tostring(r.name or ""):lower() end
+      if key == "status" then return place[r] end
+      if not r.version then return nil end
+      local a, b, c = r.version:match("^(%d+)%.?(%d*)%.?(%d*)")
+      return (tonumber(a) or 0) * 1e6 + (tonumber(b) or 0) * 1e3 + (tonumber(c) or 0)
+    end)
     local out = {}
     for _, r in ipairs(rows) do
       local meta = STATUS_META[r.status] or STATUS_META.missing
@@ -2494,6 +2654,7 @@ B["prio/Manual"] = function(p)
   box:SetPoint("TOPLEFT", -14, -214)
   box:SetPoint("BOTTOMRIGHT", 14, 0)
   local list = newList(box, { { "Item", 0, 240 }, { "Priority", 240, 420 } })
+  list:Sortable("prio", { { "item" } }, "id")
 
   local parsed
   local function doCheck()
@@ -2546,6 +2707,7 @@ B["prio/Manual"] = function(p)
     local ids = {}
     for id in pairs(PEL.Prio.store()) do ids[#ids + 1] = id end
     table.sort(ids)
+    list:Order(ids, function(id) return itemName(id):lower() end)
     for _, id in ipairs(ids) do rows[#rows + 1] = { itemName(id), PEL.Prio.format(PEL.state.prio[id]), item = id } end
     if #rows == 0 then rows[1] = { hex(C.muted) .. "No prio loaded yet.|r" } end
     list:Set(rows)
@@ -3053,6 +3215,7 @@ B["drops/Up next"] = function(p)
   holder:SetPoint("BOTTOMRIGHT", 0, 66)
   local list = newList(holder, { { "Item", 0, 270 }, { "From", 282, 130 }, { "Slot", 420, 90 }, { "Your reserve", 516, 90 }, { "Where", 612, 150 } }, 0,
     { rowH = 40, icon = true, tipAnchor = "ANCHOR_CURSOR" })
+  list:Sortable("upnext", { { "item" }, { "boss" }, { "slot" }, { "weeks", true }, { "left" } }, "newest")
   local shown, picked, copyName, copyLink = {}, nil, "", ""
 
   -- read-only boxes: typing puts the text back, a click selects it all
@@ -3084,6 +3247,14 @@ B["drops/Up next"] = function(p)
     local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
     shown = Drops.upNext(st.drops, st.log, held, time(), st.trades)
     local mine = st.active and st.active[PEL:Me()] or {}
+    list:Order(shown, function(d, key)
+      if key == "item" then return itemName(d.item, true):lower() end
+      if key == "boss" then return tostring(d.boss or "Trash"):lower() end
+      if key == "weeks" then return mine[d.item] and math.max(PEL.Rules.weeksFor(st, PEL:Me(), d.item), 1) or nil end
+      if key == "left" then return d.status == "held" and (d.left or 0) or nil end
+      local loc = PEL.Roll.info(d.item, true).equipLoc
+      return loc and loc ~= "" and tostring(_G[loc] or loc):lower() or nil
+    end)
     local rows, still = {}, false
     for _, d in ipairs(shown) do
       if picked == d.item then still = true end
@@ -3140,6 +3311,7 @@ B["reserves/Roster"] = function(p)
   local holder = CreateFrame("Frame", nil, p)
   local list = newList(holder, { { "Player", 0, 220 }, { "Class", 220, 140 }, { "Reserves", 360, 90 } }, 0,
     { buttons = { { key = "edit", x = -16, w = 56, right = true } } })
+  list:Sortable("roster", { { "name" }, { "class" }, { "count", true } }, "name")
   local count = label(p, 12, C.muted)
   count:SetPoint("TOPLEFT", 0, -10)
   local addBtn = button(p, "Add player", 100, 26, function() adding = true editing = nil PEL:Fire("DATA") end)
@@ -3297,7 +3469,13 @@ B["reserves/Roster"] = function(p)
     shownFor = target
     if not open then closeMenu() end
     local rows, n = {}, 0
-    for _, name in ipairs(U.sortedKeys(PEL.state.players)) do
+    local names = list:Order(U.sortedKeys(PEL.state.players), function(nm, key)
+      if key == "name" then return nm:lower() end
+      if key == "count" then return #activeItems(nm) end
+      local c = PEL.state.players[nm].class
+      return c and c ~= "" and c:lower() or nil
+    end)
+    for _, name in ipairs(names) do
       local pl = PEL.state.players[name]
       n = n + 1
       local row = {
@@ -3321,6 +3499,7 @@ B["reserves/By item"] = function(p)
   holder:SetPoint("BOTTOMRIGHT", 0, 34)
   local list = newList(holder, { { "Item", 0, 270 }, { "Reserves", 270, 70 }, { "Reserved by (most weeks first)", 340, 440 } }, 0,
     { rowH = 70, icon = true })
+  list:Sortable("byitem", { { "item" }, { "count", true } }, "count", true)
   local note = label(p, 12, C.muted)
   note:SetPoint("BOTTOMLEFT", 0, 6)
   note:SetText("Click an item to see its prio classes and who would roll first.")
@@ -3339,6 +3518,7 @@ B["reserves/By item"] = function(p)
       if #byItem[a] ~= #byItem[b] then return #byItem[a] > #byItem[b] end
       return a < b
     end)
+    list:Order(ids, function(id, key) return key == "item" and itemName(id):lower() or #byItem[id] end)
     local rows = {}
     for _, id in ipairs(ids) do
       local names = byItem[id]
@@ -3802,6 +3982,7 @@ B["trades/Tradable now"] = function(p)
   holder:SetPoint("TOPLEFT", 0, 0)
   holder:SetPoint("BOTTOMRIGHT", 0, 44)
   local list = newList(holder, { { "Item", 0, 270 }, { "Held by", 270, 130 }, { "Awarded to", 400, 170 }, { "Trade time left", 580, 140 } }, 0, { rowH = 52, icon = true })
+  list:Sortable("tradable", { { "item" }, nil, { "who" }, { "left" } }, "bags")
   local note = label(p, 12, C.muted)
   note:SetPoint("BOTTOMLEFT", 0, 6)
   note:SetWidth(760)
@@ -3822,14 +4003,16 @@ B["trades/Tradable now"] = function(p)
     end
     for _, it in ipairs(source) do
       if it.left then
-        local who = hex(C.muted) .. "Not awarded|r"
+        local who, winner = hex(C.muted) .. "Not awarded|r", nil
         for _, e in ipairs(tonight()) do
-          if e.item == it.itemId then who = classColor(PEL.state.players[e.name] and PEL.state.players[e.name].class) .. e.name .. "|r" .. (e.given and ("  " .. hex(C.muted) .. "traded|r") or "") break end
+          if e.item == it.itemId then winner = e.name who = classColor(PEL.state.players[e.name] and PEL.state.players[e.name].class) .. e.name .. "|r" .. (e.given and ("  " .. hex(C.muted) .. "traded|r") or "") break end
         end
         local ck = it.left < 900 and "red" or (it.left < 3600 and "gold" or "green")
-        rows[#rows + 1] = { it.link or itemLabel(it.itemId), me, who, { chip = ck, text = PEL.Bags.timeText(math.floor(it.left)) .. " left" }, item = it.link or it.itemId }
+        rows[#rows + 1] = { it.link or itemLabel(it.itemId), me, who, { chip = ck, text = PEL.Bags.timeText(math.floor(it.left)) .. " left" }, item = it.link or it.itemId,
+                            by = { item = itemName(it.itemId):lower(), who = winner and winner:lower() or nil, left = it.left } }
       end
     end
+    list:Order(rows, function(row, key) return row.by[key] end)
     if #rows == 0 then rows[1] = { hex(C.muted) .. "Nothing in your bags has a trade timer.|r" } end
     list:Set(rows)
   end
@@ -5461,6 +5644,7 @@ function UI:Build()
   PEL:On("PREFS", function() UI:ScheduleRefresh(0.05) end)
   PEL:On("HISTORY", function() UI:ScheduleRefresh(0.05, "dist", "Sync") end)
   PEL:On("AWARDS", function() UI:ScheduleRefresh(0.05, "dist") end)
+  PEL:On("SORT", function() UI:ScheduleRefresh(0.01) end)
   PEL:On("ITEMINFO", function() UI:ScheduleRefresh(0.15) end)
   PEL:On("ROLE", function() UI:RefreshAll() end)
   PEL:On("ROLL", function() UI:UpdateRollPill() end)

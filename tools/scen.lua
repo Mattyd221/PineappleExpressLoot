@@ -74,6 +74,15 @@ dofile(base .. "UI/Window.lua")
 if screen:match("^popup") then dofile(base .. "UI/Popup.lua") end
 PEL.db.roleOverride = "officer"
 INVTYPE_NECK = "Neck"
+-- any screen + "@list:key" or "@list:-key": opened with that list sorted (- = descending)
+do
+  local plain, list, neg, key = screen:match("^(.-)@(%w+):(%-?)(%w+)$")
+  if plain then
+    screen = plain
+    PEL.db.ui = PEL.db.ui or {}
+    PEL.db.ui.sort = { [list] = { key = key, desc = neg == "-" } }
+  end
+end
 local sec, tab = screen:match("^(.-)/(.+)$")
 if sec == "syncml" then
   IsInGroup = function() return true end

@@ -2,7 +2,7 @@ Pineapple Express Loot - commands (Dec 23, 2026)
 ================================================
 
 Everyday
-  /pxl  (or /pl)          Open or close the window.
+  /pxl                    Open or close the window. /pel, /420 and /pl do the same.
   /pxl roll               Roll window (pop-out).
   /pxl popup              Bring back the current roll's popup after it closed.
   /pxl autoroll           Your auto roll list.

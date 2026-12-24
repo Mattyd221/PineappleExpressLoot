@@ -2,6 +2,13 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.31", date = "December 2026", items = {
+    "|cffffffff/pel and /420|r open the main window too, the same as /pxl. They take the same extras, such as /pel roll.",
+    "|cffffffffSort almost any list:|r click a column heading to sort by it, for example by date, player, item or boss. Click it again to turn the order around. A small arrow shows which one is in use, and each list remembers it.",
+    "|cffffffffWhere it works:|r Distribution (All Awards, Totals, Roll History, Plus Ones, Versions), Raid Drops > Up Next, Reserves (By Player, By Item, Roster), Trades > Tradable Now and Prio > Manual.",
+    "|cffffffffLast Wins|r has \"Sort by\" buttons: by player name, or whoever won something most recently on top.",
+    "|cffffffffPlus Ones:|r rows stay put while you click - and +, so a second click can't land on somebody else.",
+  } },
   { version = "1.0.30", date = "December 2026", items = {
     "|cffffffffMaster looter, if you win, press Award:|r when you win your own roll, the roll window opens with a gold \"YOU WON THIS! Press Award to record it\" bar, plus a message on your screen. The next roll waits until you award, cancel or re-roll. Before, a win you didn't record was lost when the next roll started.",
     "|cffffffffRolls survive a /reload:|r a roll in progress is still there for the master looter afterwards, for up to 30 minutes.",
