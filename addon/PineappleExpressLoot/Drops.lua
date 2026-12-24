@@ -763,8 +763,62 @@ function D.byBoss(drops)
 end
 
 -- 1-to-1 outcome resolution: each award or held bag item can match at most one drop.
--- Returns a table keyed by drop.id -> { status = "auto"|"awarded"|"held"|"unclaimed", ... }.
-function D.resolveOutcomes(drops, awards, held, now)
+-- Copies of each item that were traded away and are still out there without an
+-- award: [itemId] = { { t, to }, ... }, oldest first. A trade by whoever last got a
+-- copy moves that copy on; one that goes back to where it came from isn't out.
+local TRADE_WINDOW = 14 * 3600
+function D.unawardedTrades(trades, awards)
+  local same = U.samePlayer
+  local sorted, out = {}, {}
+  for i, x in ipairs(trades or {}) do
+    if x.itemId and x.to then sorted[#sorted + 1] = { x = x, i = i } end
+  end
+  table.sort(sorted, function(a, b)
+    if (a.x.t or 0) ~= (b.x.t or 0) then return (a.x.t or 0) < (b.x.t or 0) end
+    return a.i < b.i
+  end)
+  for _, s in ipairs(sorted) do
+    local x = s.x
+    local t, from = x.t or 0, x.from or ""
+    local list = out[x.itemId]
+    if not list then list = {} out[x.itemId] = list end
+    local moved
+    for i, c in ipairs(list) do
+      if same(c.to, from) and t - c.last <= TRADE_WINDOW then
+        moved = true
+        if same(c.from, x.to) then table.remove(list, i) else c.to, c.last = x.to, t end
+        break
+      end
+    end
+    if not moved then list[#list + 1] = { t = t, last = t, from = from, to = x.to } end
+  end
+  -- every award accounts for one copy: the one its winner has (or passed on), else,
+  -- when it was handed over by trade, whichever is left
+  local wins = {}
+  for _, e in ipairs(awards or {}) do
+    if e.type == "win" and not e.void and e.item and out[e.item] then wins[#wins + 1] = e end
+  end
+  table.sort(wins, function(a, b) return (a.t or 0) < (b.t or 0) end)
+  local function take(e, fits)
+    local list = out[e.item]
+    for i, c in ipairs(list) do
+      if math.abs(c.t - (e.t or 0)) <= TRADE_WINDOW and fits(c) then table.remove(list, i) return true end
+    end
+  end
+  local rest = {}
+  for _, e in ipairs(wins) do
+    local name = e.name or ""
+    if not take(e, function(c) return same(c.to, name) or (same(c.from, name) and not same(e.by or "", name)) end)
+      and e.given == "trade" then rest[#rest + 1] = e end
+  end
+  for _, e in ipairs(rest) do take(e, function() return true end) end
+  return out
+end
+
+-- Returns a table keyed by drop.id -> { status = "auto"|"awarded"|"held"|"traded"|"unclaimed", ... }.
+-- "traded" went to someone (who) with no award; it's "held" again once it's back
+-- in the master looter's bags.
+function D.resolveOutcomes(drops, awards, held, now, trades)
   now = now or time()
   local out = {}
   local ordered = {}
@@ -800,7 +854,8 @@ function D.resolveOutcomes(drops, awards, held, now)
     end
   end
 
-  local usedAward, usedHeld = {}, {}
+  local tradedAway = D.unawardedTrades(trades, awards)
+  local usedAward, usedHeld, inBags, open = {}, {}, {}, {}
   for _, d in ipairs(ordered) do
     local key = d.id or d
     if d.auto then
@@ -817,17 +872,40 @@ function D.resolveOutcomes(drops, awards, held, now)
           end
         end
       end
-      if not matched and (now - (d.t or 0)) <= 4 * 3600 then
-        for _, h in ipairs(heldByItem[d.item] or {}) do
-          if not usedHeld[h] then
-            usedHeld[h] = true
-            matched = { status = "held", left = h.left, by = h.by }
-            break
-          end
-        end
+      if matched then
+        out[key] = matched
+        -- not handed over yet, or the master looter's own: probably still in the bags
+        local e = matched.award
+        local h = (heldByItem[d.item] or {})[1]
+        if not e.given or (h and U.samePlayer(e.name or "", h.by or "")) then inBags[d.item] = (inBags[d.item] or 0) + 1 end
+      else
+        open[#open + 1] = d
       end
-      out[key] = matched or { status = "unclaimed", text = "Not awarded" }
     end
+  end
+
+  local function takeHeld(d, spare)
+    if (now - (d.t or 0)) > 4 * 3600 then return nil end
+    local list = heldByItem[d.item] or {}
+    if #list - (usedHeld[d.item] or 0) <= spare then return nil end
+    usedHeld[d.item] = (usedHeld[d.item] or 0) + 1
+    local h = list[usedHeld[d.item]]
+    return { status = "held", left = h.left, by = h.by }
+  end
+  local function takeTrade(d)
+    for i, c in ipairs(tradedAway[d.item] or {}) do
+      local dt = c.t - (d.t or 0)
+      if dt >= 0 and dt <= TRADE_WINDOW then
+        table.remove(tradedAway[d.item], i)
+        return { status = "traded", who = c.to, t = c.last }
+      end
+    end
+  end
+  -- Bags beat the trade log (it may have come back), as long as that copy isn't one
+  -- already awarded. With no trade to explain a drop, any copy in the bags is it.
+  for _, d in ipairs(open) do
+    out[d.id or d] = takeHeld(d, inBags[d.item] or 0) or takeTrade(d) or takeHeld(d, 0)
+      or { status = "unclaimed", text = "Not awarded" }
   end
   return out
 end
@@ -837,13 +915,13 @@ end
 -- the full 14-hour award window first so older drops consume their own awards before slicing.
 -- Each: { item, qty, boss, zone, t, status = "held"|"unclaimed", left }.
 D.UPNEXT_WINDOW = 4 * 3600
-function D.upNext(drops, awards, held, now)
+function D.upNext(drops, awards, held, now, trades)
   now = now or time()
   local window14h = {}
   for _, d in ipairs(drops or {}) do
     if now - (d.t or 0) <= 14 * 3600 then window14h[#window14h + 1] = d end
   end
-  local res, out = D.resolveOutcomes(window14h, awards, held, now), {}
+  local res, out = D.resolveOutcomes(window14h, awards, held, now, trades), {}
   for _, d in ipairs(window14h) do
     if now - (d.t or 0) <= D.UPNEXT_WINDOW then
       local o = res[d.id or d]

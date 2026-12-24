@@ -272,11 +272,14 @@ function T:Finish()
       end
       -- loot awarded tonight to anyone counts too, so a winner passing their
       -- item on to someone else is seen
-      local loot = matched or T.awardedTonight(id)
+      -- and so does giving back (or passing on) loot I was only handed to hold
+      local handed = not ml and T.handedTo(PEL:Me(), id)
+      local loot = matched or handed or T.awardedTonight(id)
       if ml or loot then
         local canonTo = PEL:Canonical(U.stripRealm(t.name))
         st.trades = st.trades or {}
-        table.insert(st.trades, { t = time(), from = PEL:Me(), to = canonTo, itemId = id })
+        table.insert(st.trades, { t = time(), from = PEL:Me(), to = canonTo, itemId = id,
+          back = (handed and U.samePlayer(handed.from or "", canonTo)) or nil })
         recorded = recorded + 1
         -- the master looter keeps the shared record: tell them
         if not ml and PEL.Roll and PEL.Roll.send then PEL.Roll.send("T;" .. id .. ";" .. canonTo) end
@@ -315,6 +318,15 @@ function T.awardedTonight(itemId)
   end
 end
 
+-- The latest trade in the last 14 hours that gave this item to this player.
+function T.handedTo(name, itemId)
+  local cutoff, trades = time() - 14 * 3600, (PEL.state and PEL.state.trades) or {}
+  for i = #trades, 1, -1 do
+    local x = trades[i]
+    if x.itemId == itemId and (x.t or 0) >= cutoff and U.samePlayer(x.to or "", name or "") then return x end
+  end
+end
+
 -- Another addon user reports a trade of loot ("T;itemId;to"). Only the master
 -- looter records it; live sharing then passes it to everyone.
 function T:Reported(from, itemId, to)
@@ -328,7 +340,9 @@ function T:Reported(from, itemId, to)
   for _, x in ipairs(st.trades) do
     if x.itemId == itemId and U.samePlayer(x.from or "", from) and U.samePlayer(x.to or "", to) and now - (x.t or 0) < 300 then return false end
   end
-  table.insert(st.trades, { t = now, from = PEL:Canonical(U.stripRealm(from)), to = PEL:Canonical(U.stripRealm(to)), itemId = itemId, reported = true })
+  local handed = T.handedTo(from, itemId)
+  table.insert(st.trades, { t = now, from = PEL:Canonical(U.stripRealm(from)), to = PEL:Canonical(U.stripRealm(to)), itemId = itemId, reported = true,
+    back = (handed and U.samePlayer(handed.from or "", to)) or nil })
   -- someone else handing an award to its winner (an officer holding loot) counts as handed over
   for _, w in ipairs(st.log or {}) do
     if w.type == "win" and not w.void and not w.given and w.item == itemId and U.samePlayer(w.name or "", to) then

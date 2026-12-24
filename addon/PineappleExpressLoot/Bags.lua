@@ -413,17 +413,23 @@ end
 -- yet (still in the bags) covers one copy of that item.
 ----------------------------------------------------------------------
 -- Splits the tradable loot in my bags: still to roll, and awarded but not
--- traded yet ({ it, award } pairs, oldest award first).
+-- traded yet ({ it, award } pairs, oldest award first). What I won myself is in
+-- neither list: it stays in my bags with its timer running, but it's done.
 function Bags.split(scan)
   scan = scan or Bags:Scan()
   local cutoff = time() - 14 * 3600
-  local owed = {}
+  local owed, mine = {}, {}
+  local me = PEL:Me() or ""
   local entries = PEL.Awards and PEL.Awards:Entries() or {}
   for i = #entries, 1, -1 do   -- Entries is newest first: hand out to the oldest award first
     local e = entries[i]
-    if (e.t or 0) >= cutoff and not e.given and e.item then
-      owed[e.item] = owed[e.item] or {}
-      table.insert(owed[e.item], e)
+    if (e.t or 0) >= cutoff and e.item then
+      if U.samePlayer(e.name or "", me) then
+        mine[e.item] = (mine[e.item] or 0) + 1
+      elseif not e.given then
+        owed[e.item] = owed[e.item] or {}
+        table.insert(owed[e.item], e)
+      end
     end
   end
   local open, awaiting = {}, {}
@@ -435,6 +441,29 @@ function Bags.split(scan)
     end
   end
   table.sort(open, function(a, b) return a.left < b.left end)
+  if next(mine) then
+    -- My copy may be equipped already, so never hide a copy the drop log says
+    -- nobody has been given yet. Of several, mine is the one that dropped first.
+    local copies, unawarded = {}, {}
+    for _, it in ipairs(open) do copies[it.itemId] = (copies[it.itemId] or 0) + 1 end
+    if PEL.Drops and PEL.Drops.upNext then
+      local inBags = {}
+      for _, it in ipairs(scan) do if it.left and it.itemId then inBags[#inBags + 1] = { itemId = it.itemId, left = it.left, by = me } end end
+      for _, d in ipairs(PEL.Drops.upNext(PEL.state.drops, PEL.state.log, inBags, time(), PEL.state.trades)) do
+        unawarded[d.item] = (unawarded[d.item] or 0) + d.qty
+      end
+    end
+    local kept = {}
+    for _, it in ipairs(open) do
+      local id = it.itemId
+      if (mine[id] or 0) > 0 and copies[id] > (unawarded[id] or 0) then
+        mine[id], copies[id] = mine[id] - 1, copies[id] - 1
+      else
+        kept[#kept + 1] = it
+      end
+    end
+    open = kept
+  end
   table.sort(awaiting, function(a, b) return a.it.left < b.it.left end)
   return open, awaiting
 end

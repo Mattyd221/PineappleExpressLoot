@@ -2919,6 +2919,8 @@ B["drops/Lockouts"] = function(p)
     elseif o.status == "held" then
       local tText = (PEL.Bags and PEL.Bags.timeText) and PEL.Bags.timeText(math.floor(o.left or 0)) or ""
       return hex(C.gold) .. "In ML bags" .. (tText ~= "" and (" (" .. tText .. ")") or "") .. "|r"
+    elseif o.status == "traded" then
+      return hex(C.gold) .. "Traded to " .. tostring(o.who) .. "|r  " .. hex(C.muted) .. "no award|r"
     end
     return hex(C.muted) .. "Not awarded|r"
   end
@@ -2986,10 +2988,10 @@ B["drops/Lockouts"] = function(p)
 
     local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
     local awards = PEL.state and PEL.state.log or {}
-    local outcomes = Drops.resolveOutcomes(cur.drops, awards, held, time())
+    local outcomes = Drops.resolveOutcomes(cur.drops, awards, held, time(), PEL.state and PEL.state.trades)
 
     local filtered = {}
-    local nAw, nAuto, nHeld, nUn = 0, 0, 0, 0
+    local nAw, nAuto, nHeld, nTr, nUn = 0, 0, 0, 0, 0
     for _, d in ipairs(cur.drops) do
       if selectedDay == "ALL" or Drops.displayDay(d) == selectedDay then
         local o = outcomes[d.id or d]
@@ -2998,6 +3000,7 @@ B["drops/Lockouts"] = function(p)
           if o and o.status == "awarded" then nAw = nAw + 1
           elseif o and o.status == "auto" then nAuto = nAuto + 1
           elseif o and o.status == "held" then nHeld = nHeld + 1
+          elseif o and o.status == "traded" then nTr = nTr + 1
           else nUn = nUn + 1 end
         end
       end
@@ -3030,6 +3033,7 @@ B["drops/Lockouts"] = function(p)
     if nAw > 0 then parts[#parts + 1] = nAw .. " awarded" end
     if nAuto > 0 then parts[#parts + 1] = nAuto .. " auto-looted" end
     if nHeld > 0 then parts[#parts + 1] = nHeld .. " in bags" end
+    if nTr > 0 then parts[#parts + 1] = nTr .. " traded, no award" end
     if nUn > 0 then parts[#parts + 1] = nUn .. " unclaimed" end
     foot:SetText(table.concat(parts, " \194\183 "))
   end
@@ -3078,7 +3082,7 @@ B["drops/Up next"] = function(p)
     if not Drops then return end
     local st = PEL.state or {}
     local held = PEL.Bags and PEL.Bags.heldList and PEL.Bags.heldList() or {}
-    shown = Drops.upNext(st.drops, st.log, held, time())
+    shown = Drops.upNext(st.drops, st.log, held, time(), st.trades)
     local mine = st.active and st.active[PEL:Me()] or {}
     local rows, still = {}, false
     for _, d in ipairs(shown) do
@@ -3866,7 +3870,7 @@ local function mismatchCards()
   local cutoff = time() - 14 * 3600
   for _, t in ipairs(PEL.state.trades or {}) do
     local key = "t" .. tostring(t.t) .. ":" .. tostring(t.itemId)
-    if (t.t or 0) >= cutoff and not dis[key] then
+    if (t.t or 0) >= cutoff and not dis[key] and not t.back then   -- given back: nothing to award
       -- matched: it went to the winner, or the winner passed it on (shown on Tonight)
       local matched
       for _, e in ipairs(aw) do

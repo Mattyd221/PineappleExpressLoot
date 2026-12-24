@@ -6892,4 +6892,294 @@ do
 end
 
 realprint("negative & boundary suite (N1-N13): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
+-- N14: the master looter wins an item. It's already in their bags, so there is no
+-- trade: only the award takes it off Up next and the still-to-roll lists.
+do
+  local pN14, fN14 = pass, fail
+  local names = { "UnitName", "UnitExists", "UnitIsUnit", "GetNumGroupMembers", "IsInGroup", "IsInRaid", "C_PartyInfo", "GetLootMethod",
+    "GetRaidRosterInfo", "InCombatLockdown", "C_Timer", "SendChatMessage", "SendAddonMessage", "C_ChatInfo", "GetInstanceInfo",
+    "GetNumSavedInstances", "GetNumLootItems", "LootSlotHasItem", "GetLootSlotLink", "GetLootSlotInfo", "GetLootThreshold",
+    "GetLootSourceInfo", "GetMasterLootCandidate", "GiveMasterLoot", "InitiateTrade", "time" }
+  local g = {}
+  for _, n in ipairs(names) do g[n] = _G[n] end
+  local R, Rl, D, B, T, A = PEL.Rules, PEL.Roll, PEL.Drops, PEL.Bags, PEL.Trade, PEL.Awards
+  local s0 = { state = PEL.state, seen = PEL.db.dropSeen, role = PEL.db.roleOverride, set = PEL.db.settings, scan = B.Scan,
+               pending = T.pending, ses = Rl.session, staged = Rl.staged, active = PEL.db.activeRoll, print = PEL.Print,
+               isML = PEL.IsMasterLooter, realML = PEL.RealMasterLooter, seen2 = Rl.incoming }
+  local corpse, bag, said, me, ml, now
+  local X, Y = 18803, 18814
+  local function link(id) return "|cffa335ee|Hitem:" .. id .. "::::|h[Item" .. id .. "]|h|r" end
+  local function world()
+    now, me, ml, corpse, bag, said = 1797811200, "Mel", "Mel", { X, Y }, {}, {}
+    PEL.state = R.newState() PEL.db.state = PEL.state PEL.db.dropSeen = {} PEL.db.roleOverride = nil PEL.db.activeRoll = nil
+    PEL.db.settings = { prefs = {}, autoEnabled = false, officers = {} }
+    T.pending, Rl.session, Rl.staged, Rl.incoming = {}, nil, nil, nil
+    D._reset()
+    for _, n in ipairs({ "Mel", "Ray", "Kim" }) do R.addPlayer(PEL.state, n, { class = "MAGE" }) end
+    PEL:BuildNameIndex()
+  end
+  -- a finished roll; rolls = { name = value }, all main spec
+  local function rolled(id, rolls, open)
+    local s = { id = 9, item = { id = id, link = link(id), category = "armor", itemType = "Armor", subType = "Cloth" }, interest = {}, rolls = {}, lockedChoice = {}, worn = {}, present = {},
+                startedAt = now, seconds = 30, closed = not open }
+    for n, v in pairs(rolls) do s.interest[n] = "MS" s.rolls[n] = { value = v, min = 1, max = 100 } end
+    Rl.session = s
+    return s
+  end
+  local function hold(...)
+    bag = {}
+    for i, id in ipairs({ ... }) do bag[i] = { itemId = id, link = link(id), left = 7000 + i, bag = 0, slot = i } end
+    B:PublishHeld()
+  end
+  local function lootAll(...) B:OnLootOpened() corpse = {} hold(...) end
+  local function upNext()
+    local t = {}
+    for _, d in ipairs(D.upNext(PEL.state.drops, PEL.state.log, (B.heldList()), now)) do t[#t + 1] = d.item end
+    table.sort(t)
+    return table.concat(t, ",")
+  end
+  local function lists()
+    local open, wait = B.split()
+    local o, w = {}, {}
+    for _, x in ipairs(open) do o[#o + 1] = x.itemId end
+    for _, x in ipairs(wait) do w[#w + 1] = x.it.itemId .. ">" .. x.award.name end
+    table.sort(o)
+    return table.concat(o, ",") .. "|" .. table.concat(w, ",")
+  end
+  local function reminders()
+    local n = 0
+    for _, t in ipairs(said) do if t:find("You won ", 1, true) and t:find("Press Award", 1, true) then n = n + 1 end end
+    return n
+  end
+  local ok, err = pcall(function()
+    time = function() return now end
+    UnitName = function(u) if u == "player" then return me end return ({ raid1 = "Mel", raid2 = "Ray", raid3 = "Kim" })[u] end
+    UnitExists = function() return false end
+    UnitIsUnit = function() return false end
+    GetNumGroupMembers = function() return 3 end
+    IsInGroup, IsInRaid = function() return true end, function() return true end
+    C_PartyInfo, C_ChatInfo = nil, nil
+    GetLootMethod = function() return "master", nil, 1 end
+    GetRaidRosterInfo = function(i) return ({ "Mel", "Ray", "Kim" })[i], 0 end
+    PEL.RealMasterLooter = function() return me == ml end
+    PEL.IsMasterLooter = PEL.RealMasterLooter
+    InCombatLockdown = function() return false end
+    C_Timer = { After = function() end }
+    SendChatMessage = function() end
+    SendAddonMessage = function() return true end
+    GetInstanceInfo = function() return "Molten Core", "raid" end
+    GetNumSavedInstances = function() return 0 end
+    GetNumLootItems = function() return #corpse end
+    LootSlotHasItem = function(i) return corpse[i] ~= nil end
+    GetLootSlotLink = function(i) return corpse[i] and link(corpse[i]) end
+    GetLootSlotInfo = function() return nil, "x", 1, 4 end
+    GetLootThreshold = function() return 4 end
+    GetLootSourceInfo = function() return "Creature-N14", 1 end
+    GetMasterLootCandidate = function(_, i) return ({ "Mel", "Ray", "Kim" })[i] end
+    GiveMasterLoot = function(slot) table.remove(corpse, slot) end
+    InitiateTrade = function() error("must not trade") end
+    B.Scan = function() return bag end
+    PEL.Print = function(_, t) said[#said + 1] = tostring(t) end
+
+    -- Up next and the still-to-roll lists
+    world() lootAll(X, Y)
+    check("N14 before any roll: both items are up next and to roll", upNext() == X .. "," .. Y and lists() == X .. "," .. Y .. "|", upNext() .. " " .. lists())
+    rolled(X, { Mel = 90, Ray = 40 })
+    check("N14 negative: a win nobody awarded is still up next", upNext() == X .. "," .. Y and #PEL.state.log == 0, upNext())
+    local okA, e, how = Rl:Award()
+    check("N14 positive: awarding my own win from my bags takes it off up next", okA and how == "self" and e.name == "Mel" and upNext() == tostring(Y), tostring(how) .. " " .. upNext())
+    check("N14 positive: my own win is neither to roll nor to trade", lists() == Y .. "|" and T:Waiting("Mel") == 0, lists())
+    local lines = B:AnnounceUnrolled()
+    check("N14 positive: Announce leaves my own win out", #lines == 1 and not lines[1]:find("item:" .. X, 1, true) and lines[1]:find("item:" .. Y, 1, true) ~= nil, lines[1])
+    A:Void(e)
+    check("N14 negative: removing the award brings the item back", upNext() == X .. "," .. Y and lists() == X .. "," .. Y .. "|", upNext() .. " " .. lists())
+
+    world() B:OnLootOpened() rolled(X, { Mel = 90 })
+    local _, _, how2 = Rl:Award()
+    hold(X)
+    check("N14 positive: my own win handed out from the corpse is done too", how2 == "master loot" and upNext() == tostring(Y) and lists() == "|", tostring(how2) .. " " .. upNext() .. " " .. lists())
+
+    world() lootAll(X, Y) rolled(X, { Ray = 90, Mel = 40 })
+    InitiateTrade = function() end
+    local _, e3 = Rl:Award()
+    InitiateTrade = function() error("must not trade") end
+    check("N14 negative: someone else's win is off up next but still waits for the trade", upNext() == tostring(Y) and lists() == Y .. "|" .. X .. ">Ray", upNext() .. " " .. lists())
+    A:Change(e3, "Mel")
+    check("N14 positive: changing the winner to me clears the trade", upNext() == tostring(Y) and lists() == Y .. "|", lists())
+
+    -- two copies of one item
+    world() corpse = { X, X } lootAll(X, X) rolled(X, { Mel = 90 }) Rl:Award()
+    check("N14 negative: my win covers one of two copies", upNext() == tostring(X) and lists() == X .. "|", upNext() .. " " .. lists())
+    hold(X)
+    check("N14 negative: my copy equipped, the unrolled copy stays listed", lists() == X .. "|", lists())
+    rolled(X, { Mel = 80 }) Rl:Award()
+    check("N14 positive: winning both copies clears both", upNext() == "" and lists() == "|", upNext() .. " " .. lists())
+
+    world() lootAll(X, Y) rolled(X, { Mel = 90 }) Rl:Award()
+    now = now + 15 * 3600 hold(X)
+    check("N14 negative: last night's win doesn't hide tonight's drop", lists() == X .. "|", lists())
+
+    -- the reminder, and holding the next roll
+    world() lootAll(X, Y)
+    local s = rolled(X, { Mel = 90, Ray = 40 }, true)
+    check("N14 negative: nothing pending while the roll is open", not Rl:OwnWinPending())
+    Rl:Stop()
+    check("N14 positive: closing a roll I won reminds me once", Rl:OwnWinPending() and reminders() == 1, reminders())
+    Rl:Stop()
+    check("N14 negative: closing it again doesn't repeat it", reminders() == 1, reminders())
+    Rl:Stage(link(Y))
+    check("N14 positive: the next roll waits, and its item stays picked",
+      Rl:StartStaged() == false and Rl.session == s and Rl.staged and Rl.staged.item.id == Y and reminders() == 2, reminders())
+    Rl:Award()
+    check("N14 positive: after Award the next roll starts", not Rl:OwnWinPending() and Rl:StartStaged() == true and Rl.session.item.id == Y and Rl.staged == nil)
+
+    world() rolled(X, { Mel = 90 }) Rl:Clear()
+    check("N14 positive: Cancel frees the next roll and records nothing", Rl:Start(link(Y)) == true and #PEL.state.log == 0)
+    world() rolled(X, { Mel = 90 }) Rl:Reroll()
+    check("N14 positive: Re-roll is never held", Rl.session and Rl.session.item.id == X and not Rl.session.closed and reminders() == 0)
+    world() local s4 = rolled(X, { Mel = 90 }, true)
+    check("N14 positive: starting over an open roll I'm winning closes it and says so once",
+      Rl:Start(link(Y)) == false and Rl.session == s4 and s4.closed and reminders() == 1, reminders())
+
+    world() rolled(X, { Ray = 90, Mel = 40 }, true) Rl:Stop()
+    check("N14 negative: someone else winning: no reminder, next roll starts", reminders() == 0 and Rl:Start(link(Y)) == true)
+    world() rolled(X, { Mel = 90, Ray = 40 }) Rl:Select("Ray")
+    check("N14 negative: I picked another winner: next roll isn't held", not Rl:OwnWinPending() and Rl:Start(link(Y)) == true)
+    world() rolled(X, { Ray = 90, Mel = 40 }) Rl:Select("Mel")
+    check("N14 positive: I picked myself: held", Rl:OwnWinPending() and Rl:Start(link(Y)) == false)
+    world() rolled(X, {}, true) Rl:Stop()
+    check("N14 negative: nobody rolled: no reminder, next roll starts", reminders() == 0 and Rl:Start(link(Y)) == true)
+    world() ml = "Ray" rolled(X, { Mel = 90 })
+    check("N14 negative: an officer who isn't master looter can't award, so isn't held", not Rl:OwnWinPending())
+
+    -- a raider's copy: the same shared log and held list clear it there as well
+    world() lootAll(X, Y) rolled(X, { Mel = 90 }) Rl:Award()
+    me = "Ray"
+    check("N14 positive: raiders see my win gone from up next", upNext() == tostring(Y), upNext())
+  end)
+  for _, n in ipairs(names) do _G[n] = g[n] end
+  B.Scan, T.pending, Rl.session, Rl.staged, Rl.incoming = s0.scan, s0.pending, s0.ses, s0.staged, s0.seen2
+  PEL.state, PEL.db.state, PEL.db.dropSeen, PEL.db.roleOverride, PEL.db.settings = s0.state, s0.state, s0.seen, s0.role, s0.set
+  PEL.db.activeRoll, PEL.Print, PEL.IsMasterLooter, PEL.RealMasterLooter = s0.active, s0.print, s0.isML, s0.realML
+  D._reset()
+  PEL:BuildNameIndex()
+  if not ok then realprint("N14 own wins: " .. tostring(err)) fail = fail + 1 end
+  realprint("master looter's own wins (N14): " .. (pass - pN14) .. " passed, " .. (fail - fN14) .. " failed")
+end
+
+-- N15: traded without an award: off Up next, "traded" in Lockouts, and up next again
+-- once it's back in the master looter's bags.
+do
+  local pN15, fN15 = pass, fail
+  local D, T, B, A, R = PEL.Drops, PEL.Trade, PEL.Bags, PEL.Awards, PEL.Rules
+  local X, Z = 279511, 278957
+  local t0 = 1797811200
+  local function drop(id, item, at) return { id = id, uid = "n15:" .. id, item = item, t = t0 + at, boss = "Trash", zone = "The Barrow Deeps", qty = 1, q = 4, day = "2026-12-21" } end
+  local function win(item, name, at, x) local e = { type = "win", id = at, item = item, name = name, t = t0 + at, kind = "MS", by = "Mel", given = "trade" } for k, v in pairs(x or {}) do e[k] = v end return e end
+  local function tr(item, from, to, at) return { itemId = item, from = from, to = to, t = t0 + at } end
+  local function bags(...) local h = {} for i, id in ipairs({ ... }) do h[i] = { itemId = id, left = 5000 + i, by = "Mel" } end return h end
+  -- "awarded:Ray,traded:Bob / <number up next>"
+  local function res(drops, awards, held, trades, at)
+    local now, s = t0 + (at or 3000), {}
+    local o = D.resolveOutcomes(drops, awards, held, now, trades)
+    for i, d in ipairs(drops) do s[i] = o[d.id].status .. (o[d.id].who and (":" .. o[d.id].who) or "") end
+    return table.concat(s, ",") .. " / " .. #D.upNext(drops, awards, held, now, trades)
+  end
+  local function is(label, got, want) check("N15 " .. label, got == want, got) end
+  local one, two = { drop(1, X, 0) }, { drop(1, X, 0), drop(2, X, 600) }
+
+  is("negative: in the bags, never traded", res(one, {}, bags(X), {}), "held / 1")
+  is("negative: not looted, never traded", res(one, {}, {}, {}), "unclaimed / 1")
+  is("negative: no trade log given", res(one, {}, {}, nil), "unclaimed / 1")
+  is("positive: traded with no award", res(one, {}, {}, { tr(X, "Mel", "Ray", 100) }), "traded:Ray / 0")
+  is("positive: two dropped, one award, both handed over in one trade",
+    res(two, { win(X, "Ray", 900) }, {}, { tr(X, "Mel", "Ray", 906), tr(X, "Mel", "Ray", 906) }), "awarded:Ray,traded:Ray / 0")
+  is("negative: two dropped, one awarded and traded, the other unaccounted for",
+    res(two, { win(X, "Ray", 900) }, {}, { tr(X, "Mel", "Ray", 906) }), "awarded:Ray,unclaimed / 1")
+  is("positive: awarding it afterwards makes it a normal award",
+    res(one, { win(X, "Ray", 900, { given = false }) }, {}, { tr(X, "Mel", "Ray", 100) }), "awarded:Ray / 0")
+  is("negative: a voided award leaves it traded, no award",
+    res(one, { win(X, "Ray", 90, { void = true }) }, {}, { tr(X, "Mel", "Ray", 100) }), "traded:Ray / 0")
+  is("positive: handed back (seen in the bags only) is up next again", res(one, {}, bags(X), { tr(X, "Mel", "Ray", 100) }), "held / 1")
+  is("positive: handed back (trade logged) is up next again", res(one, {}, {}, { tr(X, "Mel", "Ray", 100), tr(X, "Ray", "Mel", 200) }), "unclaimed / 1")
+  is("positive: handed out a second time", res(one, {}, {}, { tr(X, "Mel", "Ray", 100), tr(X, "Ray", "Mel", 200), tr(X, "Mel", "Kim", 300) }), "traded:Kim / 0")
+  is("positive: a holder passing it on shows who has it now", res(one, {}, {}, { tr(X, "Mel", "Ray", 100), tr(X, "Ray", "Kim", 200) }), "traded:Kim / 0")
+  is("negative: a holder handing over the award isn't a second copy",
+    res(two, { win(X, "Kim", 150) }, {}, { tr(X, "Mel", "Ray", 700), tr(X, "Ray", "Kim", 800) }), "awarded:Kim,unclaimed / 1")
+  is("negative: a winner passing theirs on doesn't clear the other copy",
+    res(two, { win(X, "Ray", 650, { given = "master loot" }) }, {}, { tr(X, "Ray", "Kim", 800) }), "awarded:Ray,unclaimed / 1")
+  is("positive: the master looter's own win doesn't hide a traded copy's owner",
+    res(two, { win(X, "Mel", 650, { given = "self" }) }, bags(X), { tr(X, "Mel", "Kim", 800) }), "awarded:Mel,traded:Kim / 0")
+  is("negative: awarded copy waiting in the bags, other copy traded",
+    res(two, { win(X, "Ray", 650, { given = false, waiting = true }) }, bags(X), { tr(X, "Mel", "Kim", 800) }), "awarded:Ray,traded:Kim / 0")
+  is("negative: another item's trade", res(one, {}, {}, { tr(Z, "Mel", "Ray", 100) }), "unclaimed / 1")
+  is("negative: a trade from before the drop", res(one, {}, {}, { tr(X, "Mel", "Ray", -100) }), "unclaimed / 1")
+  is("negative: one trade clears one copy", res(two, {}, {}, { tr(X, "Mel", "Ray", 700) }), "traded:Ray,unclaimed / 1")
+  is("negative: one traded, one still in the bags", res(two, {}, bags(X), { tr(X, "Mel", "Ray", 700) }), "held,traded:Ray / 1")
+
+  -- the same through the trade window, with the mismatch cards and the bag lists
+  local names = { "UnitName", "IsInGroup", "IsInRaid", "InCombatLockdown", "C_Timer", "GetTradePlayerItemLink", "time", "C_ChatInfo", "SendAddonMessage" }
+  local g = {}
+  for _, n in ipairs(names) do g[n] = _G[n] end
+  local s0 = { st = PEL.state, pending = T.pending, inTrade = T.inTrade, scan = B.Scan, ml = PEL.IsMasterLooter, rml = PEL.RealMasterLooter, print = PEL.Print, send = PEL.Roll.send }
+  local ok, err = pcall(function()
+    local now, me, sent = t0, "Mel", {}
+    time = function() return now end
+    UnitName = function(u) if u == "player" then return me end end
+    IsInGroup, IsInRaid, InCombatLockdown = function() return true end, function() return true end, function() return false end
+    C_Timer, C_ChatInfo, SendAddonMessage = { After = function() end }, nil, function() return true end
+    PEL.RealMasterLooter = function() return me == "Mel" end
+    PEL.IsMasterLooter, PEL.Print = PEL.RealMasterLooter, function() end
+    PEL.Roll.send = function(m) sent[#sent + 1] = m return true end
+    PEL.state = R.newState() PEL.db.state = PEL.state
+    for _, n in ipairs({ "Mel", "Ray", "Kim" }) do R.addPlayer(PEL.state, n, { class = "MAGE" }) end
+    PEL:BuildNameIndex()
+    PEL.state.drops = { drop(1, X, 0) }
+    local bag = {}
+    B.Scan = function() return bag end
+    local function give(to, id)
+      now = now + 400
+      T.pending, T.inTrade, T.completed, T.done = {}, { key = to:lower(), name = to, items = {}, seen = { id } }, true, false
+      T:Finish()
+      T.inTrade = nil
+    end
+    local function status() return D.resolveOutcomes(PEL.state.drops, PEL.state.log, (B.heldList()), now, PEL.state.trades)[1].status end
+    give("Ray", X)
+    check("N15 trade window positive: handing it over without an award", status() == "traded" and #PEL.UI.mismatchCards() == 1, status())
+    me = "Ray" give("Mel", X)
+    local back = PEL.state.trades[2]
+    check("N15 trade window positive: the holder's addon records and reports giving it back", back and back.back == true and sent[1] == "T;" .. X .. ";Mel", sent[1])
+    me = "Kim" give("Ray", 118)
+    check("N15 trade window negative: a raider's unrelated trade stays out", #PEL.state.trades == 2 and #sent == 1)
+    -- the master looter's side of that report
+    me = "Mel" table.remove(PEL.state.trades)
+    check("N15 report positive: the master looter records it as given back", T:Reported("Ray", tostring(X), "Mel") == true and PEL.state.trades[2].back == true)
+    check("N15 report negative: giving it back adds no mismatch card", #PEL.UI.mismatchCards() == 1, #PEL.UI.mismatchCards())
+    bag = { { itemId = X, link = "[x]", left = 5000 } }
+    B:PublishHeld()
+    check("N15 positive: back in the bags it can be rolled again", status() == "held" and #B.unrolled() == 1, status())
+    local e = A:Add("Kim", X, "MS")
+    give("Kim", X) bag = {} B:PublishHeld()
+    check("N15 positive: then rolled, awarded and handed over", status() == "awarded" and e.given == "trade" and #B.unrolled() == 0, status())
+
+    -- my own win next to a copy someone else is holding
+    PEL.state.drops, PEL.state.trades, PEL.state.log = { drop(1, X, 0), drop(2, X, 0) }, {}, {}
+    A:Add("Mel", X, "MS").given = "self"
+    give("Ray", X)
+    bag = { { itemId = X, link = "[x]", left = 5000 } }
+    check("N15 positive: my own win isn't to roll while the other copy is traded", #B.unrolled() == 0, #B.unrolled())
+    bag[2] = { itemId = X, link = "[x]", left = 5100 }
+    check("N15 negative: the other copy back in my bags is to roll", #B.unrolled() == 1, #B.unrolled())
+    local okU, eU = pcall(function() PEL.UI:Select("drops", "Lockouts") PEL.UI:RefreshAll() PEL.UI:Select("drops", "Up next") PEL.UI:RefreshAll() end)
+    check("N15 both Raid Drops tabs draw with a traded drop", okU, tostring(eU))
+  end)
+  for _, n in ipairs(names) do _G[n] = g[n] end
+  T.pending, T.inTrade, T.completed, T.done, B.Scan = s0.pending, s0.inTrade, false, false, s0.scan
+  PEL.IsMasterLooter, PEL.RealMasterLooter, PEL.Print, PEL.Roll.send = s0.ml, s0.rml, s0.print, s0.send
+  PEL.state, PEL.db.state = s0.st, s0.st
+  PEL:BuildNameIndex()
+  if not ok then realprint("N15 traded: " .. tostring(err)) fail = fail + 1 end
+  realprint("traded without an award (N15): " .. (pass - pN15) .. " passed, " .. (fail - fN15) .. " failed")
+end
+
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

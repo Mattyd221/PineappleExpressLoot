@@ -408,11 +408,30 @@ local function sendWinners(sid, itemId)
   if not send(msg) then Roll:OnAddon(msg, PEL:Me()) end
 end
 
+-- I'm the one handing out loot, the roll is over and I'm the winner, but nobody
+-- pressed Award. There is nothing to trade to myself, so this is easy to miss, and
+-- without an award the item stays in Raid Drops > Up next and no win is counted.
+function Roll:OwnWinPending()
+  local s = self.session
+  if not s or not s.closed or s.awarded then return false end
+  if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then return false end
+  local winner = self:Winner()
+  return winner ~= nil and U.samePlayer(winner, PEL:Me() or "")
+end
+local function remindOwnWin(s)
+  PEL:Print("You won " .. (s.item.link or s.item.name or "this item") .. ". Press Award to record it, or Cancel the roll, before you start the next one.")
+end
+
 function Roll:Start(itemOrLink, seconds)
   if not Roll.canRun() then PEL:Print("Only the master looter or an officer can start a roll.") return false end
   local item = Roll.info(itemOrLink)
   if not item.id then PEL:Print("Could not read that item.") return false end
-  if self.session and not self.session.closed then self:Stop() end
+  local wasOpen = self.session and not self.session.closed
+  if wasOpen then self:Stop() end
+  if self:OwnWinPending() then
+    if not wasOpen then remindOwnWin(self.session) end   -- Stop has just said it
+    return false
+  end
   -- the master looter's own roll buttons are the ones this roll uses
   if PEL.ApplyMyRollButtons then pcall(PEL.ApplyMyRollButtons, PEL) end
   Roll.links = Roll.links or {}
@@ -501,6 +520,7 @@ function Roll:Stop()
   s.closed = true
   endLocal(s.id)
   PEL.Announce.rollEnd()
+  if self:OwnWinPending() then remindOwnWin(s) end
   Roll.saveSession()
   PEL:Fire("ROLL")
 end
