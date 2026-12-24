@@ -12,6 +12,7 @@ D.MAX_DROPS = 1000
 D.MAX_AGE_DAYS = 90
 D.SEEN_TTL = 24 * 3600
 D.BOSS_WINDOW = 300          -- seconds after boss kill to attribute boss/chest loot
+D.CHEST_WINDOW = 900         -- the same for a chest, which can only be a boss's
 D.BACKFILL_WINDOW = 900      -- seconds after drop to backfill newly-assigned lockoutId
 D.PREFIX = "PXLD"            -- instant drop delta + mid-raid ML swap catch-up channel
 D.CATCHUP_WINDOW = 24 * 3600 -- how far back officers reply when a new ML requests catch-up
@@ -169,6 +170,7 @@ function D._state()
 end
 function D._reset()
   lastBoss = nil
+  D._forgetNames()
   pendingRaidInfo = false
   pendingFlush = false
   pendingFlushHasReal = false
@@ -217,24 +219,92 @@ local function findLockoutId(zone)
   return nil
 end
 
-function D:OnEncounterEnd(encounterName, success)
-  local okS = safeVal(success)
-  if okS ~= 1 and okS ~= true then return false end
-  local name = safeStr(encounterName)
-  if not name then return false end
-  local zone = currentZone()
-  lastBoss = { name = name, zone = zone, t = time() }
+----------------------------------------------------------------------
+-- Which boss a corpse belongs to. Loot names the creature it came from, which is
+-- surer than my target: a fight can be named after nobody in it ("Torment of the
+-- Sayaad" is Ravus and Darlissa), and the client can hide a target's name.
+-- [instance id] = { [creature id] = encounter id }
+----------------------------------------------------------------------
+local BOSS_NPCS = {
+  [2981] = {   -- Hyjal Summit
+    [249790] = 3337,
+    [250070] = 3338, [265113] = 3338,
+    [250080] = 3339, [250081] = 3339, [261790] = 3339,
+    [250071] = 3340, [257638] = 3340,
+    [249787] = 3341,
+    [250073] = 3342, [253861] = 3342, [254160] = 3342, [254161] = 3342,
+    [250074] = 3343,
+    [250076] = 3344,
+    [250075] = 3345, [254472] = 3345,
+    [250077] = 3346,
+    [250082] = 3347, [250083] = 3347, [250084] = 3347, [250085] = 3347,
+    [250078] = 3348,
+    [250079] = 3349,
+  },
+  [3052] = {   -- The Barrow Deeps
+    [259866] = 3483,
+    [259907] = 3484,
+    [259905] = 3485, [259906] = 3485,
+    [259904] = 3486,
+    [259911] = 3487,
+    [259913] = 3488,
+    [259902] = 3489, [271308] = 3489,
+    [259912] = 3490,
+    [259867] = 3491,
+  },
+}
+-- The game's own name for a fight wins once it has told us (see noteKill).
+local ENCOUNTERS = {
+  [3337] = "Bandalar, Summit Guardian", [3338] = "Old Gloomlurker", [3339] = "Time-Lost Battalion",
+  [3340] = "Sylvestris and Stormwraith", [3341] = "Priestess of the Eclipse", [3342] = "The Restoration of Ala'ro",
+  [3343] = "Tracker Stillwind", [3344] = "Ancient of Decay", [3345] = "Gharalis the Abyssal",
+  [3346] = "Kathris the Haunted", [3347] = "Council of Thorns", [3348] = "Nythus the Dreambound", [3349] = "The Wild King",
+  [3483] = "Well of Sorrow", [3484] = "Amethrax", [3485] = "Torment of the Sayaad", [3486] = "Elder Tangleclaw",
+  [3487] = "Del'lynar Songwood", [3488] = "Umbrinoth", [3489] = "Khalith the Dreadspinner",
+  [3490] = "Sonya Darkhallow", [3491] = "Chillhowl",
+}
+D.BOSS_NPCS, D.ENCOUNTERS = BOSS_NPCS, ENCOUNTERS
+local heardNames = {}   -- [encounter id] = name in this client's language
+
+-- The boss for one loot source, given what resolveContext made of the moment.
+local function bossOfSource(guid, info)
+  if info.fixed then return info.boss end
+  local kind, map, id = tostring(guid or ""):match("^(%a+)%-%d+%-%d+%-(%d+)%-%d+%-(%d+)%-%x+$")
+  map, id = tonumber(map), tonumber(id)
+  if kind == "Creature" or kind == "Vehicle" then
+    local raid = BOSS_NPCS[map]
+    if not raid then return info.boss end
+    local enc = raid[id]
+    if enc then return heardNames[enc] or ENCOUNTERS[enc] end
+    return "Trash"
+  elseif kind == "GameObject" and info.lastBoss and (info.now - (info.lastBoss.t or 0)) <= D.CHEST_WINDOW then
+    return info.lastBoss.name   -- a chest: some bosses give up instead of dying
+  end
+  return info.boss
+end
+
+function D._forgetNames() heardNames = {} end
+
+local function noteKill(name, id)
+  id = safeNum(id)
+  if id then heardNames[id] = name end
+  lastBoss = { name = name, zone = (currentZone()), t = time() }
   D.requestRaidInfo()
   return true
 end
 
-function D:OnBossKill(encounterName)
+function D:OnEncounterEnd(encounterName, success, encounterId)
+  local okS = safeVal(success)
+  if okS ~= 1 and okS ~= true then return false end
   local name = safeStr(encounterName)
   if not name then return false end
-  local zone = currentZone()
-  lastBoss = { name = name, zone = zone, t = time() }
-  D.requestRaidInfo()
-  return true
+  return noteKill(name, encounterId)
+end
+
+function D:OnBossKill(encounterName, encounterId)
+  local name = safeStr(encounterName)
+  if not name then return false end
+  return noteKill(name, encounterId)
 end
 
 -- Backfill lockoutId on recent drops in the current raid once WoW finishes
@@ -315,7 +385,8 @@ local function resolveContext(ctx, cfg)
       boss = tName or (lastBoss and lastBoss.name) or "World Boss"
       if lastBoss and boss == lastBoss.name and (now - (lastBoss.t or 0)) <= D.BOSS_WINDOW then bossT = lastBoss.t end
     elseif lastBoss and (now - (lastBoss.t or 0)) <= D.BOSS_WINDOW and (not lastBoss.zone or lastBoss.zone == zone) then
-      if (not tExists) or (not tDead) or tClass == "worldboss" or (tName and tName == lastBoss.name) then
+      -- a dead target with another name is trash; one whose name is hidden tells us nothing
+      if (not tExists) or (not tDead) or tClass == "worldboss" or tName == nil or tName == lastBoss.name then
         boss = lastBoss.name
         bossT = lastBoss.t
       else
@@ -331,7 +402,9 @@ local function resolveContext(ctx, cfg)
   end
 
   local day = ctx.day or fmtDate("!%Y-%m-%d", now)
-  return { now = now, day = day, zone = zone, instType = instType, lockout = lockout, boss = boss, bossT = bossT }
+  return { now = now, day = day, zone = zone, instType = instType, lockout = lockout, boss = boss, bossT = bossT,
+           fixed = ctx.boss ~= nil or isWorldBoss or nil,
+           lastBoss = lastBoss and (not lastBoss.zone or lastBoss.zone == zone) and lastBoss or nil }
 end
 
 ----------------------------------------------------------------------
@@ -470,6 +543,16 @@ function D:RecordCorpse(slots, ctx)
 
   local store = seenStore(info.now)
 
+  -- Boss loot always counts; trash loot follows the setting (reserved items excepted).
+  local function countsAsTrash(it)
+    local srcs = extractSources(it)
+    if #srcs == 0 then return info.boss == "Trash" end
+    for _, s in ipairs(srcs) do
+      if bossOfSource(s.guid, info) ~= "Trash" then return false end
+    end
+    return true
+  end
+
   -- Pre-scan qualifying items lacking GetLootSourceInfo so fallback corpses use a stable key
   -- across partial looting AND late reopens (>3m), without a wall-clock bucket boundary bug.
   local fbTotals = {}
@@ -483,7 +566,7 @@ function D:RecordCorpse(slots, ctx)
       if itemId then
         local res = isReserved(itemId)
         local passQual = (quality >= (cfg.minQuality or 4)) or res
-        local passTrash = (info.boss ~= "Trash") or cfg.includeTrash or res
+        local passTrash = cfg.includeTrash or res or not countsAsTrash(it)
         if passQual and passTrash and #extractSources(it) == 0 then
           fbTotals[itemId] = (fbTotals[itemId] or 0) + qty
           hasFallback = true
@@ -524,7 +607,7 @@ function D:RecordCorpse(slots, ctx)
       if itemId then
         local res = isReserved(itemId)
         local passQual = (quality >= (cfg.minQuality or 4)) or res
-        local passTrash = (info.boss ~= "Trash") or cfg.includeTrash or res
+        local passTrash = cfg.includeTrash or res or not countsAsTrash(it)
         if passQual and passTrash then
           local srcs = extractSources(it)
           if #srcs == 0 then
@@ -532,7 +615,7 @@ function D:RecordCorpse(slots, ctx)
           end
           for _, s in ipairs(srcs) do
             if not grouped[s.guid] then
-              grouped[s.guid] = { order = {}, byItem = {} }
+              grouped[s.guid] = { order = {}, byItem = {}, boss = bossOfSource(s.guid, info) }
               guidOrder[#guidOrder + 1] = s.guid
             end
             local g = grouped[s.guid]
@@ -584,7 +667,7 @@ function D:RecordCorpse(slots, ctx)
               day = info.day,
               zone = info.zone,
               lockout = info.lockout,
-              boss = info.boss,
+              boss = g.boss,
               item = itemId,
               qty = 1,
               q = rec.q,
@@ -606,7 +689,7 @@ function D:RecordCorpse(slots, ctx)
             day = info.day,
             zone = info.zone,
             lockout = info.lockout,
-            boss = info.boss,
+            boss = g.boss,
             item = itemId,
             qty = delta,
             q = rec.q,
@@ -1393,9 +1476,9 @@ if CreateFrame then
         pcall(D.OnAddon, D, a2, a4)
       end
     elseif event == "ENCOUNTER_END" then
-      pcall(D.OnEncounterEnd, D, a2, a5)
+      pcall(D.OnEncounterEnd, D, a2, a5, a1)
     elseif event == "BOSS_KILL" then
-      pcall(D.OnBossKill, D, a2)
+      pcall(D.OnBossKill, D, a2, a1)
     elseif event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
       local _, instType = currentZone()
       if instType == "raid" then D.requestRaidInfo() end

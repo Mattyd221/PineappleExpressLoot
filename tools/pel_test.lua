@@ -7182,4 +7182,130 @@ do
   realprint("traded without an award (N15): " .. (pass - pN15) .. " passed, " .. (fail - fN15) .. " failed")
 end
 
+-- N16: which boss a drop came from: the corpse's creature first, then the kill event.
+do
+  local pN16, fN16 = pass, fail
+  local D, B, R = PEL.Drops, PEL.Bags, PEL.Rules
+  local names = { "time", "UnitName", "UnitExists", "UnitIsDead", "UnitClassification", "GetInstanceInfo", "GetNumSavedInstances", "IsInGroup", "IsInRaid",
+    "InCombatLockdown", "RequestRaidInfo", "issecretvalue", "GetNumLootItems", "LootSlotHasItem", "GetLootSlotLink", "GetLootSlotInfo", "GetLootSourceInfo",
+    "GetLootThreshold", "SendChatMessage", "SendAddonMessage", "C_ChatInfo", "C_Timer" }
+  local g = {}
+  for _, n in ipairs(names) do g[n] = _G[n] end
+  local s0 = { st = PEL.state, seen = PEL.db.dropSeen, set = PEL.db.settings, rml = PEL.RealMasterLooter }
+  local BD, HS = 3052, 2981
+  local now, target, spawn, loot, zone
+  local HIDDEN = "hidden-value"
+  local function corpse(map, npc, kind) spawn = spawn + 1 return string.format("%s-0-7062-%d-18049-%d-%010X", kind or "Creature", map, npc, spawn) end
+  local function fresh(z)
+    now, spawn, target, zone = 1797811200, 0, nil, z or "The Barrow Deeps"
+    PEL.state = R.newState() PEL.db.state = PEL.state PEL.db.dropSeen = {}
+    PEL.db.settings = { prefs = { postLoot = false }, officers = {} }
+    PEL:BuildNameIndex() D._reset()
+  end
+  -- open loot through the real event path; returns each new drop's boss
+  local function open(...)
+    loot = { ... }
+    local before = #PEL.state.drops
+    B:OnLootOpened()
+    local out = {}
+    for i = before + 1, #PEL.state.drops do out[#out + 1] = PEL.state.drops[i].boss end
+    return table.concat(out, ",")
+  end
+  local nextItem = 700000
+  local function item(guid, q) nextItem = nextItem + 1 return { id = nextItem, guid = guid, q = q or 4 } end
+  local function is(label, got, want) check("N16 " .. label, got == want, got) end
+  local ok, err = pcall(function()
+    time = function() return now end
+    UnitExists = function() return target ~= nil end
+    UnitName = function(u) if u == "player" then return "Mel" end return target and target.name end
+    UnitIsDead = function() return target and target.dead end
+    UnitClassification = function() return target and target.class end
+    issecretvalue = function(v) return v == HIDDEN end
+    GetInstanceInfo = function() return zone, "raid" end
+    GetNumSavedInstances = function() return 0 end
+    IsInGroup, IsInRaid = function() return true end, function() return true end
+    InCombatLockdown = function() return false end
+    RequestRaidInfo, SendChatMessage, SendAddonMessage = function() end, function() end, function() return true end
+    C_ChatInfo, C_Timer = nil, { After = function() end }
+    GetLootThreshold = function() return 4 end
+    GetNumLootItems = function() return #loot end
+    LootSlotHasItem = function(i) return loot[i] ~= nil end
+    GetLootSlotLink = function(i) return "|cffa335ee|Hitem:" .. loot[i].id .. "::::|h[Item]|h|r" end
+    GetLootSlotInfo = function() return nil, "x", 1, 4 end
+    GetLootSourceInfo = function(i) return loot[i].guid, loot[i].guid and 1 or nil end
+    PEL.RealMasterLooter = function() return true end
+
+    -- every known boss, looted from its corpse with the client hiding the target
+    for map, z in pairs({ [BD] = "The Barrow Deeps", [HS] = "Hyjal Summit" }) do
+      fresh(z)
+      local bad, n = {}, 0
+      for npc, enc in pairs(D.BOSS_NPCS[map]) do
+        n = n + 1
+        target = { name = HIDDEN, dead = true, class = HIDDEN }
+        local got = open(item(corpse(map, npc)))
+        if got ~= D.ENCOUNTERS[enc] or not got then bad[#bad + 1] = npc .. "=" .. tostring(got) end
+      end
+      check("N16 positive: every " .. z .. " boss corpse is labelled", #bad == 0 and n >= 10, table.concat(bad, " "))
+    end
+
+    -- the Dec 23 raid
+    fresh()
+    D:OnEncounterEnd("Torment of the Sayaad", 1, 3485) now = now + 8
+    target = { name = "Ravus", dead = true, class = "elite" }
+    is("positive: a fight named after nobody in it", open(item(corpse(BD, 259905))), "Torment of the Sayaad")
+    target = { name = "Darlissa", dead = true, class = "elite" }
+    is("positive: and its second boss", open(item(corpse(BD, 259906))), "Torment of the Sayaad")
+    now = now + 20
+    is("negative: trash looted right after a boss is trash", open(item(corpse(BD, 266595))), "Trash")
+    target = nil
+    is("negative: also with nothing targeted", open(item(corpse(BD, 266595))), "Trash")
+    is("positive: boss and trash in one loot window are told apart", open(item(corpse(BD, 259907)), item(corpse(BD, 266595))), "Amethrax,Trash")
+    now = now + 3600
+    is("positive: a boss looted an hour later keeps its name", open(item(corpse(BD, 259904))), "Elder Tangleclaw")
+    is("positive: a boss with no kill event at all", open(item(corpse(BD, 259913))), "Umbrinoth")
+
+    -- chests: bosses that give up leave one
+    fresh() D:OnEncounterEnd("Sonya Darkhallow", 1, 3490) now = now + 400
+    target = { name = "Some Add", dead = true, class = "elite" }
+    is("positive: a chest is the last boss's, whatever I have targeted", open(item(corpse(BD, 5001, "GameObject"))), "Sonya Darkhallow")
+    now = now + 900
+    is("negative: a chest long after the kill isn't", open(item(corpse(BD, 5002, "GameObject"))), "Trash")
+    fresh() D:OnEncounterEnd("Sonya Darkhallow", 0, 3490)
+    is("negative: a wipe names nothing", open(item(corpse(BD, 5003, "GameObject"))), "Trash")
+    fresh("Hyjal Summit") D:OnEncounterEnd("The Wild King", 1, 3349) zone = "The Barrow Deeps"
+    is("negative: nor does a boss from another raid", open(item(corpse(BD, 5004, "GameObject"))), "Trash")
+
+    -- the game's own (translated) name is used once heard
+    fresh() D:OnBossKill("Amethrax DE", 3484)
+    is("positive: the client's name for the boss is used", open(item(corpse(BD, 259907))), "Amethrax DE")
+
+    -- a raid without ids, or loot that hides its source: the kill event decides
+    fresh("Molten Core") D:OnEncounterEnd("Lucifron", 1, 663) now = now + 5
+    target = { name = HIDDEN, dead = true, class = HIDDEN }
+    is("positive: unknown raid, hidden target", open(item(corpse(409, 12118))), "Lucifron")
+    target = { name = "Core Hound", dead = true, class = "elite" }
+    is("negative: unknown raid, dead trash targeted", open(item(corpse(409, 11671))), "Trash")
+    now = now + 301 target = nil
+    is("negative: unknown raid, too long after the kill", open(item(corpse(409, 11671))), "Trash")
+    fresh() D:OnEncounterEnd("Chillhowl", 1, 3491) target = { name = HIDDEN, dead = true, class = HIDDEN }
+    is("positive: hidden source falls back to the kill", open(item(HIDDEN)), "Chillhowl")
+
+    -- trash tracking off
+    fresh() D.set("includeTrash", false)
+    is("positive: trash off still records a boss corpse", open(item(corpse(BD, 259867)), item(corpse(BD, 266595))), "Chillhowl")
+    is("negative: trash off records no trash", open(item(corpse(BD, 266595))), "")
+
+    -- reopening
+    fresh()
+    local c = item(corpse(BD, 259866))
+    is("positive: first look at the corpse", open(c), "Well of Sorrow")
+    is("negative: opening it again adds nothing", open(c), "")
+  end)
+  for _, n in ipairs(names) do _G[n] = g[n] end
+  PEL.state, PEL.db.state, PEL.db.dropSeen, PEL.db.settings, PEL.RealMasterLooter = s0.st, s0.st, s0.seen, s0.set, s0.rml
+  D._reset() PEL:BuildNameIndex()
+  if not ok then realprint("N16 bosses: " .. tostring(err)) fail = fail + 1 end
+  realprint("boss names on drops (N16): " .. (pass - pN16) .. " passed, " .. (fail - fN16) .. " failed")
+end
+
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")
