@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.30 (December 2026)
+
+No new files this time, so a /reload is enough. Works alongside 1.0.29 in the same raid, but everyone should update.
+
+Most of this is by Mattyd221 (Zipperz).
+
+- **Master looter, if you win, press Award:** when you win your own roll, the roll window opens with a gold "YOU WON THIS! Press Award to record it" bar, plus a message on your screen. The next roll waits until you award, cancel or re-roll. Before, a win you didn't record was lost when the next roll started.
+- **Rolls survive a /reload:** a roll in progress is still there for the master looter afterwards, for up to 30 minutes.
+- **Roll window spacing:** the roll and its range have their own columns, so long transmog rolls such as 316 (69-420) stay on one line.
+- **"Not answered" is right again:** raiders who had already rolled or passed could still be listed, because the game sometimes gives only their first name. Fixed for the master looter's "Waiting to roll" list too.
+- **Raid Drops, right boss:** loot is matched to its boss by the corpse it came from, for every Hyjal Summit and Barrow Deeps boss. It no longer ends up under Trash.
+- **Raid Drops, Up next:** items the master looter won, and items traded without an award, no longer get stuck there. Lockouts shows "Traded to X, no award" for those.
+- **Item names and loot timers:** two parts of the addon shared a hidden tooltip, which could mix up item names and trade timers. Fixed, and wrong names saved earlier are cleared once.
+- **Trades:** two trades right after each other are both recorded, and giving back loot you were holding no longer shows as a mismatch.
+- **Who can edit in a group:** only the master looter can record awards or change prio, BiS lists, classes and specs, so the raid's data can't split into different copies.
+- **Importing reserves:** the master looter does it in a group. If the group has no master looter, an officer can. The raid gets them once that officer is set as master looter.
+- **Live sharing:** a new master looter's addon checks for newer officer data before sending. Damaged updates are refused, and officers get an "Accept ML's copy" button when an older copy was blocked.
+- **Fixing old awards:** changing or removing an award from an earlier week gives the reserve weeks back and uses the new winner's, without touching this week's +1s.
+- **Renaming a player** now also updates their old rolls, waiting trades and past wins.
+- **Combat:** the main window no longer causes blocked-action errors. Master loot can't be handed out while you're in combat: press Award again afterwards.
+
 ## 1.0.29 (December 2026)
 
 Restart the game fully after this update. A /reload isn't enough, because it adds a new file.

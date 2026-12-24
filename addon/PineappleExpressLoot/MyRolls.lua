@@ -130,17 +130,21 @@ local function chooseSoon(inc, kind, say)
   if C_Timer and C_Timer.After then C_Timer.After(0.5 + math.random() * 1.5, go) else go() end
 end
 
--- Big text in the middle of the screen when a roll starts and the master looter
--- can't post a real raid warning.
-function M.startWarning(itemId, seconds)
-  if not itemId or not M.get("startWarning") then return end
-  local text = "Roll for " .. linkOf(itemId) .. (seconds and (": " .. seconds .. " seconds") or "")
+-- Big text in the middle of my own screen, with the warning sound.
+function M.bigText(text)
   if RaidNotice_AddMessage and RaidWarningFrame then
     pcall(RaidNotice_AddMessage, RaidWarningFrame, text, (ChatTypeInfo and ChatTypeInfo["RAID_WARNING"]) or { r = 1, g = 0.28, b = 0 })
     M.play("warning")
   elseif UIErrorsFrame and UIErrorsFrame.AddMessage then
     pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.28, 0)
   end
+end
+
+-- Big text in the middle of the screen when a roll starts and the master looter
+-- can't post a real raid warning.
+function M.startWarning(itemId, seconds)
+  if not itemId or not M.get("startWarning") then return end
+  M.bigText("Roll for " .. linkOf(itemId) .. (seconds and (": " .. seconds .. " seconds") or ""))
 end
 
 -- An item I can't use: no window, and I pass so nobody waits for me. Never for

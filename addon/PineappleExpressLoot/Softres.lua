@@ -52,11 +52,19 @@ function S.summary(doc)
   return { players = players, reserves = count, instances = instances, locked = meta.lockedAt ~= nil and meta.lockedAt ~= U.null }
 end
 
+-- The master looter imports in a group. While the group has no master looter yet, an
+-- officer can, so reserves are ready before loot is set up. Outside a group: officers.
+function S.canImport()
+  if PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then return true end
+  return ((IsInGroup and IsInGroup()) and PEL:IsOfficer() and not PEL:GroupHasMasterLooter()) and true or false
+end
+
 -- Add new players to the roster and count the reserves for the current raid week.
 -- Returns result table, or nil and an error. Importing the same week twice is harmless.
 function S.import(doc, weekId)
-  if (IsInGroup and IsInGroup()) and not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
-    PEL:Print("While in a group, only the master looter can import soft reserves.")
+  local grouped = IsInGroup and IsInGroup()
+  if grouped and not S.canImport() then
+    PEL:Print("Only the master looter can import soft reserves. If the group has none, an officer can.")
     return nil, "not master looter"
   end
   local state = PEL.state
@@ -83,5 +91,14 @@ function S.import(doc, weekId)
   end
   PEL:Audit("softres_import", { week = weekId, players = #added, changed = changed, swapped = swapped })
   PEL:Fire("DATA")
+  if grouped and not PEL:GroupHasMasterLooter() then
+    -- nobody shares yet: count this as a change, so whoever becomes master looter with
+    -- older data is told about this copy instead of overwriting it
+    if changed or #added > 0 then
+      state.rev = (tonumber(state.rev) or 0) + 1
+      state.revAt = time()
+    end
+    PEL:Print("Reserves imported on this computer only. The raid gets them once you're set as master looter.")
+  end
   return { week = weekId, changed = changed, added = added, changes = changes, swapped = swapped }
 end

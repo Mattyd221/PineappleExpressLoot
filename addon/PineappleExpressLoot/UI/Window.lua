@@ -3442,8 +3442,8 @@ B["reserves/Import"] = function(p)
   local check = button(p, "Check", 100, 26, doCheck)
   check:SetPoint("TOPLEFT", look, "BOTTOMLEFT", 0, -12)
   go = button(p, "Import and count this week", RIGHT_W, 32, function()
-    if not (PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit()) then
-      foundNote:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import.|r")
+    if not PEL.Softres.canImport() then
+      foundNote:SetText(hex(C.red) .. "Only the master looter can import, or an officer while the group has none.|r")
       return
     end
     -- always read what's in the box now (Dec 22): it used to reuse the export
@@ -3452,7 +3452,7 @@ B["reserves/Import"] = function(p)
     if not current then return end
     local res, err = PEL.Softres.import(current)
     if not res then
-      foundNote:SetText(hex(C.red) .. tostring(err or "Only the master looter, or an officer outside a group, can import.") .. "|r")
+      foundNote:SetText(hex(C.red) .. tostring(err or "Only the master looter can import, or an officer while the group has none.") .. "|r")
       return
     end
     if res.changed and PEL.Announce then PEL.Announce.softresImported() end
@@ -3475,7 +3475,7 @@ B["reserves/Import"] = function(p)
   check:SetPoint("BOTTOMLEFT", left, "BOTTOMLEFT", 12, 10)
 
   return function()
-    if PEL.Awards and PEL.Awards.canEdit and PEL.Awards.canEdit() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only the master looter, or an officer outside a group, can import.|r") end
+    if PEL.Softres.canImport() then go:Enable() else go:Disable() foundNote:SetText(hex(C.red) .. "Only the master looter can import, or an officer while the group has none.|r") end
   end
 end
 
@@ -4119,7 +4119,10 @@ B["roll/Roll order"] = function(p)
 
     local pl = winner and PEL.state.players[winner]
     selName:SetText(winner and (classColor(pl and pl.class) .. winner .. "|r") or hex(C.muted) .. "Nobody yet|r")
-    if s.selected and def and s.selected ~= def then
+    if Roll:OwnWinPending() then
+      noteText:SetText("YOU WON THIS! Press Award to record it. The next roll waits until you do.")
+      note:Show() back:SetShown(s.selected and def and s.selected ~= def and true or false)
+    elseif s.selected and def and s.selected ~= def then
       noteText:SetText("Not the top of the roll order. " .. def .. " ranks first, and you are overriding that.")
       note:Show() back:Show()
     else
@@ -6263,6 +6266,17 @@ function UI:BuildRollStrip()
   local fline = foot:CreateTexture(nil, "ARTWORK")
   fline:SetPoint("TOPLEFT", -5, 0) fline:SetPoint("TOPRIGHT", 5, 0) fline:SetHeight(1)
   setColor(fline, C.line)
+  -- I hand out the loot and I won: nothing to trade, so Award is easy to forget
+  local own = CreateFrame("Frame", nil, f)
+  own:SetHeight(30)
+  local ownBg = own:CreateTexture(nil, "BACKGROUND")
+  ownBg:SetAllPoints()
+  setColor(ownBg, C.gold)
+  local ownT = label(own, 13, C.onGold, "CENTER")
+  ownT:SetPoint("LEFT", 6, 0) ownT:SetPoint("RIGHT", -6, 0) ownT:SetWordWrap(false)
+  setFont(ownT, 13, true)
+  ownT:SetText("YOU WON THIS! Press Award to record it.")
+  own:Hide()
   local wl = label(foot, 10, C.muted)
   wl:SetPoint("TOPLEFT", 2, -8)
   wl:SetText("WINNER")
@@ -6317,7 +6331,7 @@ function UI:BuildRollStrip()
     local s = Roll.session
     local can = Roll.canRun()
     for _, r in ipairs(rows) do r:Hide() end
-    more:Hide() waitText:Hide() ready:Hide() nextRow:Hide() hist:Hide()
+    more:Hide() waitText:Hide() ready:Hide() nextRow:Hide() hist:Hide() own:Hide()
     local st = Roll.staged
     if not s and st then
       -- an item is picked: show it with Start Roll
@@ -6509,6 +6523,13 @@ function UI:BuildRollStrip()
       y = y + 24
     end
 
+    if Roll:OwnWinPending() then
+      own:ClearAllPoints()
+      own:SetPoint("TOPLEFT", 1, -(y + 6)) own:SetPoint("TOPRIGHT", -1, -(y + 6))
+      own:Show()
+      y = y + 32
+    end
+
     -- footer
     foot:ClearAllPoints()
     foot:SetPoint("TOPLEFT", 6, -(y + 6)) foot:SetPoint("TOPRIGHT", -6, -(y + 6))
@@ -6554,6 +6575,8 @@ function UI:ShowRoll()
   if f.Raise then f:Raise() end
   f:Refresh()
 end
+
+PEL:On("OWN_WIN", function() UI:ShowRoll() end)
 
 function UI:ToggleBags()
   local f = self.bags or self:BuildBags()

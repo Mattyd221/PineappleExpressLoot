@@ -228,7 +228,15 @@ elseif sec == "ready" or sec == "rollfull" then
     s.rolls.Rhea = { value = 64, min = 1, max = 69 } s.rolls.Siid = { value = 241, min = 69, max = 420 }
     PEL.Bags.settings().autoDisenchanter = "Guy"
     if tab == "next" then PEL.Roll:Stage("|cffa335ee|Hitem:"..idl[2].."::::::::|h["..(NM[idl[2]] or "Item").."]|h|r") end
+    if tab == "mine" then   -- the master looter wins his own roll
+      s.interest["Form Issues"] = "MS" s.rolls["Form Issues"] = { value = 99, min = 1, max = 100 }
+      PEL.Roll:Stop()
+    end
     PEL.UI:OpenRoll()
+    if tab == "page" then
+      s.interest["Form Issues"] = "MS" s.rolls["Form Issues"] = { value = 99, min = 1, max = 100 }
+      PEL.Roll:Stop() PEL.UI.rollStrip:Hide() PEL.UI:Select("roll", "Roll order")
+    end
   end
 elseif sec == "recover" or sec == "versions" then
   -- 1.0.29: live sync paused after a crash; a finished raid version check
@@ -239,11 +247,11 @@ elseif sec == "recover" or sec == "versions" then
     PEL.Live.staleHold = { peer = "Kalaena", peerInfo = { rev = 214, logCount = 96 }, mine = { rev = 180, logCount = 71 }, at = time() }
     PEL.UI:Open("dist", "Sync")
   else
-    PEL.version = "1.0.29"
+    PEL.version = "1.0.30"
     local ro, re = {}, {}
     for i, r in ipairs(roster) do
       ro[i] = { name = r[1], class = PEL.state.players[r[1]] and PEL.state.players[r[1]].class, online = i ~= 5 }
-      if i ~= 3 and i ~= 5 then re[PEL.Util.fullKey(r[1])] = { name = r[1], version = (i == 2 or i == 7) and "1.0.27" or "1.0.29" } end
+      if i ~= 3 and i ~= 5 then re[PEL.Util.fullKey(r[1])] = { name = r[1], version = (i == 2 or i == 7) and "1.0.27" or "1.0.30" } end
     end
     PEL.Version.last = { id = "1", by = "Form Issues", startedAt = time(), done = true, roster = ro, responses = re }
     PEL.UI:Open("dist", "Versions")

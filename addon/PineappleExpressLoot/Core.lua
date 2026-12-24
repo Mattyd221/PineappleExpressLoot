@@ -201,6 +201,14 @@ function PEL:RealMasterLooter()
   return false
 end
 
+-- Is master loot on at all in this group, whoever has it?
+function PEL:GroupHasMasterLooter()
+  local fn = (C_PartyInfo and C_PartyInfo.GetLootMethod) or GetLootMethod
+  if not fn or not (IsInGroup and IsInGroup()) then return false end
+  local method = fn()
+  return method == "master" or method == MASTER
+end
+
 function PEL:CanManage()
   return self:IsOfficer() or self:IsMasterLooter()
 end

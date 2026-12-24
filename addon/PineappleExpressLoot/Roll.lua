@@ -442,7 +442,10 @@ function Roll:OwnWinPending()
   return winner ~= nil and U.samePlayer(winner, PEL:Me() or "")
 end
 local function remindOwnWin(s)
-  PEL:Print("You won " .. (s.item.link or s.item.name or "this item") .. ". Press Award to record it, or Cancel the roll, before you start the next one.")
+  local what = s.item.link or s.item.name or "this item"
+  PEL:Print("You won " .. what .. ". Press Award to record it, or Cancel the roll, before you start the next one.")
+  if PEL.MyRolls and PEL.MyRolls.bigText then PEL.MyRolls.bigText("You won " .. what .. ". Press Award!") end
+  PEL:Fire("OWN_WIN")   -- opens the roll window, where the Award button is
 end
 
 function Roll:Start(itemOrLink, seconds)

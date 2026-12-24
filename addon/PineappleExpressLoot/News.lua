@@ -2,6 +2,22 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.30", date = "December 2026", items = {
+    "|cffffffffMaster looter, if you win, press Award:|r when you win your own roll, the roll window opens with a gold \"YOU WON THIS! Press Award to record it\" bar, plus a message on your screen. The next roll waits until you award, cancel or re-roll. Before, a win you didn't record was lost when the next roll started.",
+    "|cffffffffRolls survive a /reload:|r a roll in progress is still there for the master looter afterwards, for up to 30 minutes.",
+    "|cffffffffRoll window spacing:|r the roll and its range have their own columns, so long transmog rolls such as 316 (69-420) stay on one line.",
+    "|cffffffff\"Not answered\" is right again:|r raiders who had already rolled or passed could still be listed, because the game sometimes gives only their first name. Fixed for the master looter's \"Waiting to roll\" list too.",
+    "|cffffffffRaid Drops, right boss:|r loot is matched to its boss by the corpse it came from, for every Hyjal Summit and Barrow Deeps boss. It no longer ends up under Trash.",
+    "|cffffffffRaid Drops, Up next:|r items the master looter won, and items traded without an award, no longer get stuck there. Lockouts shows \"Traded to X, no award\" for those.",
+    "|cffffffffItem names and loot timers:|r two parts of the addon shared a hidden tooltip, which could mix up item names and trade timers. Fixed, and wrong names saved earlier are cleared once.",
+    "|cffffffffTrades:|r two trades right after each other are both recorded, and giving back loot you were holding no longer shows as a mismatch.",
+    "|cffffffffWho can edit in a group:|r only the master looter can record awards or change prio, BiS lists, classes and specs, so the raid's data can't split into different copies.",
+    "|cffffffffImporting reserves:|r the master looter does it in a group. If the group has no master looter, an officer can. The raid gets them once that officer is set as master looter.",
+    "|cffffffffLive sharing:|r a new master looter's addon checks for newer officer data before sending. Damaged updates are refused, and officers get an \"Accept ML's copy\" button when an older copy was blocked.",
+    "|cffffffffFixing old awards:|r changing or removing an award from an earlier week gives the reserve weeks back and uses the new winner's, without touching this week's +1s.",
+    "|cffffffffRenaming a player|r now also updates their old rolls, waiting trades and past wins.",
+    "|cffffffffCombat:|r the main window no longer causes blocked-action errors. Master loot can't be handed out while you're in combat: press Award again afterwards.",
+  } },
   { version = "1.0.29", date = "December 2026", items = {
     "|cffffffffCrash recovery:|r if the master looter crashes and comes back with older loot data, the addon notices that an officer has a newer copy and waits instead of overwriting the raid. Distribution > Export & Sync then offers to recover the officer's copy or send yours anyway.",
     "|cffffffffAwards reach the raid faster,|r about half a second after an award, a removed award or a finished trade, so less is lost if someone disconnects.",

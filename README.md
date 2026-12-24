@@ -49,6 +49,8 @@ sharing all talk to each other over addon messages.
   chose.
 - A **live roll list** shows everyone's choice and roll, grouped and ordered the way the loot is
   decided, so raiders can see where they stand.
+- If the **master looter wins**, the Roll window opens with a gold bar asking them to press Award. The
+  next roll waits until the win is awarded, cancelled or re-rolled.
 - The master looter's **Roll window** suggests the winner and shows what each player wears in that slot
   and who hasn't rolled yet. They can pick someone else (logged as an override), and award by master
   loot or by trade. The winner gets the game's "You won" toast.
@@ -64,7 +66,7 @@ sharing all talk to each other over addon messages.
   and greens can be added in Settings > Master looter.
 
 ### Reserves and weeks
-- Imports soft reserves from **Softres.it**. Re-importing the same week replaces that week's
+- Imports soft reserves from **Softres.it** (the master looter in a group, or an officer while the group has none). Re-importing the same week replaces that week's
   reserves, and importing the same list twice changes nothing.
 - **Weeks** are counted per player, per item, per raid week. They carry over through skipped weeks
   and swaps. A win spends that item's weeks, but the history is kept.

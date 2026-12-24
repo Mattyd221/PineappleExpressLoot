@@ -5726,6 +5726,18 @@ do
         okImpUi and resNonML == nil and errNonML == "not master looter" and PEL.state.players["NewRaider"] == nil,
         tostring(errImpUi) .. " res=" .. tostring(resNonML))
 
+      -- 1.0.30: no master looter in the group yet: an officer can, a raider can't
+      GetLootMethod = function() return "group" end
+      local rev0 = PEL.state.rev or 0
+      GetGuildInfo = function() return "Pineapple Express", "Raider", 5 end
+      check("30: a raider can't import reserves when there's no master looter", PEL.Softres.import(srDoc) == nil and not PEL.Softres.canImport())
+      GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      local resNoML = PEL.Softres.import(srDoc)
+      check("30: an officer can import reserves when there's no master looter, and it counts as newer data",
+        type(resNoML) == "table" and PEL.state.players["NewRaider"] ~= nil and PEL.state.rev == rev0 + 1)
+      check("30: awards still need the master looter", not PEL.Awards.canEdit())
+      PEL.state.players["NewRaider"] = nil PEL:BuildNameIndex()
+
       -- Positive: real ML can import via Softres.import cleanly
       UnitName = function() return "RealML" end
       GetLootMethod = function() return "master", 0, 1 end
@@ -7029,8 +7041,11 @@ do
     world() lootAll(X, Y)
     local s = rolled(X, { Mel = 90, Ray = 40 }, true)
     check("N14 negative: nothing pending while the roll is open", not Rl:OwnWinPending())
+    local opened = 0
+    PEL:On("OWN_WIN", function() opened = opened + 1 end)
     Rl:Stop()
     check("N14 positive: closing a roll I won reminds me once", Rl:OwnWinPending() and reminders() == 1, reminders())
+    check("30: winning my own roll opens the roll window", opened == 1)
     Rl:Stop()
     check("N14 negative: closing it again doesn't repeat it", reminders() == 1, reminders())
     Rl:Stage(link(Y))
