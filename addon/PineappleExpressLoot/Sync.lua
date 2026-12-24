@@ -107,9 +107,26 @@ function S.parse(text)
   return S.normalizeDoc(doc)
 end
 
--- Shared by the import box and live updates: fixes key types after JSON.
+local function stripNull(v, seen)
+  if v == U.null then return nil end
+  if type(v) ~= "table" then return v end
+  seen = seen or {}
+  if seen[v] then return v end
+  seen[v] = true
+  for k, val0 in pairs(v) do
+    if val0 == U.null then
+      v[k] = nil
+    elseif type(val0) == "table" then
+      stripNull(val0, seen)
+    end
+  end
+  return v
+end
+
+-- Shared by the import box and live updates: fixes key types and strips JSON nulls.
 function S.normalizeDoc(doc)
   if type(doc) ~= "table" or type(doc.players) ~= "table" then return nil, "no players in this export" end
+  stripNull(doc)
   for _, m in ipairs(ITEM_MAPS) do doc[m] = numericKeys(doc[m]) end
   doc.wins = doc.wins or {}
   local pr = {}
@@ -127,7 +144,7 @@ local function label(player, path) return player .. " · " .. path end
 -- Format a player's active reserve set as sorted item ids ("101, 202" or "—").
 local function activeText(map)
   local ids = {}
-  for id, on in pairs(map or {}) do if on then ids[#ids + 1] = tonumber(id) or id end end
+  for id, on in pairs(map or {}) do if val(on) then ids[#ids + 1] = tonumber(id) or id end end
   table.sort(ids)
   if #ids == 0 then return "—" end
   local out = {}
@@ -163,7 +180,7 @@ function S.diff(doc)
       conflict(name, "player", "class", mine.class, val(theirs.class), "class")
       local tw, mw = doc.wins[name] or {}, st.wins[name] or {}
       for _, f in ipairs(WIN_FIELDS) do
-        conflict(name, "wins", f, mw[f] or 0, tw[f] or 0, "wins " .. f)
+        conflict(name, "wins", f, val(mw[f]) or 0, val(tw[f]) or 0, "wins " .. f)
       end
       for _, m in ipairs({ "weeks", "spent" }) do
         local mm, tm = (st[m][name] or {}), (doc[m][name] or {})
@@ -174,7 +191,7 @@ function S.diff(doc)
         for id in pairs(seen) do ids[#ids + 1] = id end
         table.sort(ids)
         for _, id in ipairs(ids) do
-          conflict(name, m, id, mm[id] or 0, tm[id] or 0, m .. " item " .. id)
+          conflict(name, m, id, val(mm[id]) or 0, val(tm[id]) or 0, m .. " item " .. id)
         end
       end
       local ma, ta = activeText(st.active and st.active[name]), activeText(doc.active and doc.active[name])
@@ -216,10 +233,11 @@ function S.diff(doc)
                                         entry = doc.bis or {}, text = "BiS lists (all rows)" }
     end
     local mc, tc = PEL.Bis.cfg(), doc.bisCfg or {}
+    local normTc = { maxRank = val(tc.maxRank) or 3, bySpec = val(tc.bySpec) and true or false, gear = val(tc.gear) ~= false }
     local function cs(c) return "rank<=" .. tostring(c.maxRank) .. (c.bySpec and " by spec" or " by class") .. (c.gear == false and ", gear off" or ", gear on") end
-    if cs(mc) ~= cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }) then
+    if cs(mc) ~= cs(normTc) then
       d.conflicts[#d.conflicts + 1] = { player = "BiS settings", kind = "bisCfg", field = "bisCfg", mine = cs(mc),
-                                        theirs = cs({ maxRank = tc.maxRank or 3, bySpec = tc.bySpec, gear = tc.gear }), entry = tc, text = "BiS settings" }
+                                        theirs = cs(normTc), entry = normTc, text = "BiS settings" }
     end
   end
   -- Log entries missing here (matched by stable uid when present, else content signature
@@ -323,22 +341,6 @@ function S.unresolved(d)
   return n
 end
 
-local function stripNull(v, seen)
-  if v == U.null then return nil end
-  if type(v) ~= "table" then return v end
-  seen = seen or {}
-  if seen[v] then return v end
-  seen[v] = true
-  for k, val0 in pairs(v) do
-    if val0 == U.null then
-      v[k] = nil
-    elseif type(val0) == "table" then
-      stripNull(val0, seen)
-    end
-  end
-  return v
-end
-
 -- Apply an import. Requires every conflict to have a choice. New players and
 -- unseen log entries are added; conflicts follow the officer's choices.
 function S.apply(doc, d)
@@ -374,17 +376,18 @@ function S.apply(doc, d)
       elseif c.kind == "bis" then
         st.bis = stripNull(c.entry)
       elseif c.kind == "bisCfg" then
-        st.bisCfg = { maxRank = c.entry.maxRank or 3, bySpec = c.entry.bySpec and true or false, gear = c.entry.gear ~= false }
+        st.bisCfg = { maxRank = val(c.entry.maxRank) or 3, bySpec = val(c.entry.bySpec) and true or false, gear = val(c.entry.gear) ~= false }
       elseif c.kind == "prio" then
         st.prio = st.prio or {}
         st.prio[c.field] = stripNull(c.entry)
       elseif c.kind == "player" then
-        st.players[c.player][c.field] = c.theirs
+        st.players[c.player][c.field] = val(c.theirs)
       elseif c.kind == "wins" then
-        st.wins[c.player][c.field] = c.theirs
+        st.wins[c.player][c.field] = val(c.theirs) or 0
       else
         st[c.kind][c.player] = st[c.kind][c.player] or {}
-        st[c.kind][c.player][c.field] = (c.theirs ~= 0) and c.theirs or nil
+        local tv = val(c.theirs)
+        st[c.kind][c.player][c.field] = (tv and tv ~= 0) and tv or nil
       end
     end
   end
@@ -443,7 +446,7 @@ function S.apply(doc, d)
   local appliedAdded = 0
   st.applied = st.applied or {}
   for k, v in pairs(doc.applied or {}) do
-    if st.applied[k] ~= v then st.applied[k] = v appliedAdded = appliedAdded + 1 end
+    if v ~= U.null and st.applied[k] ~= v then st.applied[k] = v appliedAdded = appliedAdded + 1 end
   end
   local didChange = (taken > 0 or #d.new > 0 or logAdded > 0 or dropAdded > 0 or appliedAdded > 0)
   if didChange and tonumber(doc.rev) and tonumber(doc.rev) > (tonumber(st.rev) or 0) then

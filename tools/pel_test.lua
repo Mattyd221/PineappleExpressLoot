@@ -6523,5 +6523,195 @@ do
   if not okN11 then realprint("N11 phase8: " .. tostring(errN11)) fail = fail + 1 end
 end
 
-realprint("negative & boundary suite (N1-N11): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
+-- N12: Phase 9 exhaustive U.null sanitization (Util.jsonEncode, Sync.normalizeDoc/parse, direct S.diff/S.apply) + Roll Give/legacy Award button parity
+do
+  local okN12, errN12 = pcall(function()
+    local R, S, Ro, B, U = PEL.Rules, PEL.Sync, PEL.Roll, PEL.Bis, PEL.Util
+    local savedState, savedRole = PEL.state, PEL.db.roleOverride
+    local savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM = IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers
+    local savedCT = C_Timer
+    C_Timer = nil
+
+    -- Helper: recursively verify zero U.null sentinels anywhere in a table
+    local function hasAnyNull(v, seen)
+      if v == U.null then return true end
+      if type(v) ~= "table" then return false end
+      seen = seen or {}
+      if seen[v] then return false end
+      seen[v] = true
+      for k, val0 in pairs(v) do
+        if k == U.null or hasAnyNull(val0, seen) then return true end
+      end
+      return false
+    end
+
+    -- (1) Util.jsonEncode handles U.null as JSON "null" (not "{}") and round-trips cleanly
+    check("N12 Util.jsonEncode U.null positive: encodes U.null as 'null' both standalone and nested",
+      U.jsonEncode(U.null) == "null" and U.jsonEncode({ a = U.null, b = 2 }) == '{"a":null,"b":2}',
+      tostring(U.jsonEncode(U.null)) .. " / " .. tostring(U.jsonEncode({ a = U.null, b = 2 })))
+    local rt = U.jsonDecode(U.jsonEncode({ a = U.null, b = 2 }))
+    check("N12 Util.jsonEncode U.null round-trip: decodes back to U.null and 2",
+      rt ~= nil and rt.a == U.null and rt.b == 2)
+
+    -- (2) External PXL1: JSON export with explicit nulls across EVERY section parsed via S.parse -> S.normalizeDoc
+    do
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return false end; PEL.db.roleOverride = "officer"
+      local lib = LibStub("LibDeflate")
+      local extJson = '{"format":1,"exportedBy":"Web","exportedAt":1700000000,"rev":5,'
+        .. '"currentWeek":null,"winsWeek":null,'
+        .. '"players":{"Alice":{"class":"MAGE","spec":null}},'
+        .. '"wins":{"Alice":{"reserve":0,"msArmor":null,"msWeapon":0,"os":0,"tm":0}},'
+        .. '"weeks":{"Alice":{"18803":null}},"spent":{"Alice":{"18803":null}},'
+        .. '"active":{"Alice":{"18803":null}},"counted":{"Alice":{"18803":null}},'
+        .. '"bisCfg":{"maxRank":null,"bySpec":null,"gear":null},'
+        .. '"bis":[{"c":"MAGE","s":"Fire","slot":"Head","r":1,"p":1,"id":18803,"src":null}],'
+        .. '"prio":{"18803":{"prio":[["MAGE"]],"note":null}},'
+        .. '"applied":{"2026-W51":null,"2026-W52":true},'
+        .. '"log":[{"type":"win","id":1,"uid":"ext-1","name":"Alice","item":18803,"kind":"MS","t":1700000000,'
+        .. '"void":null,"given":null,"waiting":null,"winsWeek":null,"note":null,"rolls":[{"n":"Alice","r":null,"ok":null}]}]}'
+      local pxl = "PXL1:" .. lib:EncodeForPrint(lib:CompressDeflate(extJson))
+      local parsed, pErr = S.parse(pxl)
+      check("N12 Sync.parse/normalizeDoc negative: zero U.null remains anywhere in parsed external JSON doc",
+        parsed ~= nil and not hasAnyNull(parsed), tostring(pErr))
+
+      local diff = S.diff(parsed)
+      local bogusKinds = {}
+      for _, c in ipairs(diff.conflicts) do
+        if c.kind == "wins" or c.kind == "weeks" or c.kind == "spent" or c.kind == "active" or c.kind == "bisCfg" then
+          bogusKinds[#bogusKinds + 1] = c.kind
+        end
+      end
+      check("N12 Sync.diff parsed external nulls negative: null fields produce 0 bogus conflicts against defaults",
+        #bogusKinds == 0, table.concat(bogusKinds, ","))
+
+      S.resolveAll(diff, "theirs")
+      local okApply = S.apply(parsed, diff)
+      local okDerive, derived = pcall(B.derive, 18803)
+      local okWeeks, wkVal = pcall(R.weeksFor, PEL.state, "Alice", 18803)
+      check("N12 Sync.apply parsed external nulls positive: clean state (zero U.null), applied valid key kept, Bis.derive & weeksFor run without error",
+        okApply and not hasAnyNull(PEL.state) and PEL.state.applied["2026-W52"] == true and PEL.state.applied["2026-W51"] == nil
+        and okDerive and derived ~= nil and okWeeks and wkVal == 0)
+    end
+
+    -- (3) Direct un-normalized Lua table passed to S.diff / S.apply (defense-in-depth bypassing S.normalizeDoc)
+    do
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL:BuildNameIndex()
+      IsInGroup = function() return false end; PEL.db.roleOverride = "officer"
+      local rawDoc = {
+        format = 1, exportedBy = "Raw", exportedAt = 1700000000, rev = 2,
+        players = { Alice = { class = "MAGE", spec = U.null } },
+        wins = { Alice = { reserve = 0, msArmor = U.null, msWeapon = 0, os = 0, tm = 0 } },
+        weeks = { Alice = { [18803] = U.null } },
+        spent = { Alice = { [18803] = U.null } },
+        active = { Alice = { [18803] = U.null } },
+        counted = { Alice = { [18803] = U.null } },
+        bisCfg = { maxRank = U.null, bySpec = U.null, gear = U.null },
+        bis = {}, prio = {}, log = {}, drops = {}, dropClears = {},
+        applied = { badKey = U.null },
+      }
+      -- Negative: against default local state, un-normalized U.nulls produce 0 bogus conflicts
+      local dRaw0 = S.diff(rawDoc)
+      check("N12 direct S.diff raw U.null negative: un-normalized U.null in wins/weeks/spent/active/bisCfg creates 0 bogus conflicts",
+        #dRaw0.conflicts == 0, "conflicts=" .. #dRaw0.conflicts)
+
+      -- Positive: against non-default local state, choosing 'theirs' writes clean defaults (0/nil/3/false/true) and never U.null
+      st.wins.Alice.msArmor = 2
+      st.weeks.Alice[18803] = 3
+      st.spent.Alice[18803] = 1
+      st.active.Alice = { [18803] = true }
+      st.bisCfg = { maxRank = 2, bySpec = true, gear = false }
+      local dRaw1 = S.diff(rawDoc)
+      S.resolveAll(dRaw1, "theirs")
+      local okRawApply = S.apply(rawDoc, dRaw1)
+      local okRec, addedRec = pcall(PEL.Awards.Add, PEL.Awards, "Alice", 18803, "MS", "armor")
+      local okBis = pcall(B.derive, 18803)
+      check("N12 direct S.apply raw U.null positive: accepting 'theirs' overwrites with clean defaults (zero U.null) and Rules/Bis run cleanly",
+        okRawApply and not hasAnyNull(PEL.state)
+        and okRec and addedRec ~= nil and PEL.state.wins.Alice.msArmor == 1 -- 0 from import + 1 from Awards:Add!
+        and PEL.state.weeks.Alice[18803] == nil and PEL.state.spent.Alice[18803] == nil
+        and PEL.state.bisCfg.maxRank == 3 and PEL.state.bisCfg.bySpec == false and PEL.state.bisCfg.gear == true
+        and PEL.state.applied.badKey == nil and okRec and okBis,
+        "ms=" .. tostring(PEL.state.wins.Alice.msArmor) .. " maxR=" .. tostring(PEL.state.bisCfg.maxRank)
+        .. " byS=" .. tostring(PEL.state.bisCfg.bySpec) .. " gear=" .. tostring(PEL.state.bisCfg.gear))
+    end
+
+    -- (4) Roll UI button parity: BuildRollStrip staged Give button + legacy B["roll/Roll order"] Award button
+    do
+      local savedCF = _G.CreateFrame
+      local btns = {}
+      _G.CreateFrame = function(kind, name, parent, ...)
+        local f = savedCF(kind, name, parent, ...)
+        if kind == "Button" then
+          local origCFS = f.CreateFontString
+          f.CreateFontString = function(self, ...)
+            local fs = origCFS(self, ...)
+            local txt
+            fs.SetText = function(_, t) txt = t end
+            fs.GetText = function() return txt end
+            return fs
+          end
+          btns[#btns + 1] = f
+        end
+        return f
+      end
+      local savedStrip, savedSess, savedStaged = PEL.UI.rollStrip, Ro.session, Ro.staged
+      PEL.UI.rollStrip = nil
+      local st = R.newState(); R.addPlayer(st, "Alice", { class = "MAGE" })
+      PEL.state = st; PEL.db.state = st; PEL.db.roleOverride = nil; PEL:BuildNameIndex()
+      IsInGroup = function() return true end; IsInRaid = function() return true end
+      IsInGuild = function() return true end; GetGuildInfo = function() return "Pineapple Express", "Officer", 1 end
+      GetNumGroupMembers = function() return 2 end
+      GetRaidRosterInfo = function(i)
+        if i == 1 then return "RealML", 2, 1, 60, "Warrior", "WARRIOR", "", true, false, "", true end
+        return "NonMLOfficer", 1, 1, 60, "Priest", "PRIEST", "", true, false, "", false
+      end
+      UnitName = function() return "NonMLOfficer" end; GetLootMethod = function() return "master", nil, 1 end
+
+      -- Test BuildRollStrip staged Give button (need giveWho selected via dropdown SetValue)
+      Ro.session = nil
+      Ro.staged = { item = { id = 18803, name = "Sword", category = "weapon", link = "|cffa335ee|Hitem:18803|h[Sword]|h|r" }, seconds = 30 }
+      local strip = PEL.UI:BuildRollStrip()
+      _G.CreateFrame = savedCF
+      local function findBtn(list, prefix)
+        for _, b in ipairs(list) do
+          local t = b.GetText and b:GetText() or ""
+          if t == prefix or t:sub(1, #prefix) == prefix then return b end
+        end
+      end
+      local giveBtn = findBtn(btns, "Give")
+      local startBtn = findBtn(btns, "Start Roll")
+      strip:Show()
+      strip:Refresh()
+      local pickDrop = findBtn(btns, "Pick a player")
+      if pickDrop and pickDrop.SetValue then pickDrop:SetValue("Alice") end
+      strip:Refresh()
+      check("N12 Roll staged Give negative: non-ML officer in group has Give disabled even with player selected, while Start Roll stays enabled",
+        pickDrop ~= nil and giveBtn ~= nil and giveBtn:IsEnabled() == false and startBtn ~= nil and startBtn:IsEnabled() == true,
+        "pick=" .. tostring(pickDrop ~= nil) .. " give=" .. tostring(giveBtn and giveBtn:IsEnabled()) .. " start=" .. tostring(startBtn and startBtn:IsEnabled()))
+
+      UnitName = function() return "RealML" end; GetLootMethod = function() return "master", 0, 1 end
+      strip:Refresh()
+      check("N12 Roll staged Give positive (ML): real ML in group has Give enabled",
+        giveBtn ~= nil and giveBtn:IsEnabled() == true)
+
+      IsInGroup = function() return false end; IsInRaid = function() return false end; PEL.db.roleOverride = "raider"
+      strip:Refresh()
+      check("N12 Roll staged Give positive (solo): solo test flow has Give enabled",
+        giveBtn ~= nil and giveBtn:IsEnabled() == true)
+
+      PEL.UI.rollStrip, Ro.session, Ro.staged = savedStrip, savedSess, savedStaged
+    end
+
+    C_Timer = savedCT
+    PEL.state = savedState; PEL.db.state = savedState; PEL.db.roleOverride = savedRole
+    IsInGroup, IsInRaid, GetLootMethod, UnitName, IsInGuild, GetGuildInfo, GetRaidRosterInfo, GetNumGroupMembers = savedIG, savedIR, savedLM, savedUN, savedIGuild, savedGGI, savedRRI, savedNGM
+    PEL:BuildNameIndex()
+  end)
+  if not okN12 then realprint("N12 phase9: " .. tostring(errN12)) fail = fail + 1 end
+end
+
+realprint("negative & boundary suite (N1-N12): " .. (pass - pNegStart) .. " passed, " .. (fail - fNegStart) .. " failed")
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

@@ -177,6 +177,7 @@ end
 
 local depth = 0   -- loot data is never deeply nested; a runaway depth means a table contains itself
 function U.jsonEncode(v)
+  if v == U.null then return "null" end
   local t = type(v)
   if t == "table" then
     depth = depth + 1
