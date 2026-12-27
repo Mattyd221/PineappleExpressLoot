@@ -6430,7 +6430,38 @@ function UI:BuildRollStrip()
     return hist.list
   end
 
+  -- "+1 from [item]" under a player whose +1 counts on this roll: the wins that gave
+  -- it to them this week. Nil when they have none.
+  local function plusOf(e)
+    for _, note in ipairs(e.notes or {}) do
+      local what = note:match("^%+1 (.+)$")
+      if what then
+        local from, byHand = PEL.Awards.plusFrom(e.name, what)
+        return { name = e.name, what = what, from = from, byHand = byHand }
+      end
+    end
+  end
+  local function plusText(p)
+    local t = {}
+    for _, a in ipairs(p.from) do
+      t[#t + 1] = itemLabel(a.item) .. hex(C.muted) .. " (" .. kindText(a.kind) .. (a.t and (", " .. date("%b %d", a.t)) or "") .. ")|r"
+    end
+    if p.byHand > 0 then t[#t + 1] = hex(C.muted) .. (p.byHand > 1 and (p.byHand .. " ") or "") .. "added by hand|r" end
+    return hex(C.red) .. "+1 from|r  " .. table.concat(t, ", ")
+  end
+  local function plusTip(owner, p)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_BOTTOMLEFT")
+    GameTooltip:SetText(p.name .. "'s +1 (" .. p.what .. ")")
+    for _, a in ipairs(p.from) do
+      GameTooltip:AddDoubleLine(itemLabel(a.item), kindText(a.kind) .. (a.t and date("  %a %b %d, %H:%M", a.t) or ""), 1, 1, 1, 0.7, 0.7, 0.7)
+    end
+    if p.byHand > 0 then GameTooltip:AddLine(p.byHand .. " added by hand, with no award behind it", 0.7, 0.7, 0.7, true) end
+    GameTooltip:Show()
+  end
+
   local rows = {}
+  local NAME_W = RS_COLS.range - RS_COLS.name - 6
   local function rowAt(i)
     local r = rows[i]
     if r then return r end
@@ -6438,7 +6469,8 @@ function UI:BuildRollStrip()
     r:SetHeight(RS_ROW)
     r.bg = r:CreateTexture(nil, "BACKGROUND") r.bg:SetAllPoints()
     r.mark = r:CreateTexture(nil, "ARTWORK") r.mark:SetPoint("TOPLEFT") r.mark:SetPoint("BOTTOMLEFT") r.mark:SetWidth(2)
-    r.name = label(r, 12, C.text) r.name:SetPoint("LEFT", RS_COLS.name - 2, 0) r.name:SetWidth(RS_COLS.range - RS_COLS.name - 6) r.name:SetWordWrap(false)
+    r.name = label(r, 12, C.text) r.name:SetPoint("LEFT", RS_COLS.name - 2, 0) r.name:SetWidth(NAME_W) r.name:SetWordWrap(false)
+    r.from = label(r, 11, C.muted) r.from:SetPoint("LEFT", RS_COLS.name + 10, 1) r.from:SetWidth(RS_W - RS_COLS.name - 24) r.from:SetWordWrap(false)
     r.range = label(r, 11, C.muted) r.range:SetPoint("LEFT", RS_COLS.range - 2, 0) r.range:SetWidth(54)
     r.roll = label(r, 12, C.text, "RIGHT") r.roll:SetPoint("LEFT", RS_COLS.roll - 2, 0) r.roll:SetWidth(32)
     r.check = label(r, 11, C.muted) r.check:SetPoint("LEFT", RS_COLS.check - 2, 0) r.check:SetWidth(RS_COLS.wear - RS_COLS.check - 6) r.check:SetWordWrap(false)
@@ -6450,8 +6482,14 @@ function UI:BuildRollStrip()
     r.under:Hide()
     r.count = label(r, 10, C.muted, "RIGHT") r.count:SetPoint("RIGHT", -6, 1)
     r:SetScript("OnClick", function(self) if self.pick then Roll:Select(self.pick) end end)
-    r:SetScript("OnEnter", function(self) if self.pick then setColor(self.bg, { 0.12, 0.125, 0.12, 1 }) end end)
-    r:SetScript("OnLeave", function(self) setColor(self.bg, self.base or { 0, 0, 0, 0 }) end)
+    r:SetScript("OnEnter", function(self)
+      if self.pick then setColor(self.bg, { 0.12, 0.125, 0.12, 1 }) end
+      if self.plus then plusTip(self, self.plus) end
+    end)
+    r:SetScript("OnLeave", function(self)
+      setColor(self.bg, self.base or { 0, 0, 0, 0 })
+      if self.plus then hideTip() end
+    end)
     -- hovering what they wear shows it; clicking there still picks the player
     r.wearHit = CreateFrame("Button", nil, r)
     r.wearHit:SetPoint("TOPLEFT", RS_COLS.wear - 2, 0) r.wearHit:SetPoint("BOTTOMRIGHT", -4, 0)
@@ -6710,7 +6748,11 @@ function UI:BuildRollStrip()
     for _, stage in ipairs(ranking) do
       if #stage.entries > 0 then
         lines[#lines + 1] = { stage = Roll.stageName(stage.label), count = #stage.entries }
-        for _, e in ipairs(stage.entries) do lines[#lines + 1] = { e = e } end
+        for _, e in ipairs(stage.entries) do
+          lines[#lines + 1] = { e = e }
+          local p = plusOf(e)
+          if p then lines[#lines + 1] = { plus = p, e = e } end
+        end
       end
     end
     local skipped = Roll:Skipped()
@@ -6722,25 +6764,30 @@ function UI:BuildRollStrip()
     for _, w in ipairs(before) do wonBy[U.fullKey(w.name)] = true end
     for _, h in ipairs(heads) do h:ClearAllPoints() h:SetPoint("TOPLEFT", h.x, -80) end
     local equipLoc = info.equipLoc
-    local y, shown, hidden = 96, 0, 0
+    local y, shown, hidden, used = 96, 0, 0, 0   -- used counts the +1 lines too, shown doesn't
     if #lines == 0 then lines[1] = { empty = true } end
     for _, ln in ipairs(lines) do
-      if shown >= RS_MAX then hidden = hidden + ((ln.e or ln.skip or ln.won) and 1 or 0)
+      if ln.plus and hidden > 0 then   -- its player isn't shown either
+      elseif not ln.plus and shown >= RS_MAX then hidden = hidden + ((ln.e or ln.skip or ln.won) and 1 or 0)
       else
-        shown = shown + 1
-        local r = rowAt(shown)
+        if not ln.plus then shown = shown + 1 end
+        used = used + 1
+        local r = rowAt(used)
         -- a gap above every group heading but the first
         if ln.stage and shown > 1 then y = y + 6 end
         r:ClearAllPoints()
         r:SetPoint("TOPLEFT", 1, -y) r:SetPoint("TOPRIGHT", -1, -y)
-        r.pick, r.base = nil, { 0, 0, 0, 0 }
+        r.pick, r.base, r.plus = nil, { 0, 0, 0, 0 }, ln.plus
         setColor(r.mark, { 0, 0, 0, 0 })
+        r.from:SetText(ln.plus and plusText(ln.plus) or "")
         r.range:SetText("") r.roll:SetText("") r.check:SetText("") r.wear:SetText("")
         r.wearHit.ids = nil r.wearHit:Hide()
         r.under:SetShown(ln.stage and true or false)
         r.count:SetText(ln.stage and ln.count and (ln.count .. (ln.count == 1 and " player" or " players")) or "")
         if ln.empty then
           r.name:SetText(hex(C.muted) .. "Waiting for answers and rolls...|r")
+        elseif ln.plus then
+          r.name:SetText("")
         elseif ln.stage then
           r.name:SetText(hex(ln.muted and C.muted or C.gold) .. string.upper(ln.stage) .. "|r")
         elseif ln.won then
@@ -6774,9 +6821,12 @@ function UI:BuildRollStrip()
           if e.roll and e.valid then r.check:SetText(hex(C.green) .. "OK|r")
           elseif e.roll then r.check:SetText(hex(C.red) .. (e.why or "Invalid") .. "|r")
           else r.check:SetText(hex(C.muted) .. "waiting|r") end
-          r.pick = can and not s.awarded and e.name or nil
-          if e.name == winner then r.base = C.goldBg setColor(r.mark, C.gold)
-          elseif inLine[e.name] then r.base = { C.goldBg[1], C.goldBg[2], C.goldBg[3], 0.5 } setColor(r.mark, C.gold) end
+        end
+        -- a player and their +1 line are picked and marked together
+        if ln.e then
+          r.pick = can and not s.awarded and ln.e.name or nil
+          if ln.e.name == winner then r.base = C.goldBg setColor(r.mark, C.gold)
+          elseif inLine[ln.e.name] then r.base = { C.goldBg[1], C.goldBg[2], C.goldBg[3], 0.5 } setColor(r.mark, C.gold) end
         end
         setColor(r.bg, r.base)
         r:Show()

@@ -2,6 +2,9 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.36", date = "December 2026", items = {
+    "|cffffffffSee where a +1 comes from:|r in the Roll window, anyone rolling with a +1 has a line under their name with the item that gave it to them, what they won it as and the date. A +1 added by hand says so. Hover the line for the full list.",
+  } },
   { version = "1.0.35", date = "December 2026", items = {
     "|cffffffffRaids run with Gargul:|r in a pug whose master looter uses Gargul, its rolls open in this addon's window, with that raid's buttons, ranges and note. Click one and it does a normal /roll, which Gargul counts. You also see who reserved the item (once the raid shares its Softres list), who won it tonight, and a \"You won\" toast. None of it touches the guild's awards, +1s or reserves.",
     "It stays out of the way if you run Gargul yourself. Gargul's multi-item gold auctions and its Gargul Master Loot mode still need Gargul; you get a message if a raid uses them.",

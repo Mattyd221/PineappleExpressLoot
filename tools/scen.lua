@@ -254,6 +254,14 @@ elseif sec == "ready" or sec == "rollfull" then
       s.interest["Form Issues"] = "MS" s.rolls["Form Issues"] = { value = 99, min = 1, max = 100 }
       PEL.Roll:Stop()
     end
+    if tab == "plus" then   -- three people with a +1: a win, two wins (one by hand), an off spec win
+      local wk = PEL.state.winsWeek
+      local function won(n, it, kind, ago) PEL.state.wins[n] = { msArmor = 0, msWeapon = 0, reserve = 0, os = 0, tm = 0 }
+        PEL.Awards:Add(n, it, kind, "armor", nil, { t = time() - ago, winsWeek = wk }) end
+      won("Kalaena", 9004, "MS", 3600) won("Tempo", 9005, "MS", 5400) won("Rhea", 9002, "OS", 7200)
+      PEL.state.wins.Tempo.msArmor = 2
+      s.interest.Kalaena = "MS" s.rolls.Tempo = { value = 41, min = 1, max = 100 }
+    end
     -- two copies: two / twowon (first handed out)
     if tab:match("^two") then PEL.Roll:SetCount(2) end
     if tab == "twowon" then PEL.Trade.Award = function() end PEL.Roll:Stop() PEL.Roll:Award() end

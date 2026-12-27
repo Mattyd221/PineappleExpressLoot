@@ -7791,4 +7791,42 @@ do
   realprint("Gargul raids and trade chat (N18): " .. (pass + fail - before) .. " checks")
 end
 
+-- N19 (1.0.36): what a player's +1 comes from
+do
+  local R, A = PEL.Rules, PEL.Awards
+  local before, st0, over0, ses0, ig0 = pass + fail, PEL.state, PEL.db.roleOverride, PEL.Roll.session, IsInGroup
+  IsInGroup = function() return false end
+  PEL.db.roleOverride = "officer"
+  PEL.state = R.newState() PEL.state.winsWeek = PEL.Util.weekId(time())
+  for _, n in ipairs({ "Aa", "Bb" }) do R.addPlayer(PEL.state, n, { class = "MAGE" }) end
+  PEL:BuildNameIndex()
+  local t = time()
+  local e1 = A:Add("Aa", 501, "MS", "armor", nil, { t = t - 50 })
+  A:Add("Aa", 502, "MS", "weapon", nil, { t = t - 40 })
+  A:Add("Aa", 503, "OS", "armor", nil, { t = t - 30 })
+  A:Add("Aa", 504, "RESERVE", "armor", nil, { t = t - 20 })
+  A:Add("Aa", 505, "TM", "armor", nil, { t = t - 10 })
+  A:Add("Aa", 506, "MS", "armor", nil, { t = t - 30 * 86400, skipWins = true, winsWeek = "old" })
+  local function ids(n, what) local l, by = A.plusFrom(n, what) local o = {} for _, e in ipairs(l) do o[#o + 1] = e.item end return table.concat(o, ",") .. "/" .. by end
+  check("N19 armor +1: the armor win only", ids("Aa", "armor") == "501/0", ids("Aa", "armor"))
+  check("N19 weapon +1", ids("Aa", "weapon") == "502/0", ids("Aa", "weapon"))
+  check("N19 off spec +1", ids("Aa", "off spec") == "503/0", ids("Aa", "off spec"))
+  check("N19 nobody's", ids("Bb", "armor") == "/0" and ids("Nobody", "armor") == "/0")
+  A:Add("Aa", 507, "MS", "armor", nil, { t = t - 5 })
+  check("N19 two wins, newest first", ids("Aa", "armor") == "507,501/0", ids("Aa", "armor"))
+  A:AdjustPlusOne("Aa", "armor", -1)
+  check("N19 one taken off by hand", ids("Aa", "armor") == "507/0", ids("Aa", "armor"))
+  A:AdjustPlusOne("Aa", "armor", 2)
+  check("N19 added by hand", ids("Aa", "armor") == "507,501/1", ids("Aa", "armor"))
+  A:Void(e1)
+  check("N19 a removed award isn't listed", ids("Aa", "armor"):find("501", 1, true) == nil, ids("Aa", "armor"))
+  A:AdjustPlusOne("Bb", "os", 1)
+  check("N19 by hand only", ids("Bb", "off spec") == "/1", ids("Bb", "off spec"))
+  A:ResetPlayer("Aa")
+  check("N19 nothing after a reset", ids("Aa", "armor") == "/0" and ids("Aa", "off spec") == "/0")
+  PEL.state, PEL.db.roleOverride, PEL.Roll.session, IsInGroup = st0, over0, ses0, ig0
+  PEL:BuildNameIndex()
+  realprint("where a +1 comes from (N19): " .. (pass + fail - before) .. " checks")
+end
+
 realprint("shared: " .. pass .. " passed, " .. fail .. " failed")

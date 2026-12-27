@@ -271,6 +271,22 @@ function A:Last(name, kind)
   return best
 end
 
+-- Where a player's +1 comes from. what is the ranking's note without the "+1 ":
+-- "off spec", "armor" or "weapon" (trinkets count as weapons). Returns this week's awards behind it
+-- (newest first), and how many more were added by hand in Fix +1s.
+function A.plusFrom(name, what)
+  local field = (what == "off spec") and "os" or winField("MS", what)
+  local w = PEL.state.wins[name]
+  local n = w and w[field] or 0
+  local out = {}
+  if n <= 0 then return out, 0 end
+  for _, e in ipairs(A:Entries()) do
+    if #out >= n then break end   -- older wins than the count were reset or taken off
+    if e.name == name and isCurrentWinsWeek(e) and (e.field or winField(e.kind, e.category)) == field then out[#out + 1] = e end
+  end
+  return out, n - #out
+end
+
 -- Plus ones: direct edit of a player's counters. which = "armor", "weapon" or "os".
 function A:AdjustPlusOne(name, which, delta)
   if not needOfficer() then return false end

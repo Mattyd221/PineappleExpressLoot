@@ -60,7 +60,7 @@ sharing all talk to each other over addon messages.
   next roll waits until the win is awarded, cancelled or re-rolled.
 - A roll in progress **survives a `/reload`** by the master looter, for up to 30 minutes.
 - The master looter's **Roll window** suggests the winner and shows what each player wears in that slot
-  and who hasn't rolled yet. They can pick someone else (logged as an override), and award by master
+  and who hasn't rolled yet. Anyone with a +1 has the item it came from under their name. They can pick someone else (logged as an override), and award by master
   loot or by trade. The winner gets the game's "You won" toast.
 - **+1 in raid chat**: when someone rolls with a +1 that applies to that roll, the addon says so.
 - **Personal options** (Settings > General and Auto roll): show or hide rolls for items you can't use, drop
