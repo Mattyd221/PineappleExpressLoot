@@ -2873,25 +2873,20 @@ local function rulesBlocks()
   local function step(t) n = n + 1 add({ row = { tostring(n), t }, num = true }) end
   step("Reserve, for players who reserved the item (weighted roll)")
   if prioOn then step("Prio classes for the item (main spec)") end
-  -- +1 players rank right after the last MS button, or after the last non-transmog
-  -- button when they wait behind off spec too (the same place Rules.evaluate puts them)
+  -- main spec +1 players come right after the last MS button, off spec +1 players
+  -- after the last off spec button (the same places Rules.evaluate puts them)
   local lastMS, lastNonTM = 1, 1
   for i, b in ipairs(list) do
     if (b.counts or "MS") == "MS" then lastMS = i end
     if b.counts ~= "TM" then lastNonTM = i end
   end
-  local capAfter = cfg.cappedAfterOS and lastNonTM or lastMS
-  -- an OS +1 player rolls after their OS button, and after the main spec +1
-  -- players when those come later (same as Rules.evaluate)
-  local osLater = {}
   for i, b in ipairs(list) do
     step(b.label .. ((b.counts == "OS" and cfg.osReservesFirst) and " (players who reserved it roll first)" or ""))
-    if b.counts == "OS" then
-      if i > capAfter then step("Players with an off spec +1 (" .. b.label .. ")") else osLater[#osLater + 1] = b.label end
-    end
-    if i == capAfter then
-      step("Players with a main spec +1 for that kind of item")
-      for _, l in ipairs(osLater) do step("Players with an off spec +1 (" .. l .. ")") end
+    if i == lastMS then step("Players with a main spec +1 for that kind of item") end
+    if i == lastNonTM then
+      for _, o2 in ipairs(list) do
+        if o2.counts == "OS" then step("Players with an off spec +1 (" .. o2.label .. ")") end
+      end
     end
   end
   add({ h = "Roll buttons" })
@@ -2917,12 +2912,12 @@ local function rulesBlocks()
     add({ row = { w .. (w == 1 and " week" or " weeks") .. (w == (cfg.weekCap or 6) and " or more" or ""), lo .. " - " .. hi } })
   end
   add({ li = "Winning an item with Reserve uses up that item's weeks. They stay in the history." })
-  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve each raid week. After that, it's MS > OS > +1." })
+  add({ li = "You can win " .. (cfg.maxReserveWins or 2) .. " items with Reserve each raid week. After that, you roll MS like everyone else." })
   add({ li = "Clicking MS on an item you reserved is a normal 1-" .. R.kindMax(cfg, "MS") .. " roll and counts as an MS win, not a reserve win." })
   if prioOn then add({ li = "Prio is on: a reserve only counts if your class has prio for the item." }) end
   add({ h = "Plus ones (+1)" })
   add({ li = "You can win " .. (cfg.maxMsArmorWins or 1) .. " main spec armor item and " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket before you get a +1 in that group. Armor means all armor plus shields, off-hands, relics, idols and librams." })
-  add({ li = "With a main spec +1 you still roll, but you wait behind everyone, off spec included, for that kind of item." })
+  add({ li = "With a main spec +1 you still roll, but you wait behind everyone else who rolls main spec for that kind of item. You still go before off spec." })
   add({ li = "After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1. You still roll off spec, but after everyone else who rolls off spec. Your main spec rolls aren't affected." })
   if R.button(cfg, "BIOME") and R.countsOf(cfg, "BIOME") == "OS" then
     add({ li = R.labelOf(cfg, "BIOME") .. " is for an item that's an upgrade in certain biomes. It counts as off spec: a win gives you the off spec +1." })
@@ -2954,7 +2949,7 @@ local function faqBlocks()
   qa("I skipped a raid. Do I lose my weeks?", "No. Weeks stay until you win the item with Reserve.")
   qa("I clicked the wrong button. What now?", "You can't switch. Clicking a button rolls for you and locks you in. The only change you can make is to Pass.")
   qa("I don't have the addon. Can I still roll?", "Yes. Type the /roll number for your choice in chat, for example /roll " .. R.kindMax(cfg, "MS") .. " for MS. For a reserve, roll your weighted range. Installing the addon is easier.")
-  qa("What is a +1?", "After " .. (cfg.maxMsArmorWins or 1) .. " main spec armor win or " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket win, you get a +1 for that kind of item. With a +1 you roll after everyone else wants it, off spec included.")
+  qa("What is a +1?", "After " .. (cfg.maxMsArmorWins or 1) .. " main spec armor win or " .. (cfg.maxMsWeaponWins or 1) .. " main spec weapon or trinket win, you get a +1 for that kind of item. With a +1 you roll after everyone else on main spec, and before off spec.")
   qa("Do off spec or transmog wins count?", "Off spec wins do. After " .. (cfg.maxOsWins or 1) .. " off spec win you get an off spec +1 and roll off spec after everyone else. It doesn't affect your main spec rolls. Transmog wins never count.")
   qa("When do plus ones reset?", "Every " .. U.resetText() .. ", your time. Wins and plus ones only count for the week you're in. Your reserve weeks carry over.")
   qa("Why does my roll say \"Can't use\"?", "The item is armor or a weapon your class can't use, so the roll isn't counted.")

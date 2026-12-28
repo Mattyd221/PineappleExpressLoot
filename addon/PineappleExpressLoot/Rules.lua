@@ -16,7 +16,8 @@ M.defaults = {
   maxMsWeaponWins  = 1,
   maxReserveWins   = 2,
   maxOsWins        = 1,     -- Dec 22 (Brenden): an OS win gives an OS +1: behind everyone else on OS
-  cappedAfterOS    = true,  -- confirmed: a +1 player waits behind everyone, OS included
+  cappedAfterOS    = false, -- Dec 28 (Brenden): main spec with a +1 goes before off spec. Not read any more;
+                            -- kept so raiders on a version before 1.0.37 get the same order from the master looter
   osReservesFirst  = true,  -- confirmed: OS-stage reservers roll (weighted) before plain OS
   consumeWeeksOnWin = true, -- confirmed: a win uses up that item's weeks; the data is kept
   -- Prio switched off (Brenden, Dec 19): no prio stages, and every reserve counts
@@ -633,18 +634,18 @@ function M.evaluate(state, item, present, interest)
   local capField = (item.category == "armor") and "msArmor" or "msWeapon"
   local capMax   = (item.category == "armor") and cfg.maxMsArmorWins or cfg.maxMsWeaponWins
   local stages, byKey = {}, {}
-  -- each button ranks at 300 + 10 * its place in the list. A +1 player waits
-  -- behind every MS button (or behind every non-transmog button with
-  -- cappedAfterOS), always ahead of the buttons below that.
+  -- each button ranks at 300 + 10 * its place in the list. A main spec +1 player
+  -- waits behind every MS button, ahead of off spec.
   local buttons = M.buttons(cfg)
   local lastMS, lastNonTM = 1, 1
   for i, b in ipairs(buttons) do
     if (b.counts or "MS") == "MS" then lastMS = i end
     if b.counts ~= "TM" then lastNonTM = i end
   end
-  local capBase = 300 + 10 * (cfg.cappedAfterOS and lastNonTM or lastMS) + 5
-  -- an OS +1 player rolls after everyone else on that OS button, and after the
-  -- MS +1 players when those also wait behind OS
+  local capBase = 300 + 10 * lastMS + 5
+  -- an off spec +1 player rolls after everyone else who rolls off spec, on any off
+  -- spec button (OS, Biome)
+  local osCapBase = 300 + 10 * lastNonTM + 6
   local osCapMax = tonumber(cfg.maxOsWins) or 1
 
   local function add(key, label, entry, counts)
@@ -697,7 +698,7 @@ function M.evaluate(state, item, present, interest)
       elseif counts == "OS" and osCapMax > 0 and (w.os or 0) >= osCapMax then
         notes[#notes + 1] = "+1 off spec"
         -- a stage per button: OS and Biome roll different ranges, so they can't share one
-        add(math.max(key + 5, capBase + 1) + bi * 0.001, "+1 capped " .. b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
+        add(math.max(osCapBase, capBase + 1) + bi * 0.001, "+1 capped " .. b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
       elseif counts == "OS" then
         if reserved and cfg.osReservesFirst then
           -- reserving only moves them ahead of plain OS on the same button

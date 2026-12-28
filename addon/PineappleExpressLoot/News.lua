@@ -2,6 +2,10 @@
 local _, PEL = ...
 PEL = PEL or (_G.PEL_TEST or {})
 PEL.NEWS = {
+  { version = "1.0.37", date = "December 2026", items = {
+    "|cffffffffMain spec with a +1 now goes before off spec.|r The roll order is Reserve > Main spec > Main spec with a +1 > Off spec > Biome > Off spec with a +1 > Transmog. Before, a main spec +1 waited behind off spec too.",
+    "The roll window, the raiders' popup, the suggested winner and the Loot Rules page all use the new order. It applies by itself: there's nothing to change in Settings.",
+  } },
   { version = "1.0.36", date = "December 2026", items = {
     "|cffffffffSee where a +1 comes from:|r in the Roll window, anyone rolling with a +1 has a line under their name with the item that gave it to them, what they won it as and the date. A +1 added by hand says so. Hover the line for the full list.",
   } },

@@ -205,9 +205,9 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
   check("faq page builds", okF and #faq >= 20)
   check("rules show the live reserve ranges", rt:find("1 week 1 %- 100") and rt:find("2 weeks 20 %- 120") and rt:find("6 weeks or more 200 %- 300"))
   check("rules show the live /roll numbers", rt:find("/roll 100, counts as main spec") and rt:find("/roll 69, counts as off spec") and rt:find("Biome /roll 50, counts as off spec", 1, true) and rt:find("/roll 69-420, counts as transmog", 1, true))
-  check("rules: after 2 reserve wins it's MS > OS > +1", rt:find("After that, it's MS > OS > +1.", 1, true) ~= nil)
+  check("rules: after 2 reserve wins you roll MS", rt:find("After that, you roll MS like everyone else.", 1, true) ~= nil)
   local posOS, posCap, posTM = rt:find("OS (players", 1, true), rt:find("+1 for that kind", 1, true), rt:find("\n8 TMog", 1, true)
-  check("rules: +1 players come after OS and before transmog", posOS and posCap and posTM and posOS < posCap and posCap < posTM)
+  check("rules: main spec +1 comes before OS, OS before transmog", posOS and posCap and posTM and posCap < posOS and posOS < posTM)
   check("faq mentions !sr", ft:find("!sr", 1, true) ~= nil)
   check("faq: off spec wins give an off spec +1, transmog never", ft:find("Off spec wins do.", 1, true) and ft:find("Transmog wins never count.", 1, true) and not ft:find("They're unlimited", 1, true))
   local pMS, pOS1, pTM = rt:find("main spec +1 for that kind", 1, true), rt:find("off spec +1 (OS)", 1, true), rt:find("TMog\n", 1, true)
@@ -223,7 +223,14 @@ do -- Loot Rules section: everyone sees it, both pages build and use the live nu
     local order = {}
     for _, s in ipairs(ev.stages) do order[#order + 1] = s.label .. ":" .. s.players[1].name end
     local o = table.concat(order, ",")
-    check("OS +1: plain OS, then MS +1, then OS +1", o == "OS:Bb,+1 capped MS:Cc,+1 capped OS:Aa", o)
+    check("MS +1, then OS, then OS +1 (Dec 28)", o == "+1 capped MS:Cc,OS:Bb,+1 capped OS:Aa", o)
+    -- an old save's setting doesn't bring the old order back, and Biome beats an off spec +1
+    st.cfg.cappedAfterOS = true
+    ev = R.evaluate(st, { id = 1, category = "armor" }, { "Aa", "Bb", "Cc" }, { Aa = "OS", Bb = "BIOME", Cc = "MS" })
+    order = {}
+    for _, s in ipairs(ev.stages) do order[#order + 1] = s.players[1].name end
+    check("MS +1, Biome, OS +1, whatever the save says", table.concat(order, ",") == "Cc,Bb,Aa", table.concat(order, ","))
+    st.cfg.cappedAfterOS = false
     check("OS +1 stage name", PEL.Roll.stageName("+1 capped OS") == "Off spec with a +1")
     -- 2 reserve wins: a Reserve click is a plain MS roll (Dec 22, guild loot rules)
     st.active.Bb = { [1] = true }
@@ -2096,7 +2103,7 @@ do
     check("buttons: old fields follow the MS button", R.setKindMax(cfg, "MS", 120) and cfg.msRoll == 120)
     R.setKindMax(cfg, "MS", 100)
 
-    -- ranking follows the list: BiS > MS > OS > +1 > TMog
+    -- ranking follows the list: BiS > MS > +1 > OS > TMog
     local st = { cfg = cfg, players = {}, wins = {}, active = {}, weeks = {}, spent = {} }
     for _, n in ipairs({ "Bis", "Ms", "Os", "Tm", "Capped" }) do
       st.players[n] = { class = "WARRIOR" }
@@ -2107,7 +2114,7 @@ do
       { Bis = "BIS", Ms = "MS", Os = "OS", Tm = "TM", Capped = "BIS" })
     local order = {}
     for _, s in ipairs(res.stages) do order[#order + 1] = s.label .. "=" .. s.players[1].name .. ":" .. tostring(s.counts) end
-    check("buttons: rank order BiS, MS, OS, +1, TMog", table.concat(order, ",") == "BiS=Bis:MS,MS=Ms:MS,OS=Os:OS,+1 capped BiS=Capped:MS,TMog=Tm:TM")
+    check("buttons: rank order BiS, MS, +1, OS, TMog", table.concat(order, ",") == "BiS=Bis:MS,MS=Ms:MS,+1 capped BiS=Capped:MS,OS=Os:OS,TMog=Tm:TM")
     check("buttons: BiS rolls its own number", res.stages[1].players[1].max == 101)
 
     -- reorder and a custom button
