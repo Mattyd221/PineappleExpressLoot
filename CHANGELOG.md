@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.38 (December 2026)
+
+- **Scroll bars you can drag:** in the What's New window and on the Loot Rules and FAQ pages, drag the scroll bar or click anywhere on it to jump there. Before, only the mouse wheel scrolled.
+
 ## 1.0.37 (December 2026)
 
 - **Main spec with a +1 now goes before off spec.** The roll order is Reserve > Main spec > Main spec with a +1 > Off spec > Biome > Off spec with a +1 > Transmog. Before, a main spec +1 waited behind off spec too.

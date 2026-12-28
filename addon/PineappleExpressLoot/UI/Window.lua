@@ -2769,24 +2769,82 @@ local function docPage(p, getBlocks)
     end
     return h > 0 and h or fallback
   end
-  -- slim scroll bar on the right, only when the page is taller than the view
-  local track = sf:CreateTexture(nil, "ARTWORK")
+  -- slim scroll bar on the right, only when the page is taller than the view.
+  -- A 12 px wide frame takes the mouse: drag the thumb, or click the track to
+  -- jump there and keep dragging; the wheel works over it too.
+  local bar = CreateFrame("Frame", nil, p)
+  bar:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, 0)
+  bar:SetPoint("BOTTOMRIGHT", sf, "BOTTOMRIGHT", 0, 0)
+  bar:SetWidth(12)
+  if bar.SetFrameLevel then bar:SetFrameLevel((tonumber(sf:GetFrameLevel()) or 1) + 5) end
+  bar:EnableMouse(true)
+  bar:EnableMouseWheel(true)
+  local track = bar:CreateTexture(nil, "ARTWORK")
   track:SetPoint("TOPRIGHT", 0, 0) track:SetPoint("BOTTOMRIGHT", 0, 0) track:SetWidth(3)
   setColor(track, { 1, 1, 1, 0.05 })
-  local thumb = sf:CreateTexture(nil, "OVERLAY")
+  local thumb = bar:CreateTexture(nil, "OVERLAY")
   thumb:SetWidth(3)
-  setColor(thumb, { 0.66, 0.58, 0.33, 0.7 })
+  local THUMB, THUMB_HOT = { 0.66, 0.58, 0.33, 0.7 }, { 0.78, 0.65, 0.35, 1 }
+  setColor(thumb, THUMB)
+  local thumbH, thumbY = 0, 0
   placeThumb = function()
     local viewH, fullH = tonumber(sf:GetHeight()) or 0, tonumber(child:GetHeight()) or 0
     local cur = tonumber(sf:GetVerticalScroll()) or 0
-    if viewH <= 0 or fullH <= viewH + 1 then track:Hide() thumb:Hide() return end
-    track:Show() thumb:Show()
+    if viewH <= 0 or fullH <= viewH + 1 then bar:Hide() return end
+    bar:Show()
     local th = math.max(24, viewH * viewH / fullH)
-    local y = (viewH - th) * cur / (fullH - viewH)
+    local y = (viewH - th) * math.max(0, math.min(1, cur / (fullH - viewH)))
+    thumbH, thumbY = th, y
     thumb:ClearAllPoints()
-    thumb:SetPoint("TOPRIGHT", sf, "TOPRIGHT", 0, -y)
+    thumb:SetPoint("TOPRIGHT", bar, "TOPRIGHT", 0, -y)
     thumb:SetHeight(th)
   end
+  -- cursor distance from the top of the bar, in the bar's units
+  local function cursorY()
+    local _, cy = GetCursorPosition()
+    local s = tonumber(bar:GetEffectiveScale()) or 1
+    return (tonumber(bar:GetTop()) or 0) - (tonumber(cy) or 0) / s
+  end
+  local function scrollToThumb(y)
+    local viewH = tonumber(sf:GetHeight()) or 0
+    local range = tonumber(sf:GetVerticalScrollRange()) or 0
+    local room = viewH - thumbH
+    if room <= 0 or range <= 0 then return end
+    sf:SetVerticalScroll(range * math.max(0, math.min(1, y / room)))
+    placeThumb()
+  end
+  local function hot(on)
+    setColor(thumb, on and THUMB_HOT or THUMB)
+    thumb:SetWidth(on and 5 or 3)
+    track:SetWidth(on and 5 or 3)
+  end
+  bar:SetScript("OnEnter", function() hot(true) end)
+  bar:SetScript("OnLeave", function(self) if not self.grab then hot(false) end end)
+  bar:SetScript("OnMouseWheel", function(_, delta)
+    local f = sf:GetScript("OnMouseWheel")
+    if f then f(sf, delta) end
+  end)
+  bar:SetScript("OnMouseDown", function(self, btn)
+    if btn ~= "LeftButton" or not GetCursorPosition then return end
+    local y = cursorY()
+    -- on the thumb: keep the grab point; on the track: centre the thumb there
+    self.grab = (y >= thumbY and y <= thumbY + thumbH) and (y - thumbY) or (thumbH / 2)
+    scrollToThumb(y - self.grab)
+    self:SetScript("OnUpdate", function(s2)
+      if not s2.grab then return end
+      if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+        s2.grab = nil s2:SetScript("OnUpdate", nil)
+        if not (s2.IsMouseOver and s2:IsMouseOver()) then hot(false) end
+        return
+      end
+      scrollToThumb(cursorY() - s2.grab)
+    end)
+  end)
+  bar:SetScript("OnMouseUp", function(self)
+    self.grab = nil
+    self:SetScript("OnUpdate", nil)
+    if not (self.IsMouseOver and self:IsMouseOver()) then hot(false) end
+  end)
   sf:SetScript("OnVerticalScroll", function() placeThumb() end)
   local function relayout()
     local w = tonumber(sf:GetWidth()) or 0
