@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.39 (December 2026)
+
+- **+2, +3 and up called out right:** raid chat said "+1" for everyone with a plus, even a player on +2. It now gives the real number, like "Rolling with a plus: Form (+2 armor)". The Roll window's "+N from" line under a player shows it too.
+
 ## 1.0.38 (December 2026)
 
 - **Scroll bars you can drag:** in the What's New window and on the Loot Rules and FAQ pages, drag the scroll bar or click anywhere on it to jump there. Before, only the mouse wheel scrolled.

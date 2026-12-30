@@ -582,10 +582,10 @@ function Roll:SayPlusOnes(s)
     for _, e in ipairs(stage.entries) do
       if e.roll and e.valid and not s.saidPlus[e.name] then
         for _, note in ipairs(e.notes or {}) do
-          local what = note:match("^%+1 (.+)$")
+          local n, what = note:match("^%+(%d+) (.+)$")
           if what then
             s.saidPlus[e.name] = true
-            out[#out + 1] = { name = e.name, what = what }
+            out[#out + 1] = { name = e.name, what = what, n = tonumber(n) or 1 }
             break
           end
         end

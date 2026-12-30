@@ -159,12 +159,14 @@ function A.countdown(seconds, alive)
   end
 end
 
--- entries: { { name =, what = "off spec" }, ... }
+-- entries: { { name =, what = "off spec", n = 2 }, ... }  (n: the +N, 1 when missing)
 function A.plusOneRolls(entries)
   if #entries == 0 or not A.pref("announcePlusOneRolls") then return end
   local names = {}
-  for _, e in ipairs(entries) do names[#names + 1] = e.name .. " (" .. e.what .. ")" end
-  for _, l in ipairs(lines("Rolling with a +1: ", names)) do A.say(l) end
+  for _, e in ipairs(entries) do
+    names[#names + 1] = e.name .. " (+" .. (tonumber(e.n) or 1) .. " " .. e.what .. ")"
+  end
+  for _, l in ipairs(lines("Rolling with a plus: ", names)) do A.say(l) end
 end
 
 function A.rollEnd()

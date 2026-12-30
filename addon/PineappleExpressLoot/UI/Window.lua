@@ -6487,10 +6487,10 @@ function UI:BuildRollStrip()
   -- it to them this week. Nil when they have none.
   local function plusOf(e)
     for _, note in ipairs(e.notes or {}) do
-      local what = note:match("^%+1 (.+)$")
+      local n, what = note:match("^%+(%d+) (.+)$")
       if what then
         local from, byHand = PEL.Awards.plusFrom(e.name, what)
-        return { name = e.name, what = what, from = from, byHand = byHand }
+        return { name = e.name, what = what, n = tonumber(n) or 1, from = from, byHand = byHand }
       end
     end
   end
@@ -6500,12 +6500,12 @@ function UI:BuildRollStrip()
       t[#t + 1] = itemLabel(a.item) .. hex(C.muted) .. " (" .. kindText(a.kind) .. (a.t and (", " .. date("%b %d", a.t)) or "") .. ")|r"
     end
     if p.byHand > 0 then t[#t + 1] = hex(C.muted) .. (p.byHand > 1 and (p.byHand .. " ") or "") .. "added by hand|r" end
-    return hex(C.red) .. "+1 from|r  " .. table.concat(t, ", ")
+    return hex(C.red) .. "+" .. (p.n or 1) .. " from|r  " .. table.concat(t, ", ")
   end
   local function plusTip(owner, p)
     if not GameTooltip then return end
     GameTooltip:SetOwner(owner, "ANCHOR_BOTTOMLEFT")
-    GameTooltip:SetText(p.name .. "'s +1 (" .. p.what .. ")")
+    GameTooltip:SetText(p.name .. "'s +" .. (p.n or 1) .. " (" .. p.what .. ")")
     for _, a in ipairs(p.from) do
       GameTooltip:AddDoubleLine(itemLabel(a.item), kindText(a.kind) .. (a.t and date("  %a %b %d, %H:%M", a.t) or ""), 1, 1, 1, 0.7, 0.7, 0.7)
     end

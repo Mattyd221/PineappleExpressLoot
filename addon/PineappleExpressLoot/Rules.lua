@@ -696,7 +696,7 @@ function M.evaluate(state, item, present, interest)
         -- transmog has no cap and never uses weeks
         add(key, b.label, { name = name, min = blo, max = bhi, notes = notes }, "TM")
       elseif counts == "OS" and osCapMax > 0 and (w.os or 0) >= osCapMax then
-        notes[#notes + 1] = "+1 off spec"
+        notes[#notes + 1] = "+" .. ((w.os or 0) - osCapMax + 1) .. " off spec"
         -- a stage per button: OS and Biome roll different ranges, so they can't share one
         add(math.max(osCapBase, capBase + 1) + bi * 0.001, "+1 capped " .. b.label, { name = name, min = blo, max = bhi, notes = notes }, "OS")
       elseif counts == "OS" then
@@ -713,7 +713,7 @@ function M.evaluate(state, item, present, interest)
         -- counts while the reserve does (Brenden, Dec 22, guild loot rules).
         local mlo, mhi = blo, bhi
         if capped then
-          notes[#notes + 1] = "+1 " .. item.category
+          notes[#notes + 1] = "+" .. (w[capField] - capMax + 1) .. " " .. item.category
           add(capBase + (tier or 9) * 0.1 + bi * 0.001, "+1 capped " .. b.label,
               { name = name, min = mlo, max = mhi, notes = notes }, "MS")
         elseif tier then

@@ -4213,7 +4213,7 @@ do
     PEL.state = R.newState()
     for _, n in ipairs({ "Aa", "Bb", "Cc", "Dd" }) do R.addPlayer(PEL.state, n, { class = "MAGE" }) end
     PEL:BuildNameIndex()
-    PEL.state.wins.Aa.os = 1 PEL.state.wins.Bb.msArmor = 1 PEL.state.wins.Cc.msWeapon = 1 PEL.state.wins.Dd.os = 1
+    PEL.state.wins.Aa.os = 1 PEL.state.wins.Bb.msArmor = 2 PEL.state.wins.Cc.msWeapon = 1 PEL.state.wins.Dd.os = 1
     Rl.session = { id = 77, item = { id = 5000, name = "Cloak", category = "armor", itemType = "Armor", subType = "Cloth" }, interest = {}, rolls = {}, closed = false, startedAt = time(), seconds = 30 }
     local function run() local q = later later = {} for _, fn in ipairs(q) do fn() end end
     Rl:OnSystem("Aa rolls 12 (1-50)")          -- Biome with an off spec +1
@@ -4222,8 +4222,14 @@ do
     Rl:OnSystem("Dd rolls 90 (1-100)")         -- off spec +1, but rolling main spec
     check("+1 callout waits a moment", #said == 0)
     run()
-    check("+1 callout: one line, only people whose +1 applies", #said == 1 and said[1]:find("Rolling with a +1: ", 1, true) and said[1]:find("Aa (off spec)", 1, true)
-      and said[1]:find("Bb (armor)", 1, true) and not said[1]:find("Cc", 1, true) and not said[1]:find("Dd", 1, true), said[1])
+    check("+1 callout: one line, only people whose +1 applies", #said == 1 and said[1]:find("Rolling with a plus: ", 1, true) and said[1]:find("Aa (+1 off spec)", 1, true)
+      and said[1]:find("Bb (+2 armor)", 1, true) and not said[1]:find("Cc", 1, true) and not said[1]:find("Dd", 1, true), said[1])
+    -- the ranking note carries the real count: 2 armor wins with a cap of 1 is a +2
+    local rk = Rl:Ranking(Rl.session)
+    local bbNote
+    for _, st in ipairs(rk or {}) do for _, e in ipairs(st.entries) do if e.name == "Bb" then bbNote = (e.notes or {})[1] end end end
+    check("+N: ranking note says +2 armor", bbNote == "+2 armor", tostring(bbNote))
+    check("+N: plusFrom still finds the field from the note", select(2, PEL.Awards.plusFrom("Bb", "armor")) == 2)
     Rl:OnAddon("I;77;MS", "Cc") run()
     check("+1 callout: once per roll", #said == 1)
     Rl:SayPlusOnes(Rl.session)
